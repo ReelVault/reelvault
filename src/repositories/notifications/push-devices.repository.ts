@@ -111,6 +111,19 @@ export const pushDevicesRepository = {
 		return deleted.length;
 	},
 
+	/** Removes the devices registered under any of the listed auth sessions. Returns how many were removed. */
+	async deleteForSessions(sessionIds: readonly string[], tx?: DatabaseTransaction): Promise<number> {
+		if (sessionIds.length === 0) return 0;
+
+		const deleted = await databaseFactory
+			.getClient({ tx })
+			.delete(pushDevices)
+			.where(inArray(pushDevices.sessionId, [...sessionIds]))
+			.returning({ id: pushDevices.id });
+
+		return deleted.length;
+	},
+
 	/**
 	 * Removes a user's devices that do not belong to the caller's session: those bound to
 	 * another ended session and legacy rows without a session binding. Returns how many were removed.

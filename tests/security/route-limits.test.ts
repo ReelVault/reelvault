@@ -147,6 +147,20 @@ describe("route budgets refuse at the HTTP layer", () => {
 		expect(await refused.json()).toMatchObject({ code: "rate_limit.exceeded" });
 	});
 
+	test("two accounts behind one NAT address keep separate login budgets", async () => {
+		const refused = await exhaustBudget("POST", "/v1/auth/login", 5, {
+			body: { email: "nat-first@example.com", password: "wrong-password" },
+		});
+		const otherAccount = await sendWithin(5000, "POST", "/v1/auth/login", {
+			body: { email: "nat-second@example.com", password: "wrong-password" },
+		});
+
+		expect(refused.status).toBe(429);
+		expect(otherAccount).not.toBe("timeout");
+		if (otherAccount === "timeout") throw new Error("login timed out");
+		expect(otherAccount.status).toBe(401);
+	});
+
 	test("two-factor code verification is refused after five attempts in the window", async () => {
 		const refused = await exhaustBudget("POST", "/v1/auth/two-factor/verify", 5, { body: { method: "totp", code: "000000" } });
 

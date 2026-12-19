@@ -15,6 +15,8 @@ import { defineMaintenanceWorker } from "@/workers/utils/maintenance-worker.util
 
 /** Audit rows younger than this are never pruned, whatever the retention setting says. */
 const MIN_AUDIT_RETENTION_DAYS = 30;
+/** Security event rows (`auth.*`) are kept for 30 days regardless of the general audit retention setting. */
+const SECURITY_EVENT_RETENTION_DAYS = 30;
 
 export const cleanupDatabaseWorker = defineMaintenanceWorker({
 	id: "clean-up-database",
@@ -54,6 +56,7 @@ export const cleanupDatabaseWorker = defineMaintenanceWorker({
 			// The log that records what administrators do cannot be emptied by an administrator shortening its retention.
 			prunedAuditCount = await adminAuditRepository.pruneOlderThan(daysAgo(Math.max(auditRetentionDays, MIN_AUDIT_RETENTION_DAYS)));
 		}
+		const prunedSecurityEventsCount = await adminAuditRepository.pruneSecurityEventsOlderThan(daysAgo(SECURITY_EVENT_RETENTION_DAYS));
 
 		// Both sweeps prune in bounded batches and yield between them; 0 keeps all rows.
 		let prunedNotificationsCount = 0;
@@ -83,6 +86,7 @@ export const cleanupDatabaseWorker = defineMaintenanceWorker({
 			expiredSessionsCount,
 			prunedHistoryCount,
 			prunedAuditCount,
+			prunedSecurityEventsCount,
 			prunedPlaybackEventsCount,
 			prunedPushDevicesCount,
 			prunedVerificationsCount,

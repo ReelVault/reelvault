@@ -491,14 +491,19 @@ describe("Shutdown fatal errors", () => {
 		expect(fatal.calls.map((call) => call[0])).toEqual(["Uncaught exception"]);
 	});
 
-	test("unhandledRejection is logged at fatal level so LOG_LEVEL=fatal keeps it", () => {
+	test("unhandledRejection logs at fatal level, shuts down gracefully and exits non-zero", async () => {
 		const events: string[] = [];
 		const fatal = stubMethod(logger, "fatal", () => undefined);
 		activeStubs.push(fatal);
-		const run = startCapturedSignalShutdown(events, async () => undefined);
+		const run = startCapturedSignalShutdown(events, async () => undefined, 1);
 
 		run.unhandledRejection(new Error("detached failure"), Promise.resolve());
+		await waitUntil(() => run.stepEntered());
+		run.release();
+		await waitUntil(() => run.exit.calls.length > 0);
 
+		expect(events).toEqual(["exit:1"]);
+		expect(run.exit.calls).toEqual([[1]]);
 		expect(fatal.calls.map((call) => call[0])).toEqual(["Unhandled rejection"]);
 	});
 });

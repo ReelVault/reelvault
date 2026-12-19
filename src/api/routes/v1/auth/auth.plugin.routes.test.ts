@@ -181,6 +181,15 @@ test("begin returns the plugin challenge without leaking a session", async () =>
 	expect(cookie).toContain("Path=/v1/auth/providers");
 });
 
+test("the redirect callback sends the browser to the app root with state and code intact", async () => {
+	const response = await app.handle(
+		new Request("http://localhost/auth/providers/oidc/callback?state=host-state&code=SECRET-CODE&issuer=idp"),
+	);
+
+	expect(response.status).toBe(302);
+	expect(response.headers.get("location")).toBe("http://localhost/?state=host-state&code=SECRET-CODE&issuer=idp");
+});
+
 test("complete returns only the host-issued login response", async () => {
 	stubs.push(
 		stubMethod(authPluginService, "complete", () =>

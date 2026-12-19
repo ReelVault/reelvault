@@ -1,5 +1,6 @@
 import type { AdminUsersQuery, SelectFields } from "@reelvault/sdk/common";
 import { and, eq, gt, gte, inArray, isNotNull, isNull, lte, or, type SQL, sql } from "drizzle-orm";
+import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { anyOf, filterLike } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import { buildWhereConditions, type QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
@@ -158,6 +159,22 @@ const overrides = {
 	 */
 	async deleteById(userId: string): Promise<void> {
 		await getUsersRepository().delete({ where: eq(users.table.id, userId) });
+	},
+
+	/** Clears user-id references in non-audit tables that have no foreign key to `users`; audit rows stay intact. */
+	async clearNonAuditUserReferences(userId: string): Promise<void> {
+		const client = databaseFactory.getClient();
+		const updates = [
+			client.update(schema.systemSettings).set({ lastModifiedBy: null }).where(eq(schema.systemSettings.lastModifiedBy, userId)),
+			client.update(schema.pluginGrants).set({ approvedBy: "deleted" }).where(eq(schema.pluginGrants.approvedBy, userId)),
+			client
+				.update(schema.registrationInvites)
+				.set({ createdByUserId: null, consumedByUserId: null })
+				.where(or(eq(schema.registrationInvites.createdByUserId, userId), eq(schema.registrationInvites.consumedByUserId, userId))),
+			client.update(schema.updateHistory).set({ actorUserId: null }).where(eq(schema.updateHistory.actorUserId, userId)),
+			client.update(schema.sessions).set({ impersonatedBy: null }).where(eq(schema.sessions.impersonatedBy, userId)),
+		];
+		for (const update of updates) await update;
 	},
 
 	/** Edits the stored block reason without re-banning: the account keeps its sessions' end state and ban expiry. */

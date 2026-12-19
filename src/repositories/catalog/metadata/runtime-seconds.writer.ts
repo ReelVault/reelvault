@@ -1,4 +1,4 @@
-import { getTableName, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { createDerivedColumnWriter } from "./derived-column.writer";
 
@@ -12,16 +12,6 @@ function driftExpression() {
 	return sql`${schema.metadata.runtimeSeconds} IS NOT (${runtimeSecondsExpression()})`;
 }
 
-/**
- * Full recompute statement for bare `bun:sqlite` connections, which cannot use
- * the Drizzle expression above (the offline catalog rebuild writes through one).
- * Identifiers are taken from `schema` so a rename fails at compile time.
- */
-export const RECOMPUTE_RUNTIME_SECONDS_SQL =
-	`UPDATE ${getTableName(schema.metadata)} SET ${schema.metadata.runtimeSeconds.name} = ` +
-	`(SELECT MAX(${schema.mediaFiles.duration.name}) FROM ${getTableName(schema.mediaFiles)} ` +
-	`WHERE ${getTableName(schema.mediaFiles)}.${schema.mediaFiles.metadataId.name} = ${getTableName(schema.metadata)}.${schema.metadata.id.name})`;
-
 const writer = createDerivedColumnWriter({
 	table: schema.metadata,
 	column: schema.metadata.runtimeSeconds,
@@ -29,7 +19,6 @@ const writer = createDerivedColumnWriter({
 	set: { runtimeSeconds: runtimeSecondsExpression() },
 	expression: runtimeSecondsExpression(),
 	driftExpression: driftExpression(),
-	rawExpression: RECOMPUTE_RUNTIME_SECONDS_SQL,
 });
 
 /** Recomputes the stored runtime after files were linked, re-pointed, re-probed or removed. */

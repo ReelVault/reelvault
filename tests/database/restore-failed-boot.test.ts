@@ -52,6 +52,7 @@ test("a restored database with a newer schema fails boot naming the pre-restore 
 		env: {
 			...process.env,
 			NODE_ENV: "production",
+			REELVAULT_TEST_MODE: "false",
 			ROOT_DIR: root,
 			DB_FILE_NAME: "reelvault.sqlite",
 			SETUP_TOKEN_ENABLED: "false",

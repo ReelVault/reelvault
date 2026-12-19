@@ -52,7 +52,15 @@ import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { assertDateRange } from "@/utils/time/time.utils";
 import { cleanupDeletedAccountFiles } from "./account-file-cleanup.service";
-import { type AdminUserUpdate, applyAccountState, assertNotLastAdmin, assertSessionPolicyUpdate } from "./admin-account-state.service";
+import {
+	type AdminDeleteImpact,
+	type AdminUserUpdate,
+	applyAccountState,
+	assertNotLastAdmin,
+	assertSessionPolicyUpdate,
+	previewAccountDeletion,
+	previewProfileDeletion,
+} from "./admin-account-state.service";
 
 interface AdminUserProfileUpdate {
 	name?: string;
@@ -335,6 +343,14 @@ class AdminUsersService {
 		return await accountChanges.runExclusive(ACCOUNT_CHANGES_KEY, () => this.applyDelete(userId, context));
 	}
 
+	async previewDelete(userId: string, context?: AdminAuditContext): Promise<AdminDeleteImpact> {
+		return await runSafely(this, "previewDelete", async () => await previewAccountDeletion(userId, context?.actorUserId));
+	}
+
+	async previewDeleteProfile(userId: string, profileId: string): Promise<AdminDeleteImpact> {
+		return await runSafely(this, "previewDeleteProfile", async () => previewProfileDeletion(await this.getOwnedProfile(userId, profileId)));
+	}
+
 	private async applyDelete(userId: string, context?: AdminAuditContext): Promise<SuccessResponse> {
 		return await runSafely(this, "delete", async () => {
 			const user = await usersRepository.findById(userId);
@@ -368,6 +384,7 @@ class AdminUsersService {
 			// is removed through the same internal cleanup directly.
 			if (context.sessionId) await betterAuthApi.removeUser({ userId, headers: context.headers });
 			else await betterAuthApi.removeUserRecord(userId);
+			await usersRepository.clearNonAuditUserReferences(userId);
 			// A principal cached between the revocation and the delete would outlive the account.
 			apiKeysService.invalidateAuthenticateCache();
 			// The cascade bypasses the repositories, so the caches of the deleted profiles are dropped here.

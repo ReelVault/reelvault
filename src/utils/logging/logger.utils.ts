@@ -21,7 +21,7 @@ function formatDuration(ms: number): string {
 }
 
 const isDev = env.NODE_ENV === "development";
-const isTest = env.NODE_ENV === "test";
+const isTest = env.REELVAULT_TEST_MODE === "true";
 // The debug log file only carries unique records when the root level emits
 // debug/trace; at info+ it would just duplicate the operational file.
 const debugFileEnabled = env.LOG_LEVEL === "debug" || env.LOG_LEVEL === "trace";

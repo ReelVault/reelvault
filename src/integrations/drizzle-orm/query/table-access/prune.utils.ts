@@ -1,4 +1,4 @@
-import { inArray, lt } from "drizzle-orm";
+import { and, inArray, lt, type SQL } from "drizzle-orm";
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { createLoopYielder } from "@/utils/async/event-loop.utils";
@@ -32,12 +32,14 @@ export async function pruneBefore({
 	idColumn,
 	cutoff,
 	batchSize = PRUNE_BATCH_SIZE,
+	extraCondition,
 }: {
 	table: SQLiteTable;
 	column: SQLiteColumn;
 	idColumn: SQLiteColumn;
 	cutoff: Date;
 	batchSize?: number | undefined;
+	extraCondition?: SQL | undefined;
 }): Promise<number> {
 	// A batch size that is not a positive whole number never terminates the loop
 	// below (0/NaN delete nothing per round; Infinity deletes without a bound).
@@ -53,7 +55,8 @@ export async function pruneBefore({
 		const client = databaseFactory.getClient();
 		// No ORDER BY: every row before the cutoff goes, so which batch it falls in does not matter,
 		// and sorting the whole expired range per batch would make a long sweep quadratic.
-		const expired = client.select({ id: idColumn }).from(table).where(lt(column, cutoff)).limit(normalizedBatchSize);
+		const condition = extraCondition ? and(lt(column, cutoff), extraCondition) : lt(column, cutoff);
+		const expired = client.select({ id: idColumn }).from(table).where(condition).limit(normalizedBatchSize);
 		const result = await client.delete(table).where(inArray(idColumn, expired));
 		deleted += result.changes;
 		if (result.changes < normalizedBatchSize) break;

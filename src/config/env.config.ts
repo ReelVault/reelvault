@@ -238,6 +238,10 @@ const envSchema = Type.Object({
 	// development-only overhead (query-logger statement proxy, pretty-log worker).
 	// Development opt-in goes through .env.
 	NODE_ENV: choice(["development", "production", "test"], { default: "production" }),
+	// Explicit test-harness flag set by tests/test.preload.ts: disables persisted
+	// secrets and file logs while keeping the suite isolated. NODE_ENV=test alone
+	// is an ordinary server environment.
+	REELVAULT_TEST_MODE: choice(["true", "false"], { default: "false" }),
 
 	APP_PORT: Type.Integer({ minimum: 1, maximum: 65535, default: DEFAULT_APP_PORT }),
 	APP_HOST: optional(Type.String({ minLength: 1 })),
@@ -414,7 +418,7 @@ function assertEnvValidBeforeSecretBootstrap(): void {
 
 assertEnvValidBeforeSecretBootstrap();
 
-if (process.env.NODE_ENV === "test") {
+if (process.env.REELVAULT_TEST_MODE === "true") {
 	// In-memory only — tests must not touch the filesystem for secrets.
 	for (const key of PERSISTED_SECRET_KEYS) {
 		if (key === "SETUP_TOKEN" && process.env.SETUP_TOKEN_ENABLED !== "true") continue;

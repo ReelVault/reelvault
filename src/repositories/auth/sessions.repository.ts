@@ -121,6 +121,18 @@ export const sessionsRepository = {
 		return await databaseFactory.getClient().$count(sessionsRepository.table, activeSessionWhere(userId, now, policy));
 	},
 
+	/** Ids of the user's unexpired sessions, newest first, for enforcing the per-account session cap. */
+	async findActiveIdsByUserId(userId: string, now: Date = new Date()): Promise<string[]> {
+		const rows = await databaseFactory
+			.getClient()
+			.select({ id: sessionsRepository.table.id })
+			.from(sessionsRepository.table)
+			.where(and(eq(sessionsRepository.table.userId, userId), gt(sessionsRepository.table.expiresAt, now)))
+			.orderBy(desc(sessionsRepository.table.createdAt), desc(sessionsRepository.table.id));
+
+		return rows.map((row) => row.id);
+	},
+
 	/** The owner of a session, or `undefined` when no such session exists. */
 	async findUserIdById(sessionId: string): Promise<string | undefined> {
 		const [session] = await databaseFactory
@@ -263,6 +275,22 @@ export const sessionsRepository = {
 			.returning({ id: sessionsRepository.table.id });
 
 		return deleted.length > 0;
+	},
+
+	/** Ends the listed sessions of one user; returns the ids actually deleted. */
+	async deleteByIdsForUser(
+		{ userId, sessionIds }: { userId: string; sessionIds: readonly string[] },
+		tx?: DatabaseTransaction,
+	): Promise<string[]> {
+		if (sessionIds.length === 0) return [];
+
+		const deleted = await databaseFactory
+			.getClient({ tx })
+			.delete(sessionsRepository.table)
+			.where(and(eq(sessionsRepository.table.userId, userId), inArray(sessionsRepository.table.id, [...sessionIds])))
+			.returning({ id: sessionsRepository.table.id });
+
+		return deleted.map((row) => row.id);
 	},
 
 	/** Ends every session of the listed users; returns how many were ended. */

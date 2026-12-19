@@ -184,18 +184,31 @@ test("records a two-factor rate-limit refusal without the submitted code", async
 	await expect(twoFactorService.verifyBackupCode(headers, "SUPER-SECRET-BACKUP-CODE")).rejects.toMatchObject({
 		code: "rate_limit.exceeded",
 	});
-	await waitFor(async () => (await selectAdminAuditLogs(db.client())).length === 1);
+	await waitFor(async () => (await selectAdminAuditLogs(db.client())).length === 11);
 	const rows = await selectAdminAuditLogs(db.client());
-	expect(rows).toMatchObject([
-		{
-			resourceType: "auth.rate_limit",
-			resourceId: "throttled-two-factor-user",
-			requestId: "req-two-factor-limit",
-			ipAddress: "203.0.113.200",
-			userAgent: "audit-test",
-		},
-	]);
-	expect(JSON.parse(rows[0]?.afterJson ?? "{}")).toEqual({
+	const failures = rows.filter((row) => row.resourceType === "auth.two_factor");
+	expect(failures).toHaveLength(10);
+	expect(failures[0]).toMatchObject({
+		resourceId: "throttled-two-factor-user",
+		actorUserId: "throttled-two-factor-user",
+		requestId: "req-two-factor-limit",
+		ipAddress: "203.0.113.200",
+		userAgent: "audit-test",
+	});
+	expect(JSON.parse(failures[0]?.afterJson ?? "{}")).toEqual({
+		outcome: "failure",
+		code: "auth.two_factor.invalid_backup_code",
+		method: "backupCode",
+	});
+	const limited = rows.find((row) => row.resourceType === "auth.rate_limit");
+	expect(limited).toMatchObject({
+		resourceType: "auth.rate_limit",
+		resourceId: "throttled-two-factor-user",
+		requestId: "req-two-factor-limit",
+		ipAddress: "203.0.113.200",
+		userAgent: "audit-test",
+	});
+	expect(JSON.parse(limited?.afterJson ?? "{}")).toEqual({
 		outcome: "denied",
 		code: "rate_limit.exceeded",
 		scope: "two_factor",

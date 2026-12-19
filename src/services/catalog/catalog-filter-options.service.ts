@@ -1,5 +1,6 @@
 import type { CatalogFilterOptionGroup, CatalogFilterOptions } from "@reelvault/sdk/common";
-import { readCatalogFilterValues } from "@/repositories/catalog/catalog-filter-options.reader";
+import { readCatalogFilterValues, readProfileCatalogRatings } from "@/repositories/catalog/catalog-filter-options.reader";
+import { allowsAllContent, resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { catalogFilterOptionsCache } from "./catalog-filter-options.cache";
 
@@ -65,10 +66,24 @@ function pickGroups(options: CatalogFilterOptions, groups: readonly CatalogFilte
 	return selected;
 }
 
-/** Server-driven filter values for the catalog, served from the global cache with the time they were computed. */
-export async function getCatalogFilterOptions(groups?: string | readonly string[]): Promise<Partial<CatalogFilterOptions>> {
+/**
+ * Server-driven filter values for the catalog, served from the global cache with the time they were computed.
+ * Only the ratings block honors the active profile's content-rating ceiling; every other block stays global.
+ */
+export async function getCatalogFilterOptions(
+	groups?: string | readonly string[],
+	profileId?: string,
+): Promise<Partial<CatalogFilterOptions>> {
 	const requested = normalizeGroups(groups);
 	const options = await catalogFilterOptionsCache.getCatalogFilterOptions(readCatalogFilterValues);
-	if (requested === undefined) return options;
-	return pickGroups(options, requested);
+	const selected = requested === undefined ? options : pickGroups(options, requested);
+	if (selected.ratings === undefined || profileId === undefined) return selected;
+
+	const policy = await resolveProfilePolicy(profileId);
+	if (allowsAllContent(policy)) return selected;
+
+	return {
+		...selected,
+		ratings: await readProfileCatalogRatings({ allowedRatings: [...(policy.allowedRatings ?? [])], includeUnrated: policy.includeUnrated }),
+	};
 }

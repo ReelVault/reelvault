@@ -1,5 +1,5 @@
 import { beforeEach, expect, setSystemTime, test } from "bun:test";
-import Elysia from "elysia";
+import Elysia, { t } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { serverConfig } from "@/config/server/server.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
@@ -184,6 +184,28 @@ test("perParam gives each value of a route parameter its own bucket", async () =
 	expect(chattyFirst.status).toBe(200);
 	expect(chattySecond.status).toBe(429);
 	expect(quiet.status).toBe(200);
+});
+
+test("perBody keys a route budget by the submitted account beside the caller identity", async () => {
+	const app = new Elysia()
+		.use(domainErrorsMiddleware)
+		.use(rateLimitMiddleware)
+		.post("/login", () => "ok", {
+			body: t.Object({ email: t.String() }),
+			rateLimit: { name: "per-body-test", max: 1, windowMs: 60_000, perBody: "email" },
+		});
+	const attempt = (email: string) =>
+		app.handle(
+			new Request("http://localhost/login", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ email }),
+			}),
+		);
+
+	expect((await attempt("First@Example.com")).status).toBe(200);
+	expect((await attempt("first@example.com")).status).toBe(429);
+	expect((await attempt("second@example.com")).status).toBe(200);
 });
 
 test("distinct invalid parameter ids share one bucket", async () => {

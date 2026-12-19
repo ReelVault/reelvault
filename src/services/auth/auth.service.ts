@@ -25,11 +25,9 @@ import { firstRunSetupService } from "@/services/auth/bootstrap/setup/setup/firs
 import { consumePasswordConfirmation } from "@/services/auth/password/password-confirm.limiter";
 import { assertPasswordPolicy } from "@/services/auth/password/password-policy";
 import { endSessionsAfterPasswordChange, endSignedOutSession } from "@/services/auth/sessions/session-revocation.service";
-import { assertTwoFactorLoginAllowed, twoFactorEnforcementEnabled } from "@/services/auth/two-factor/two-factor.policy";
 import { runBeforeProfileCreate } from "@/services/users/profiles/profile.hooks";
 import { type ResolvedProfilePolicy, resolvePolicyById, toEffectiveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { normalizeAccountRole } from "@/utils/auth/role.utils";
 import { InMemoryRateLimiter } from "@/utils/cache/in-memory.limiter";
 import { hashAccountPassword, passwordHashNeedsRehash } from "@/utils/crypto/password-hash.utils";
 import { assertFound, assertPresent, assertUserId, DomainError } from "@/utils/errors/domain.errors";
@@ -238,14 +236,6 @@ export const authService = {
 			const accountCeilingKey = `login-account:${account}`;
 
 			try {
-				// Instance-wide policy: an account without configured TOTP cannot sign
-				// in while enforcement is on. Checked before credential verification so
-				// the rejection never depends on the password being right.
-				if (twoFactorEnforcementEnabled()) {
-					const user = await usersRepository.findByEmail(body.email.trim());
-					if (user) assertTwoFactorLoginAllowed({ ...user, role: normalizeAccountRole(user.role) });
-				}
-
 				const delayMs = consumeLoginAttempt(addressKey, accountCeilingKey);
 				// Past the account ceiling the attempt is slowed, not refused: the owner's correct password still gets in.
 				if (delayMs > 0) await Bun.sleep(delayMs);

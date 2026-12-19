@@ -13,7 +13,7 @@ import {
 	RegisterResponseSchema,
 	SessionResponseSchema,
 } from "@reelvault/sdk/common";
-import { Elysia } from "elysia";
+import { Elysia, t } from "elysia";
 import { ACCOUNT_SECURITY_WINDOW_MS } from "@/api/api.constants";
 import { assertAuthRequestOrigin } from "@/api/middleware/auth/auth-origin.guard";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
@@ -70,7 +70,7 @@ export const authRoutes = new Elysia({
 	.post("/login", async ({ body, request }) => await authService.login(body, request), {
 		body: "auth.login.body",
 		response: { 200: "auth.login.response", ...ROUTE_ERRORS.AUTH_LIMITED, 500: "error.response" },
-		rateLimit: routeLimit("auth-login", 5),
+		rateLimit: { ...routeLimit("auth-login", 5), perBody: "email" },
 		detail: {
 			operationId: "loginAuth",
 			summary: "Authenticate user and receive a session token",
@@ -138,6 +138,27 @@ export const authRoutes = new Elysia({
 				summary: "Start a plugin redirect/device flow; returns the host-bound challenge with a single-use state",
 				security: [],
 				description: "Start a plugin redirect/device flow; returns the host-bound challenge with a single-use state.",
+			},
+		},
+	)
+	.get(
+		"/providers/:providerId/callback",
+		({ request }) => {
+			const requestUrl = new URL(request.url);
+			const target = new URL("/", requestUrl);
+			target.search = requestUrl.search;
+
+			return new Response(null, { status: 302, headers: { location: target.toString() } });
+		},
+		{
+			rateLimit: routeLimit("auth-plugin-callback", 60),
+			response: { 302: t.Null() },
+			detail: {
+				operationId: "completeAuthProviderCallback",
+				summary: "Redirect a provider callback to the client with its query parameters",
+				security: [],
+				description:
+					"Thin redirect for the host-built plugin-auth callback URL: sends the browser to the app root with the provider's query parameters (state, code, …) intact so the client finishes the flow through the complete route.",
 			},
 		},
 	)

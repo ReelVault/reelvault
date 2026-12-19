@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -168,6 +169,35 @@ describe("DatabaseRestoreService.restore", () => {
 		expect(await readFile(dbPath)).toEqual(before);
 		expect(existsSync(`${dbPath}.restore`)).toBe(false);
 	});
+});
+
+describe("DatabaseRestoreService legacy schema validation", () => {
+	for (const [kind, statements] of [
+		["view", ["CREATE VIEW injected_view AS SELECT 1"]],
+		["trigger", ["CREATE TRIGGER injected_trigger AFTER INSERT ON users BEGIN SELECT 1; END"]],
+		[
+			"spoofed FTS trigger",
+			["DROP TRIGGER metadata_fts_insert", "CREATE TRIGGER metadata_fts_insert AFTER INSERT ON metadata BEGIN DELETE FROM users; END"],
+		],
+	] as const) {
+		test(`refuses a legacy backup carrying an unexpected ${kind} before the swap`, async () => {
+			const fileName = await validBackup();
+			const path = (await databaseBackupService.listBackups()).find((backup) => backup.fileName === fileName)?.filePath ?? "";
+			await unlink(backupManifestPath(path));
+			const db = new Database(path);
+			try {
+				for (const statement of statements) db.run(statement);
+			} finally {
+				db.close();
+			}
+
+			await expect(restore(fileName)).rejects.toMatchObject({
+				category: "validation",
+				code: "database.backup_invalid",
+				params: { fileName },
+			});
+		});
+	}
 });
 
 describe("DatabaseRestoreService concurrent restore guard", () => {

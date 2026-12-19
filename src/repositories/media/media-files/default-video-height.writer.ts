@@ -1,4 +1,4 @@
-import { getTableName, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { createDerivedColumnWriter } from "@/repositories/catalog/metadata/derived-column.writer";
 
@@ -24,18 +24,6 @@ function driftExpression() {
 	return sql`${schema.mediaFiles.defaultVideoHeight} IS NOT (${defaultVideoHeightExpression()})`;
 }
 
-/**
- * Full recompute statement for bare `bun:sqlite` connections, which cannot use
- * the Drizzle expression above (the offline catalog rebuild writes through one).
- * Identifiers are taken from `schema` so a rename fails at compile time; the
- * stream `index` column is quoted because `index` is a SQLite keyword.
- */
-export const RECOMPUTE_DEFAULT_VIDEO_HEIGHT_SQL =
-	`UPDATE ${getTableName(schema.mediaFiles)} SET ${schema.mediaFiles.defaultVideoHeight.name} = ` +
-	`(SELECT COALESCE((SELECT ${schema.mediaFileVideoStreams.height.name} FROM ${getTableName(schema.mediaFileVideoStreams)} ` +
-	`WHERE ${schema.mediaFileVideoStreams.mediaFileId.name} = ${getTableName(schema.mediaFiles)}.${schema.mediaFiles.id.name} ` +
-	`ORDER BY ${schema.mediaFileVideoStreams.isDefault.name} DESC, "${schema.mediaFileVideoStreams.index.name}" LIMIT 1), 0))`;
-
 const writer = createDerivedColumnWriter({
 	table: schema.mediaFiles,
 	column: schema.mediaFiles.defaultVideoHeight,
@@ -43,7 +31,6 @@ const writer = createDerivedColumnWriter({
 	set: { defaultVideoHeight: defaultVideoHeightExpression() },
 	expression: defaultVideoHeightExpression(),
 	driftExpression: driftExpression(),
-	rawExpression: RECOMPUTE_DEFAULT_VIDEO_HEIGHT_SQL,
 });
 
 /** Recomputes the stored height after the video streams of these files changed. */

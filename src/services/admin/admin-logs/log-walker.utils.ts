@@ -33,12 +33,15 @@ export async function walkLogFiles(
 		logger,
 		signal,
 		concurrency = 1,
+		includeCompressed = false,
 		onFile,
 		onDirectory,
 	}: {
 		logger: Logger;
 		signal?: AbortSignal | undefined;
 		concurrency?: number | undefined;
+		/** Also report gzip-compressed archives (`*.log.gz`), for retention sweeps. */
+		includeCompressed?: boolean | undefined;
 		onFile: (filePath: string, stats: LogFileStats) => Promise<void> | void;
 		onDirectory?: ((directoryPath: string) => Promise<void>) | undefined;
 	},
@@ -61,13 +64,14 @@ export async function walkLogFiles(
 
 			if (entry.isDirectory) {
 				// awaits: sequential — a directory is reported only after its files are walked
-				await walkLogFiles(fullPath, { logger, signal, concurrency, onFile, onDirectory });
+				await walkLogFiles(fullPath, { logger, signal, concurrency, includeCompressed, onFile, onDirectory });
 				await onDirectory?.(fullPath);
 
 				return;
 			}
 
-			if (!(entry.isFile && entry.name.endsWith(".log"))) return;
+			const isLog = entry.name.endsWith(".log") || (includeCompressed && entry.name.endsWith(".log.gz"));
+			if (!(entry.isFile && isLog)) return;
 
 			const stats = await bunFile(fullPath)
 				.stat()

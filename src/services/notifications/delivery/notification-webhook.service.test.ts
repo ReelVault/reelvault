@@ -239,7 +239,7 @@ test("a type Set routes listed and critical types and refuses unlisted ones", ()
 	expect(shouldRouteToWebhook(event, types)).toBe(true);
 	expect(shouldRouteToWebhook({ ...event, type: "download_failed" }, types)).toBe(false);
 	expect(shouldRouteToWebhook(event, new Set<string>())).toBe(false);
-	expect(shouldRouteToWebhook({ ...event, type: "backup_stale" }, new Set<string>())).toBe(false);
+	expect(shouldRouteToWebhook({ ...event, type: "backup_stale" }, new Set<string>())).toBe(true);
 	expect(shouldRouteToWebhook({ ...event, type: "backup_stale" }, new Set(["library_added"]))).toBe(true);
 });
 
@@ -327,6 +327,24 @@ test("an unrouted type queues no webhook delivery row", () => {
 	configureWebhook({ types: "", secret: null });
 
 	expect(webhookRoutedForType(event.type, null)).toBe(false);
+});
+
+test("critical alerts deliver to a configured URL even when no webhook types are selected", async () => {
+	configureWebhook({ types: "", secret: null });
+	expect(webhookRoutedForType("backup_stale", null)).toBe(true);
+	const captured = captureWebhookCalls();
+
+	await dispatchWebhook({ ...event, type: "backup_stale" });
+
+	expect(captured).toHaveLength(1);
+	expect(bodyText(captured[0]?.init)).toContain('"type":"backup_stale"');
+});
+
+test("critical alerts queue no webhook delivery when no URL is set", () => {
+	systemSettingsStore.setRuntimeValue(WEBHOOK_URL_KEY, "");
+	systemSettingsStore.setRuntimeValue(WEBHOOK_TYPES_KEY, "");
+
+	expect(webhookRoutedForType("backup_stale", null)).toBe(false);
 });
 
 test("a routed dispatch with an empty URL still attempts the delivery to the empty URL", async () => {

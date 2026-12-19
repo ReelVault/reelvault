@@ -63,6 +63,8 @@ export const SYSTEM_SETTINGS_DEFINITIONS = defineSettings(
 		unit: "days",
 		onChange: { class: "restart" },
 	}),
+	// Active sign-in sessions kept per account; completing a login past the cap ends the oldest sessions.
+	creator.number("auth.maxSessionsPerAccount", 1, 1000, 20),
 	creator.number("auth.rateLimit.loginAccountMaxAttempts", LOGIN_ACCOUNT_MAX_ATTEMPTS_RANGE.min, LOGIN_ACCOUNT_MAX_ATTEMPTS_RANGE.max, 10),
 	// Off ignores a plugin identity provider's role claim; on lets it promote an existing account to administrator.
 	creator.boolean("auth.pluginRoleClaims", false),

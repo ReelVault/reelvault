@@ -108,7 +108,7 @@ new SqliteConnection(path).closeAll();
 console.log((process.umask() & 0o777).toString(8), (statSync(path).mode & 0o777).toString(8));`,
 				path,
 			],
-			{ env: { ...Bun.env, NODE_ENV: "production" }, stdout: "pipe", stderr: "pipe" },
+			{ env: { ...Bun.env, NODE_ENV: "production", REELVAULT_TEST_MODE: "false" }, stdout: "pipe", stderr: "pipe" },
 		);
 		expect(result.exitCode).toBe(0);
 		expect(result.stdout.toString().trim()).toBe("77 600");

@@ -73,7 +73,7 @@ function totpCode(secret: string, atMs: number = Date.now()): string {
 }
 
 describe("beforeUserLogin hook on a two-factor sign-in", () => {
-	test("runs on the first step, before the TOTP challenge", async () => {
+	test("waits for the completed challenge instead of running on the temporary session", async () => {
 		const email = `two-factor-${crypto.randomUUID()}@example.com`;
 		const password = "two-factor-password";
 		await betterAuthApi.signUpEmail({ name: "Two Factor", email, password });
@@ -99,7 +99,7 @@ describe("beforeUserLogin hook on a two-factor sign-in", () => {
 			const response = await betterAuthApi.signInEmail({ email, password });
 
 			expect(await response.json()).toMatchObject({ twoFactorRedirect: true });
-			expect(methods).toEqual(["password"]);
+			expect(methods).toEqual([]);
 			// The challenge's temporary session is discarded: announcing it as a login
 			// would tell plugins about a sign-in that never completed.
 			expect(publishedEvents).not.toContain("user.logged-in");
@@ -140,14 +140,23 @@ describe("login announcement of a completed two-factor sign-in", () => {
 			// completion is measured as one new row on top of whatever came before it.
 			const auditBaseline = await loginAuditRows();
 			const announced: string[] = [];
+			const loginMethods: string[] = [];
+			unsubscribers.push(
+				pluginHookBus.register("login-plugin", "beforeUserLogin", ({ candidate }) => {
+					loginMethods.push(candidate.method);
+					return undefined;
+				}),
+			);
 			const publishStub = stubMethod(pluginEventBus, "publish", (event: string) => {
 				announced.push(event);
 			});
 			try {
+				expect(loginMethods).toEqual([]);
 				// A backup code completes the challenge, so the announcement is counted for one login.
 				const verified = await betterAuthApi.verifyBackupCode({ code: backupCodes[0] ?? "", headers: cookieHeadersOf(challenge) });
 
 				expect(verified.ok).toBeTrue();
+				expect(loginMethods).toEqual(["password"]);
 				expect(announced.filter((event) => event === "user.logged-in")).toHaveLength(1);
 				await waitFor(async () => (await loginAuditRows()) === auditBaseline + 1);
 				expect(await loginAuditRows()).toBe(auditBaseline + 1);

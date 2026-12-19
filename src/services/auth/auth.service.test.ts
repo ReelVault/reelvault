@@ -13,6 +13,7 @@ import { firstRunSetupService } from "@/services/auth/bootstrap/setup/setup/firs
 import { clearPasswordConfirmations } from "@/services/auth/password/password-confirm.limiter";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { verifyAccountPassword } from "@/utils/crypto/password-hash.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { pushDeviceSeedForSession } from "../../../tests/helpers/push-devices.fixture";
 import { connectSocketDouble, unregisterSocketDoubles } from "../../../tests/helpers/realtime-socket.helper";
@@ -57,87 +58,45 @@ function loginRequest(): Request {
 }
 
 describe("authService.login two-factor policy", () => {
-	const OLD_ACCOUNT = new Date("2020-01-01T00:00:00.000Z");
-	const NEW_ACCOUNT = new Date(Date.now() - DAY);
-
-	let currentUser: { role: string; createdAt: Date; twoFactorEnabled?: boolean | undefined };
-
-	function setupLogin(user: { role: string; createdAt: Date; twoFactorEnabled?: boolean | undefined }): void {
-		currentUser = user;
-		stubs.push(
-			stubMethod(usersRepository, "findByEmail", () => ({ id: "u1", ...currentUser })),
-			stubMethod(betterAuthApi, "signInEmail", () => new Response("{}", { status: 200 })),
-		);
-	}
-
-	async function loginAs(email: string): Promise<string | number> {
+	async function loginFailureCode(): Promise<string | undefined> {
 		try {
-			return (await authService.login({ email, password: "pw" }, loginRequest())).status;
+			await authService.login({ email: "legacy@example.com", password: "wrong" }, loginRequest());
 		} catch (error) {
-			return (error as { code?: string }).code ?? "unexpected";
+			return (error as { code?: string }).code;
 		}
+
+		return undefined;
 	}
 
-	test("legacy enforcement rejects an account without configured TOTP", async () => {
+	test("a failed password login reports invalid credentials without looking up the account or its TOTP state", async () => {
 		setEnforceTwoFactor(true);
-		setupLogin({ role: "user", createdAt: OLD_ACCOUNT });
+		systemSettingsStore.setRuntimeValue("auth.twoFactorMode", "all");
+		let lookedUp = false;
+		stubs.push(
+			stubMethod(usersRepository, "findByEmail", () => {
+				lookedUp = true;
 
-		expect(await loginAs("legacy@example.com")).toBe("auth.two_factor_required");
+				return undefined;
+			}),
+			stubMethod(betterAuthApi, "signInEmail", () => Response.json({ code: "INVALID_EMAIL_OR_PASSWORD" }, { status: 401 })),
+		);
+
+		expect(await loginFailureCode()).toBe("auth.invalid_credentials");
+		expect(lookedUp).toBe(false);
 	});
 
-	test("mode off allows a sign-in without a second factor", async () => {
-		setEnforceTwoFactor(false);
-		systemSettingsStore.setRuntimeValue("auth.twoFactorMode", "off");
-		setupLogin({ role: "user", createdAt: OLD_ACCOUNT });
-
-		expect(await loginAs("mode-off@example.com")).toBe(200);
-	});
-
-	test("mode admins requires TOTP only from administrators", async () => {
+	test("passes a two-factor enforcement refusal from the session hook through to the caller", async () => {
 		setEnforceTwoFactor(false);
 		systemSettingsStore.setRuntimeValue("auth.twoFactorMode", "admins");
-		setupLogin({ role: "user", createdAt: OLD_ACCOUNT });
-		expect(await loginAs("plain-user@example.com")).toBe(200);
+		stubs.push(
+			stubMethod(betterAuthApi, "signInEmail", () =>
+				Promise.reject(
+					new DomainError("forbidden", "Two-factor authentication is required for this account", { code: "auth.two_factor_required" }),
+				),
+			),
+		);
 
-		currentUser = { role: "admin", createdAt: OLD_ACCOUNT };
-		expect(await loginAs("admin-user@example.com")).toBe("auth.two_factor_required");
-	});
-
-	test("mode all requires TOTP from every account unless it is enrolled", async () => {
-		setEnforceTwoFactor(false);
-		systemSettingsStore.setRuntimeValue("auth.twoFactorMode", "all");
-		setupLogin({ role: "user", createdAt: OLD_ACCOUNT });
-		expect(await loginAs("all-user@example.com")).toBe("auth.two_factor_required");
-
-		currentUser = { role: "user", createdAt: OLD_ACCOUNT, twoFactorEnabled: true };
-		expect(await loginAs("all-enrolled@example.com")).toBe(200);
-	});
-
-	test("an administrator without TOTP is still refused when the sign-in form capitalizes the e-mail", async () => {
-		setEnforceTwoFactor(false);
-		systemSettingsStore.setRuntimeValue("auth.twoFactorMode", "admins");
-		await insertUsers(db.client(), {
-			id: "admin-1",
-			name: "Admin",
-			email: "admin@example.com",
-			emailVerified: true,
-			role: "admin",
-			createdAt: OLD_ACCOUNT,
-		});
-		stubs.push(stubMethod(betterAuthApi, "signInEmail", () => new Response("{}", { status: 200 })));
-
-		expect(await loginAs("Admin@Example.com")).toBe("auth.two_factor_required");
-	});
-
-	test("new accounts sign in during the enrollment grace but not after it", async () => {
-		setEnforceTwoFactor(false);
-		systemSettingsStore.setRuntimeValue("auth.twoFactorMode", "all");
-		systemSettingsStore.setRuntimeValue("auth.twoFactorEnrollmentGraceDays", 2);
-		setupLogin({ role: "user", createdAt: NEW_ACCOUNT });
-		expect(await loginAs("grace-new@example.com")).toBe(200);
-
-		currentUser = { role: "user", createdAt: OLD_ACCOUNT };
-		expect(await loginAs("grace-old@example.com")).toBe("auth.two_factor_required");
+		expect(await loginFailureCode()).toBe("auth.two_factor_required");
 	});
 });
 

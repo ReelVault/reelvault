@@ -19,6 +19,8 @@ const DEFAULT_PROTOCOL_PORTS: Readonly<Record<string, string>> = { "http:": "80"
 const EXPLICIT_PORT = /:\d+$/;
 /** The manifest's `httpRequestsPerMinute` is a fixed one-minute window per plugin. */
 const PLUGIN_HTTP_QUOTA_WINDOW_MS = 60_000;
+/** Conservative default when a manifest omits `httpRequestsPerMinute`. */
+const DEFAULT_PLUGIN_HTTP_REQUESTS_PER_MINUTE = 60;
 const PLUGIN_HTTP_OVERFLOW_SCOPE = "plugin-http";
 const pluginHttpLimiter = new InMemoryRateLimiter();
 
@@ -29,11 +31,10 @@ function pluginHttpQuotaKey(pluginId: string): string {
 
 /** Refuses a plugin that has spent its declared request budget for the current minute. */
 export function assertPluginHttpQuota(pluginId: string, requestsPerMinute: number | undefined): void {
-	if (requestsPerMinute === undefined) return;
-
+	const limit = requestsPerMinute ?? DEFAULT_PLUGIN_HTTP_REQUESTS_PER_MINUTE;
 	const quota = pluginHttpLimiter.consume(
 		pluginHttpQuotaKey(pluginId),
-		requestsPerMinute,
+		limit,
 		PLUGIN_HTTP_QUOTA_WINDOW_MS,
 		Date.now(),
 		PLUGIN_HTTP_OVERFLOW_SCOPE,
@@ -42,7 +43,7 @@ export function assertPluginHttpQuota(pluginId: string, requestsPerMinute: numbe
 
 	throw new DomainError("too_many_requests", `Plugin ${pluginId} exceeded its HTTP request quota`, {
 		code: "plugin.http.rate_limited",
-		params: { plugin: pluginId, max: requestsPerMinute, retryAfterSeconds: Math.ceil(quota.resetMs / 1000) },
+		params: { plugin: pluginId, max: limit, retryAfterSeconds: Math.ceil(quota.resetMs / 1000) },
 	});
 }
 
@@ -50,7 +51,7 @@ export function assertPluginHttpQuota(pluginId: string, requestsPerMinute: numbe
 export interface PluginHttpQuotaUsage {
 	/** Requests the plugin spent in the current one-minute window. */
 	requests: number;
-	/** Seconds until that window resets; absent until the first request starts a window, or when no quota is declared. */
+	/** Seconds until that window resets; absent until the first request starts a window. */
 	resetSeconds?: number;
 }
 
@@ -62,11 +63,10 @@ export interface PluginHttpQuotaUsage {
  * full window that is not running.
  */
 export function getPluginHttpQuotaUsage(pluginId: string, requestsPerMinute: number | undefined): PluginHttpQuotaUsage {
-	if (requestsPerMinute === undefined) return { requests: 0 };
-
+	const limit = requestsPerMinute ?? DEFAULT_PLUGIN_HTTP_REQUESTS_PER_MINUTE;
 	const usage = pluginHttpLimiter.peek(
 		pluginHttpQuotaKey(pluginId),
-		requestsPerMinute,
+		limit,
 		Date.now(),
 		PLUGIN_HTTP_QUOTA_WINDOW_MS,
 		PLUGIN_HTTP_OVERFLOW_SCOPE,

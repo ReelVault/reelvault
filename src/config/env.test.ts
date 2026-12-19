@@ -119,7 +119,7 @@ const repoRoot = join(import.meta.dir, "../..");
 function bootEnv(rootDir: string, overrides: Record<string, string> = {}): Record<string, string> {
 	const inherited: Record<string, string> = {};
 	for (const [key, value] of Object.entries(Bun.env)) {
-		if (value !== undefined && key !== "BETTER_AUTH_SECRET" && key !== "ROOT_DIR") inherited[key] = value;
+		if (value !== undefined && key !== "BETTER_AUTH_SECRET" && key !== "ROOT_DIR" && key !== "REELVAULT_TEST_MODE") inherited[key] = value;
 	}
 
 	return { ...inherited, NODE_ENV: "production", SETUP_TOKEN_ENABLED: "false", ROOT_DIR: rootDir, ...overrides };
@@ -169,6 +169,26 @@ test("stays quiet when the environment and secrets.env carry the same BETTER_AUT
 
 	expect(result.exitCode).toBe(0);
 	expect(result.stderr.toString()).not.toContain("differs from");
+});
+
+test("NODE_ENV=test alone still persists generated secrets", () => {
+	const root = mkdtempSync(join(tmpdir(), "rv-secrets-boot-"));
+	tempDirs.push(root);
+
+	const result = boot(root, { NODE_ENV: "test" });
+
+	expect(result.exitCode).toBe(0);
+	expect(existsSync(join(root, "secrets.env"))).toBe(true);
+});
+
+test("the explicit test preload flag keeps generated secrets in memory", () => {
+	const root = mkdtempSync(join(tmpdir(), "rv-secrets-boot-"));
+	tempDirs.push(root);
+
+	const result = boot(root, { NODE_ENV: "test", REELVAULT_TEST_MODE: "true" });
+
+	expect(result.exitCode).toBe(0);
+	expect(existsSync(join(root, "secrets.env"))).toBe(false);
 });
 
 test("creates a missing data directory owner-only", () => {

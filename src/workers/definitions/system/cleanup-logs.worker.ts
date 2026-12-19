@@ -8,8 +8,15 @@ export const cleanupLogsWorker = defineMaintenanceWorker({
 	timeoutMs: MINUTE,
 	trigger: { id: "clean-logs-daily", type: "daily", timeOfDay: "03:00" },
 	run: async ({ signal }) => {
+		// awaits: sequential — old archives are compressed before retention decides what stays
+		const compressed = await adminLogsService.compressOldLogArchives(signal);
 		const result = await adminLogsService.purgeOldLogs(undefined, undefined, signal);
 
-		return { success: true, ...result };
+		return {
+			success: true,
+			...result,
+			compressedLogsCount: compressed.compressedCount,
+			compressedLogsFreedBytes: compressed.freedBytes,
+		};
 	},
 });

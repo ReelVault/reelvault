@@ -217,6 +217,28 @@ function write(stream: DailyRotatingStream, value: string): Promise<void> {
 	});
 }
 
+test("NODE_ENV=test alone still writes the operational log file", async () => {
+	const directory = await mkdtemp(join(tmpdir(), "reelvault-test-env-log-"));
+	temporaryDirectories.push(directory);
+	const moduleUrl = new URL("./logger.utils.ts", import.meta.url).href;
+	const script = `import { logger, flushLogs } from ${JSON.stringify(moduleUrl)}; logger.info("test-env-sink-probe"); await flushLogs(); process.exit(0);`;
+	const child = Bun.spawn([process.execPath, "--no-env-file", "-e", script], {
+		cwd: process.cwd(),
+		env: {
+			HOME: directory,
+			ROOT_DIR: directory,
+			NODE_ENV: "test",
+			LOG_LEVEL: "info",
+			BETTER_AUTH_SECRET: "test-secret-with-at-least-32-characters",
+		},
+		stdout: "ignore",
+		stderr: "ignore",
+	});
+
+	expect(await child.exited).toBe(0);
+	expect(await readFile(join(directory, "logs", "reelvault.log"), "utf8")).toContain("test-env-sink-probe");
+});
+
 test("LOG_LEVEL=trace writes trace records to the debug log sink", async () => {
 	const directory = await mkdtemp(join(tmpdir(), "reelvault-trace-log-"));
 	temporaryDirectories.push(directory);

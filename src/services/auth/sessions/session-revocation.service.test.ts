@@ -18,6 +18,7 @@ import { useTestDatabase } from "../../../../tests/helpers/test-database.helper"
 import { waitFor } from "../../../../tests/helpers/wait.helper";
 import {
 	endSessionsAfterPasswordChange,
+	evictExcessSessions,
 	revokeOtherUserSessions,
 	revokeUserSession,
 	revokeUserSessions,
@@ -102,6 +103,48 @@ describe("session revocation", () => {
 		expect(await revokeUserSession("user-1", "s-2")).toBe(false);
 
 		expect((await selectSessions(db.client())).map((row) => row.id)).toEqual(["s-2"]);
+	});
+});
+
+describe("per-account session cap", () => {
+	test("keeps the newest sessions including the completed login and revokes the oldest with their devices", async () => {
+		await seedUsers();
+		await insertSessions(db.client(), [
+			{
+				id: "s-old",
+				userId: "user-1",
+				token: "token-old",
+				createdAt: new Date("2026-01-01T00:00:00Z"),
+				expiresAt: new Date(Date.now() + 60_000),
+			},
+			{
+				id: "s-mid",
+				userId: "user-1",
+				token: "token-mid",
+				createdAt: new Date("2026-01-02T00:00:00Z"),
+				expiresAt: new Date(Date.now() + 60_000),
+			},
+			{
+				id: "s-new",
+				userId: "user-1",
+				token: "token-new",
+				createdAt: new Date("2026-01-03T00:00:00Z"),
+				expiresAt: new Date(Date.now() + 60_000),
+			},
+		]);
+		await insertPushDevices(db.client(), [
+			pushDeviceSeedForSession("device-old", "user-1", "ExponentPushToken[old]", "s-old"),
+			pushDeviceSeedForSession("device-mid", "user-1", "ExponentPushToken[mid]", "s-mid"),
+		]);
+
+		expect(await evictExcessSessions({ userId: "user-1", currentSessionId: "s-new" }, 2)).toBe(1);
+
+		expect((await selectSessions(db.client())).map((row) => row.id).toSorted()).toEqual(["s-mid", "s-new"]);
+		expect((await selectPushDevices(db.client())).map((row) => row.id)).toEqual(["device-mid"]);
+		await waitFor(async () => (await selectAdminAuditLogs(db.client())).length === 1);
+		const [audit] = await selectAdminAuditLogs(db.client());
+		expect(audit).toMatchObject({ resourceType: "auth.session_revocation", actorUserId: null });
+		expect(JSON.parse(audit?.afterJson ?? "{}")).toEqual({ outcome: "revoked", reason: "session_cap", sessionCount: 1, maxSessions: 2 });
 	});
 });
 

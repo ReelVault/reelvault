@@ -32,6 +32,17 @@ import { parseMetadataIncludes } from "@/services/catalog/metadata/records/metad
 
 const USER_INCLUDE_NAMES: ReadonlySet<string> = new Set(USER_INCLUDES);
 
+const DryRunQuerySchema = t.Object({ dryRun: t.Optional(t.Boolean()) });
+
+/** Dry-run preview of a delete: the rows and avatar files the cascade would remove, plus plugin refusals. */
+const AdminDeleteImpactSchema = t.Object({
+	dryRun: t.Literal(true),
+	profiles: t.Integer({ minimum: 0 }),
+	sessions: t.Integer({ minimum: 0 }),
+	files: t.Integer({ minimum: 0 }),
+	pluginRefusals: t.Integer({ minimum: 0 }),
+});
+
 /**
  * `GET /users/:userId` query: `include` with at most two names. The names
  * themselves are checked by the handler against `USER_INCLUDES`, so an
@@ -238,7 +249,8 @@ export const adminUsersRoutes = adminShell()
 	)
 	.delete(
 		"/users/:userId/profiles/:profileId",
-		async ({ params, actor, set }) => {
+		async ({ params, query, actor, set }) => {
+			if (query.dryRun === true) return await adminUsersService.previewDeleteProfile(params.userId, params.profileId);
 			await adminUsersService.deleteProfile(params.userId, params.profileId, actor);
 			set.status = 204;
 
@@ -247,11 +259,13 @@ export const adminUsersRoutes = adminShell()
 		{
 			rateLimit: routeLimit("admin-users-profile-delete", 10),
 			params: UserProfileIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
+			query: DryRunQuerySchema,
+			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: AdminDeleteImpactSchema, 204: t.Null() },
 			detail: {
 				operationId: "deleteAdminUserProfile",
 				summary: "Delete a user's profile as an administrator",
-				description: "Delete a user's profile as an administrator.",
+				description:
+					"Delete a user's profile as an administrator. With `dryRun: true` nothing is deleted and the response reports the impact counts instead.",
 			},
 		},
 	)
@@ -312,7 +326,8 @@ export const adminUsersRoutes = adminShell()
 	)
 	.delete(
 		"/users/:userId",
-		async ({ params, actor, set }) => {
+		async ({ params, query, actor, set }) => {
+			if (query.dryRun === true) return await adminUsersService.previewDelete(params.userId, actor);
 			await adminUsersService.delete(params.userId, actor);
 			set.status = 204;
 
@@ -321,11 +336,13 @@ export const adminUsersRoutes = adminShell()
 		{
 			rateLimit: routeLimit("admin-users-delete", 10),
 			params: UserIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
+			query: DryRunQuerySchema,
+			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: AdminDeleteImpactSchema, 204: t.Null() },
 			detail: {
 				operationId: "deleteAdminUser",
 				summary: "Permanently delete an account and its cascaded profiles, sessions, and account data",
-				description: "Permanently delete an account and its cascaded profiles, sessions, and account data.",
+				description:
+					"Permanently delete an account and its cascaded profiles, sessions, and account data. With `dryRun: true` nothing is deleted and the response reports the impact counts (profiles, active sessions, avatar files and plugin refusals) instead.",
 			},
 		},
 	);

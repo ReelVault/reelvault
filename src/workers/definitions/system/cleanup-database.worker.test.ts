@@ -225,4 +225,26 @@ describe("database cleanup audit retention", () => {
 
 		expect((await selectAdminAuditLogs(db.client())).map((entry) => entry.id)).toEqual(["audit-10-days"]);
 	});
+
+	test("prunes security event rows after thirty days while keeping general audit rows", async () => {
+		const now = new Date("2026-06-01T00:00:00.000Z");
+		setSystemTime(now);
+		systemSettingsStore.setRuntimeValues({ "system.database.auditRetentionDays": 0 });
+		const row = (id: string, resourceType: string, action: "create" | "update", daysOld: number) => ({
+			id,
+			action,
+			resourceType,
+			createdAt: new Date(now.getTime() - daysOld * 86_400_000),
+		});
+		await insertAdminAuditLogs(db.client(), [
+			row("event-old", "auth.login", "create", 40),
+			row("event-new", "auth.login", "create", 10),
+			row("settings-old", "settings", "update", 40),
+		]);
+
+		const result = await runCleanup();
+
+		expect(result).toMatchObject({ prunedSecurityEventsCount: 1 });
+		expect((await selectAdminAuditLogs(db.client())).map((entry) => entry.id).toSorted()).toEqual(["event-new", "settings-old"]);
+	});
 });

@@ -155,6 +155,7 @@ export class Shutdown {
 
 		process.on("unhandledRejection", (reason, promise) => {
 			logger.fatal("Unhandled rejection", reason, { hasPromise: Boolean(promise) });
+			onSignal("unhandledRejection");
 		});
 	}
 
@@ -264,7 +265,8 @@ export class Shutdown {
 		clearTimeout(this.shutdownTimeout);
 		// A crash is a failure even when every graceful stop step succeeds:
 		// Restart=on-failure units only restart a non-zero exit.
-		const exitCode = failedSteps === 0 && signal !== "uncaughtException" ? 0 : 1;
+		const fatalSignal = signal === "uncaughtException" || signal === "unhandledRejection";
+		const exitCode = failedSteps === 0 && !fatalSignal ? 0 : 1;
 		process.exit(exitCode);
 	}
 }

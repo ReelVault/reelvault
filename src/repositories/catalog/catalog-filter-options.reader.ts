@@ -5,6 +5,7 @@ import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { metadataReleaseYear } from "@/repositories/catalog/metadata/release-year.utils";
+import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "@/repositories/catalog/metadata-filters.utils";
 import { resolutionBucketExpression } from "@/repositories/media/filters.utils";
 import { createLoopYielder } from "@/utils/async/event-loop.utils";
 
@@ -172,6 +173,20 @@ async function readMetadataFilterValues(): Promise<Pick<FilterValues, "years" | 
 		.groupBy(metadataReleaseYear, schema.metadata.status)) as MetadataFilterRow[];
 
 	return marginalizeMetadataRows(rows);
+}
+
+/** Rating range restricted to the titles the profile's content-rating ceiling allows. */
+export async function readProfileCatalogRatings(policy: ContentRatingPolicyFilter): Promise<{ min: number; max: number }> {
+	const [row] = await databaseFactory
+		.getClient()
+		.select({
+			minRating: sql<number | null>`min(${schema.metadata.ratingValue})`.mapWith(Number),
+			maxRating: sql<number | null>`max(${schema.metadata.ratingValue})`.mapWith(Number),
+		})
+		.from(schema.metadata)
+		.where(and(titledWithFiles, buildContentRatingPolicyFilter(policy)));
+
+	return { min: row?.minRating ?? 0, max: row?.maxRating ?? 0 };
 }
 
 async function readResolutions(): Promise<CatalogFilterOption[]> {

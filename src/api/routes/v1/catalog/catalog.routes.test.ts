@@ -9,9 +9,11 @@ import { requestDedupMiddleware } from "@/api/middleware/http/request-dedup.midd
 import { librariesRoutes } from "@/api/routes/v1/libraries/libraries.routes";
 import { mediaFilesRoutes } from "@/api/routes/v1/media/media-files.routes";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import type { MethodStub } from "../../../../../tests/helpers/method-stub.helper";
+import { insertProfilePolicies, insertProfiles, insertUsers } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { catalogRoutes } from "./catalog.routes";
 
@@ -30,12 +32,14 @@ const stubs: MethodStub[] = [];
 beforeEach(() => {
 	clearRateLimitBuckets();
 	invalidateResponseBodies();
+	profilesRepository.invalidateCached("profile-kids");
 });
 
 afterEach(() => {
 	for (const stub of stubs.splice(0)) stub.restore();
 	invalidateResponseBodies();
 	clearRateLimitBuckets();
+	profilesRepository.invalidateCached("profile-kids");
 });
 
 async function seedCatalog(): Promise<void> {
@@ -49,8 +53,26 @@ async function seedCatalog(): Promise<void> {
 		{ id: "g-drama", stableKey: "drama", name: "Drama" },
 	]);
 	await db.insert(schema.metadata).values([
-		{ id: "m-1", stableKey: "alpha", title: "Alpha", type: "movie", releaseDate: "1999-05-01", status: "Released", ratingValue: 7.5 },
-		{ id: "m-2", stableKey: "beta", title: "Beta", type: "movie", releaseDate: "2004-08-12", status: "Released", ratingValue: 9 },
+		{
+			id: "m-1",
+			stableKey: "alpha",
+			title: "Alpha",
+			type: "movie",
+			releaseDate: "1999-05-01",
+			status: "Released",
+			ratingValue: 7.5,
+			contentRating: "G",
+		},
+		{
+			id: "m-2",
+			stableKey: "beta",
+			title: "Beta",
+			type: "movie",
+			releaseDate: "2004-08-12",
+			status: "Released",
+			ratingValue: 9,
+			contentRating: "R",
+		},
 		{ id: "m-3", stableKey: "gamma", title: "Gamma", type: "movie", releaseDate: "2018-03-02", status: "Ended" },
 	]);
 	await db.insert(schema.movies).values([
@@ -171,6 +193,33 @@ test("filter options validate against the SDK contract and reflect the seeded ca
 		{ value: "Released", count: 2 },
 	]);
 	expect(body.ratings).toEqual({ min: 7.5, max: 9 });
+});
+
+test("filter options apply the active profile rating ceiling only to the ratings range", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	await seedCatalog();
+	await insertUsers(client(), { id: "user-1", name: "User", email: "user@example.com", emailVerified: true });
+	await insertProfilePolicies(client(), {
+		id: "policy-kids",
+		name: "Kids",
+		rules: { "content.restrictRatings": true, "content.allowedRatings": ["G"], "content.includeUnrated": false },
+	});
+	await insertProfiles(client(), { id: "profile-kids", userId: "user-1", name: "Kids", policyId: "policy-kids" });
+
+	const response = await app.handle(
+		new Request("http://localhost/v1/metadata/filter-options", {
+			headers: { authorization: "Bearer first", "x-profile-id": "profile-kids" },
+		}),
+	);
+	const body = (await response.json()) as CatalogFilterOptions;
+
+	expect(response.status).toBe(200);
+	expect(body.ratings).toEqual({ min: 7.5, max: 7.5 });
+	expect(body.years).toEqual({ min: 1999, max: 2018 });
+	expect(body.genres).toEqual([
+		{ value: "g-action", label: "Action", count: 2 },
+		{ value: "g-drama", label: "Drama", count: 2 },
+	]);
 });
 
 test("filter options with groups=genres return only the genres block", async () => {

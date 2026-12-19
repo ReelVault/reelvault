@@ -39252,6 +39252,36 @@
         }
       }
     },
+    "/v1/auth/providers/{providerId}/callback": {
+      "get": {
+        "tags": [
+          "Auth"
+        ],
+        "operationId": "completeAuthProviderCallback",
+        "summary": "Redirect a provider callback to the client with its query parameters",
+        "security": [],
+        "description": "Thin redirect for the host-built plugin-auth callback URL: sends the browser to the app root with the provider's query parameters (state, code, …) intact so the client finishes the flow through the complete route.",
+        "parameters": [
+          {
+            "name": "providerId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "External provider identifier."
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Response for status 302",
+            "content": {
+              "type": "null"
+            }
+          }
+        }
+      }
+    },
     "/v1/auth/providers/{providerId}/complete": {
       "post": {
         "tags": [
@@ -69847,7 +69877,7 @@
         ],
         "operationId": "getMetadataFilterOptions",
         "summary": "Get metadata filter options",
-        "description": "Values and global title counts for every catalog filter, built from the library itself. `groups` keeps only the requested blocks; without it every block is returned.",
+        "description": "Values and global title counts for every catalog filter, built from the library itself. `groups` keeps only the requested blocks; without it every block is returned. The ratings range honors the active profile's content-rating ceiling; every other block stays global.",
         "parameters": [
           {
             "name": "groups",
@@ -81356,7 +81386,7 @@
         ],
         "operationId": "deleteAdminUser",
         "summary": "Permanently delete an account and its cascaded profiles, sessions, and account data",
-        "description": "Permanently delete an account and its cascaded profiles, sessions, and account data.",
+        "description": "Permanently delete an account and its cascaded profiles, sessions, and account data. With `dryRun: true` nothing is deleted and the response reports the impact counts (profiles, active sessions, avatar files and plugin refusals) instead.",
         "parameters": [
           {
             "name": "userId",
@@ -81369,9 +81399,97 @@
               "type": "string"
             },
             "description": "User identifier."
+          },
+          {
+            "name": "dryRun",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "When true, report what would happen without changing anything."
           }
         ],
         "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "dryRun",
+                    "profiles",
+                    "sessions",
+                    "files",
+                    "pluginRefusals"
+                  ],
+                  "properties": {
+                    "dryRun": {
+                      "const": true,
+                      "type": "boolean"
+                    },
+                    "profiles": {
+                      "minimum": 0,
+                      "anyOf": [
+                        {
+                          "format": "integer",
+                          "default": 0,
+                          "type": "string"
+                        },
+                        {
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      ]
+                    },
+                    "sessions": {
+                      "minimum": 0,
+                      "anyOf": [
+                        {
+                          "format": "integer",
+                          "default": 0,
+                          "type": "string"
+                        },
+                        {
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      ]
+                    },
+                    "files": {
+                      "minimum": 0,
+                      "anyOf": [
+                        {
+                          "format": "integer",
+                          "default": 0,
+                          "type": "string"
+                        },
+                        {
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      ]
+                    },
+                    "pluginRefusals": {
+                      "minimum": 0,
+                      "anyOf": [
+                        {
+                          "format": "integer",
+                          "default": 0,
+                          "type": "string"
+                        },
+                        {
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
           "204": {
             "description": "Response for status 204",
             "content": {
@@ -82705,7 +82823,7 @@
         ],
         "operationId": "deleteAdminUserProfile",
         "summary": "Delete a user's profile as an administrator",
-        "description": "Delete a user's profile as an administrator.",
+        "description": "Delete a user's profile as an administrator. With `dryRun: true` nothing is deleted and the response reports the impact counts instead.",
         "parameters": [
           {
             "name": "userId",
@@ -82730,9 +82848,97 @@
               "type": "string"
             },
             "description": "Profile identifier."
+          },
+          {
+            "name": "dryRun",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "When true, report what would happen without changing anything."
           }
         ],
         "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "dryRun",
+                    "profiles",
+                    "sessions",
+                    "files",
+                    "pluginRefusals"
+                  ],
+                  "properties": {
+                    "dryRun": {
+                      "const": true,
+                      "type": "boolean"
+                    },
+                    "profiles": {
+                      "minimum": 0,
+                      "anyOf": [
+                        {
+                          "format": "integer",
+                          "default": 0,
+                          "type": "string"
+                        },
+                        {
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      ]
+                    },
+                    "sessions": {
+                      "minimum": 0,
+                      "anyOf": [
+                        {
+                          "format": "integer",
+                          "default": 0,
+                          "type": "string"
+                        },
+                        {
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      ]
+                    },
+                    "files": {
+                      "minimum": 0,
+                      "anyOf": [
+                        {
+                          "format": "integer",
+                          "default": 0,
+                          "type": "string"
+                        },
+                        {
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      ]
+                    },
+                    "pluginRefusals": {
+                      "minimum": 0,
+                      "anyOf": [
+                        {
+                          "format": "integer",
+                          "default": 0,
+                          "type": "string"
+                        },
+                        {
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
           "204": {
             "description": "Response for status 204",
             "content": {

@@ -18,8 +18,6 @@ interface DerivedColumnOptions<TTable extends DatabaseTables> {
 	expression: SQL;
 	/** SQL predicate that is true when the stored value disagrees with the live rows. */
 	driftExpression: SQL | undefined;
-	/** Full UPDATE statement for the offline rebuild that bypasses the Drizzle client. */
-	rawExpression?: string | undefined;
 }
 
 /**
@@ -34,12 +32,8 @@ export function createDerivedColumnWriter<TTable extends DatabaseTables>({
 	set,
 	expression,
 	driftExpression,
-	rawExpression,
 }: DerivedColumnOptions<TTable>) {
 	return {
-		/** The raw statement carried through for the offline catalog rebuild. */
-		rawExpression,
-
 		refresh: async (entityIds: readonly string[], tx?: DatabaseTransaction): Promise<void> => {
 			const ids = [...new Set(entityIds)];
 			if (ids.length === 0) return;

@@ -18,6 +18,7 @@ export const pluginGrants = sqliteTable("plugin_grants", {
 	permissionsHash: text("permissions_hash").notNull(),
 
 	approvedAt: integer("approved_at", { mode: "timestamp" }).notNull(),
+	/** Admin user id, `legacy` for v1 auto-grants, or `deleted` once the approving account is removed. */
 	approvedBy: text("approved_by").notNull(),
 	legacy: integer("legacy", { mode: "boolean" }).notNull().default(false),
 	revokedAt: integer("revoked_at", { mode: "timestamp" }),

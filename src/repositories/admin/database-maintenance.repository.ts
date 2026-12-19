@@ -4,6 +4,7 @@ import { getTableColumns, getTableName } from "drizzle-orm";
 import { serverConstants } from "@/config/server/server.constants";
 import { databaseFactory, MIGRATIONS_TABLE_NAME } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { isExpectedFtsTrigger } from "@/integrations/drizzle-orm/query/fts.initializer";
 import { DomainError } from "@/utils/errors/domain.errors";
 
 /** Opens a backup read-only; a file that cannot be read yields no answer rather than throwing at the caller. */
@@ -159,6 +160,31 @@ export const databaseMaintenanceRepository = {
 
 			return row && Number.isInteger(row.count) ? row.count : null;
 		});
+	},
+
+	/**
+	 * Whether a backup's `sqlite_master` holds only schema object kinds ReelVault
+	 * creates: tables, indexes and the known FTS maintenance triggers. Views and
+	 * any foreign trigger could execute SQL when the restored database is opened,
+	 * so restore refuses them before the swap.
+	 */
+	isBackupSchemaSafe(path: string): boolean {
+		const safe = readBackupDatabase(path, (db) => {
+			const rows = db
+				.query<{ type: string; name: string; sql: string | null }, []>(
+					"SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'",
+				)
+				.all();
+			for (const row of rows) {
+				if (row.type === "view") return false;
+				if (row.type !== "table" && row.type !== "index" && row.type !== "trigger") return false;
+				if (row.type === "trigger" && !isExpectedFtsTrigger(row.name, row.sql)) return false;
+			}
+
+			return true;
+		});
+
+		return safe === true;
 	},
 
 	/** Migration tags recorded inside a backup, in apply order; empty when there is no journal. */

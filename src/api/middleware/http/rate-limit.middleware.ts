@@ -50,6 +50,15 @@ function perParamBucketSegment(value: unknown): string {
 	return UNSAFE_PER_PARAM_SEGMENT;
 }
 
+/** A bounded user-supplied body field (the login e-mail) as a bucket segment; invalid or oversized values pool together. */
+function perBodyBucketSegment(value: unknown): string {
+	if (typeof value !== "string") return UNSAFE_PER_PARAM_SEGMENT;
+	const normalized = value.trim().toLowerCase();
+	if (normalized.length === 0 || normalized.length > 320) return UNSAFE_PER_PARAM_SEGMENT;
+
+	return encodeURIComponent(normalized);
+}
+
 /**
  * The rate-limit budget of a route: the bucket name, the request count and the
  * window they count in.
@@ -217,7 +226,7 @@ function readRequestSubject(context: object) {
 
 export const rateLimitMiddleware = new Elysia({ name: "RateLimitMiddleware" })
 	.macro({
-		rateLimit: (options: { name: string; max: number; windowMs: number; perParam?: string }) => ({
+		rateLimit: (options: { name: string; max: number; windowMs: number; perParam?: string; perBody?: string }) => ({
 			beforeHandle(context) {
 				const { userId, profileId, params } = readRequestSubject(context);
 				const { request, server, set } = context;
@@ -230,7 +239,11 @@ export const rateLimitMiddleware = new Elysia({ name: "RateLimitMiddleware" })
 				// so one chatty plugin cannot exhaust the budget of all the others. Values that fail
 				// the bounded safe-id shape share one bucket instead of minting a new one.
 				const scoped = options.perParam ? perParamBucketSegment(params?.[options.perParam]) : "";
-				const key = `${options.name}${scoped ? `:${scoped}` : ""}:${identity}`;
+				// `perBody` keys the route budget by a body field beside the caller identity, so
+				// different accounts behind one NAT address keep separate login budgets.
+				const body = "body" in context && isRecord(context.body) ? context.body : undefined;
+				const bodyScope = options.perBody && body ? `:${perBodyBucketSegment(body[options.perBody])}` : "";
+				const key = `${options.name}${scoped ? `:${scoped}` : ""}${bodyScope}:${identity}`;
 				const result = rateLimiter.consume(key, routeMax, options.windowMs, Date.now(), options.name);
 				// The route's budget is reported on every answer, so clients can pace themselves before a 429.
 				setRateLimitHeaders(set.headers, routeMax, result.remaining, result.resetMs);

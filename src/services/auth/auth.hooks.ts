@@ -1,11 +1,13 @@
 import { AdminCreateUserSchema, RegisterRequestSchema } from "@reelvault/sdk/common";
 import type { PluginLoginMethod, UserCreationCandidate, UserDeletionCandidate, UserRegistrationCandidate } from "@reelvault/sdk/plugin";
 import { Value } from "@sinclair/typebox/value";
+import { serverConfig } from "@/config/server/server.config";
 import { registerTypeboxFormats } from "@/config/typebox-formats.config";
 import type { AuthSessionCreation } from "@/integrations/better-auth/better-auth.ports";
 import { sessionsRepository } from "@/repositories/auth/sessions.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
 import { recordSecurityEvent } from "@/services/admin/audit/security-audit.utils";
+import { evictExcessSessions } from "@/services/auth/sessions/session-revocation.service";
 import { assertTwoFactorLoginAllowed, twoFactorEnforcementEnabled } from "@/services/auth/two-factor/two-factor.policy";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { assertHookChangesAllowed, hookCandidateInvalid, PLUGIN_HOOK_NAMES, pluginHookBus } from "@/system/extensions/plugin.hooks";
@@ -117,36 +119,48 @@ export function sessionLoginMethod(path: string | undefined): "password" | undef
 /** Better Auth's session-creating hook: refuses the login before the session row is written. */
 export async function beforeSessionLogin(session: AuthSessionCreation): Promise<void> {
 	const method = sessionLoginMethod(session.path);
-	// Every Better Auth session path (sign-in, sign-up, 2FA verification, password
-	// change) goes through this hook; enforce the 2FA policy before the row exists.
-	if (twoFactorEnforcementEnabled()) {
-		const policyUser = await usersRepository.findById(session.userId);
-		if (policyUser) assertTwoFactorLoginAllowed({ ...policyUser, role: normalizeAccountRole(policyUser.role) });
-	}
-	if (method === undefined) return;
-	if (!pluginHookBus.hasHandlers(PLUGIN_HOOK_NAMES.userLogin)) return;
+	const needsPolicy = twoFactorEnforcementEnabled();
+	const needsLoginHook = method !== undefined && pluginHookBus.hasHandlers(PLUGIN_HOOK_NAMES.userLogin);
+	if (!(needsPolicy || needsLoginHook)) return;
 
 	const user = await usersRepository.findById(session.userId);
 	if (!user) return;
+	// Every Better Auth session path (sign-in, sign-up, 2FA verification, password
+	// change) goes through this hook; enforce the 2FA policy before the row exists.
+	if (needsPolicy) assertTwoFactorLoginAllowed({ ...user, role: normalizeAccountRole(user.role) });
+	if (method === undefined || !needsLoginHook) return;
+	// A password sign-in that still requires a second factor creates a temporary
+	// session here; the two-factor plugin discards it. The completed login runs
+	// the hook once more when the challenge is verified.
+	if (session.path === "/sign-in/email" && user.twoFactorEnabled) return;
 
 	await runBeforeUserLogin({ userId: user.id, email: user.email, ip: getStampedClientIp(session.headers), method });
 }
 
-/** Better Auth's session-created hook: backfills missing client metadata on the stored row. */
+/** Better Auth's session-created hook: backfills missing client metadata and enforces the per-account session cap. */
 export async function afterSessionLogin(session: AuthSessionCreation): Promise<void> {
-	if (!(session.sessionId && session.headers)) return;
-	const missingIp = !isNonEmptyString(session.ipAddress);
-	const missingUserAgent = !isNonEmptyString(session.userAgent);
-	if (!(missingIp || missingUserAgent)) return;
-
-	const ipAddress = missingIp ? getStampedClientIp(session.headers) : null;
-	const userAgent = missingUserAgent ? session.headers.get("user-agent") : null;
-	await sessionsRepository.updateClientMetadata({
-		sessionId: session.sessionId,
-		userId: session.userId,
-		...(isNonEmptyString(ipAddress) ? { ipAddress } : {}),
-		...(isNonEmptyString(userAgent) ? { userAgent } : {}),
-	});
+	if (!session.sessionId) return;
+	if (session.headers) {
+		const missingIp = !isNonEmptyString(session.ipAddress);
+		const missingUserAgent = !isNonEmptyString(session.userAgent);
+		if (missingIp || missingUserAgent) {
+			const ipAddress = missingIp ? getStampedClientIp(session.headers) : null;
+			const userAgent = missingUserAgent ? session.headers.get("user-agent") : null;
+			await sessionsRepository.updateClientMetadata({
+				sessionId: session.sessionId,
+				userId: session.userId,
+				...(isNonEmptyString(ipAddress) ? { ipAddress } : {}),
+				...(isNonEmptyString(userAgent) ? { userAgent } : {}),
+			});
+		}
+	}
+	// A password sign-in that still needs a second factor creates a temporary
+	// session; the challenge verification enforces the cap once it survives.
+	if (session.path === "/sign-in/email") {
+		const user = await usersRepository.findById(session.userId);
+		if (user?.twoFactorEnabled === true) return;
+	}
+	await evictExcessSessions({ userId: session.userId, currentSessionId: session.sessionId }, serverConfig.auth.maxSessionsPerAccount);
 }
 
 /**

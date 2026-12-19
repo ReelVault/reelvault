@@ -1,14 +1,73 @@
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
+import { sessionsRepository } from "@/repositories/auth/sessions.repository";
+import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
 import { apiKeysService } from "@/services/admin/access/api-keys.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
+import { runBeforeUserDelete } from "@/services/auth/auth.hooks";
 import {
 	MIN_SESSION_IDLE_SECONDS,
 	MIN_SESSION_LIFETIME_SECONDS,
 	serverSessionLifetimeSeconds,
+	sessionPolicyCutoffs,
 } from "@/services/auth/sessions/session-policy.service";
 import { revokeUserSessions } from "@/services/auth/sessions/session-revocation.service";
-import { assertPresent, DomainError } from "@/utils/errors/domain.errors";
+import { normalizeAccountRole } from "@/utils/auth/role.utils";
+import { assertFound, assertPresent, DomainError } from "@/utils/errors/domain.errors";
+
+/** Dry-run preview of deleting an account or one profile: what the cascade would remove. */
+export interface AdminDeleteImpact {
+	dryRun: true;
+	profiles: number;
+	sessions: number;
+	files: number;
+	pluginRefusals: number;
+}
+
+/** Read-only preview of an account deletion; runs the plugin delete hook only to count refusals. */
+export async function previewAccountDeletion(userId: string, actorUserId?: string): Promise<AdminDeleteImpact> {
+	const user = await usersRepository.findById(userId);
+	assertFound(user, "User", userId);
+	if (user.id === actorUserId)
+		throw new DomainError("forbidden", "You cannot delete your own account", { code: "admin.self_delete_forbidden" });
+	// awaits: sequential — the last-admin refusal must happen before the preview reads
+	await assertNotLastAdmin(user);
+	const [profiles, sessions] = await Promise.all([
+		profilesRepository.findByUserId(userId),
+		sessionsRepository.countActiveByUserId(userId, sessionPolicyCutoffs(user, new Date())),
+	]);
+	let pluginRefusals = 0;
+	try {
+		await runBeforeUserDelete({
+			userId: user.id,
+			email: user.email,
+			name: user.name,
+			role: normalizeAccountRole(user.role),
+			profiles: profiles.map((profile) => ({ id: profile.id, name: profile.name })),
+		});
+	} catch (error) {
+		if (!(error instanceof DomainError && error.code === "plugin.hook_rejected")) throw error;
+		pluginRefusals = 1;
+	}
+
+	return {
+		dryRun: true,
+		profiles: profiles.length,
+		sessions,
+		files: profiles.filter((profile) => profile.avatarUrl !== null && profile.avatarUrl.length > 0).length,
+		pluginRefusals,
+	};
+}
+
+export function previewProfileDeletion(profile: { avatarUrl: string | null }): AdminDeleteImpact {
+	return {
+		dryRun: true,
+		profiles: 1,
+		sessions: 0,
+		files: profile.avatarUrl !== null && profile.avatarUrl.length > 0 ? 1 : 0,
+		pluginRefusals: 0,
+	};
+}
 
 /** The account fields one admin update may change. */
 export interface AdminUserUpdate {

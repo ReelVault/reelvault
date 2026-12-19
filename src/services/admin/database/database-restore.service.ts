@@ -425,6 +425,12 @@ export class DatabaseRestoreService {
 			}
 			this.logger.warn("Inspecting a legacy backup without a manifest", { fileName });
 		}
+		if (!databaseMaintenanceRepository.isBackupSchemaSafe(backup.filePath)) {
+			throw new DomainError("validation", "Backup schema contains unexpected objects", {
+				code: "database.backup_invalid",
+				params: { fileName },
+			});
+		}
 		this.warnOnSecretMismatch(fileName, inspection);
 
 		const contents = databaseMaintenanceRepository.inspectBackupContents(backup.filePath);

@@ -135,11 +135,16 @@ export async function setWebhookConfig(
 }
 
 function shouldRouteWithSet(event: NotificationEvent, typeSet: ReadonlySet<string>): boolean {
-	if (typeSet.size === 0) return false;
 	const category = categoryForNotification(event.type, event.sourcePluginId);
 	if (isCriticalNotification(event.type, category)) return true;
+	if (typeSet.size === 0) return false;
 
 	return typeSet.has(event.type);
+}
+
+/** With no types selected only an explicitly configured webhook URL enables delivery (for critical alerts). */
+function hasEmptySelectionWithNoUrl(config: MemoizedWebhookConfig): boolean {
+	return config.typeSet.size === 0 && config.url.trim().length === 0;
 }
 
 /**
@@ -155,7 +160,7 @@ export function shouldRouteToWebhook(event: NotificationEvent, types: readonly s
 /** Signed, SSRF-guarded delivery. Failures are logged with sanitized values. */
 export async function dispatchWebhook(event: NotificationEvent): Promise<void> {
 	const config = memoizedWebhookConfig();
-	if (!shouldRouteWithSet(event, config.typeSet)) return;
+	if (hasEmptySelectionWithNoUrl(config) || !shouldRouteWithSet(event, config.typeSet)) return;
 
 	const secret = plaintextSecretFor(config);
 	const now = new Date();
@@ -219,5 +224,8 @@ export function webhookRoutedForType(type: string, sourcePluginId?: string | nul
 		sourcePluginId: sourcePluginId ?? undefined,
 	};
 
-	return shouldRouteWithSet(minimal, memoizedWebhookConfig().typeSet);
+	const config = memoizedWebhookConfig();
+	if (hasEmptySelectionWithNoUrl(config)) return false;
+
+	return shouldRouteWithSet(minimal, config.typeSet);
 }

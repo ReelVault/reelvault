@@ -107,7 +107,7 @@ export class SqliteConnection {
 		// the folder holds the database and its WAL sidecars.
 		// Tests import this module process-wide; they pre-create the file 0600 and must
 		// keep the suite's own umask so unrelated mode assertions stay meaningful.
-		if (process.platform !== "win32" && env.NODE_ENV !== "test") process.umask(0o077);
+		if (process.platform !== "win32" && env.REELVAULT_TEST_MODE !== "true") process.umask(0o077);
 		mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
 		// Pre-create the database owner-only so the very first open cannot create a
 		// world-readable file and the WAL/SHM sidecars inherit the same mode.

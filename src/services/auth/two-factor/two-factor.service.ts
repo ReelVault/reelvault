@@ -104,6 +104,7 @@ export const twoFactorService = {
 		// per account: the same digits are a different code for every other account.
 		const replayKey = totpReplayKey(userId, code);
 		if (usedTotpCodes.get(replayKey)) {
+			recordTwoFactorFailure(userId, headers, "totp", "auth.two_factor.invalid_code");
 			throw new DomainError("unauthorized", "Two-factor code was already used", { code: "auth.two_factor.invalid_code" });
 		}
 		usedTotpCodes.set(replayKey, true);
@@ -117,6 +118,7 @@ export const twoFactorService = {
 		} catch (error) {
 			// A rejected code never signed anyone in, so it is not burned.
 			usedTotpCodes.delete(replayKey);
+			recordTwoFactorFailure(userId, headers, "totp", error instanceof DomainError ? error.code : "auth.two_factor.failed");
 
 			throw error;
 		}
@@ -131,11 +133,17 @@ export const twoFactorService = {
 		// Better Auth spends a backup code on success, so it needs no replay cache; the per-account
 		// counter is what bounds guessing these longer-lived secrets from rotating addresses.
 		const { addressKey, ceilingKey } = consumeTwoFactorAttempt(userId, headers);
-		const response = await withErrorMapping(betterAuthApi.verifyBackupCode({ code, headers }), "auth.two_factor.invalid_backup_code");
-		twoFactorAttemptLimiter.reset(addressKey);
-		twoFactorAttemptLimiter.reset(ceilingKey);
+		try {
+			const response = await withErrorMapping(betterAuthApi.verifyBackupCode({ code, headers }), "auth.two_factor.invalid_backup_code");
+			twoFactorAttemptLimiter.reset(addressKey);
+			twoFactorAttemptLimiter.reset(ceilingKey);
 
-		return rewriteCookieDomain(response, headers.get("origin"), headers.get("host"));
+			return rewriteCookieDomain(response, headers.get("origin"), headers.get("host"));
+		} catch (error) {
+			recordTwoFactorFailure(userId, headers, "backupCode", error instanceof DomainError ? error.code : "auth.two_factor.failed");
+
+			throw error;
+		}
 	},
 
 	async generateBackupCodes(headers: Headers, password: string): Promise<Response> {
@@ -195,6 +203,17 @@ function consumeTwoFactorAttempt(userId: string, headers: Headers): { addressKey
 	}
 
 	return { addressKey, ceilingKey };
+}
+
+/** Records a failed two-factor verification with the pending account and caller metadata, never the code. */
+function recordTwoFactorFailure(userId: string, headers: Headers, method: "totp" | "backupCode", code: string): void {
+	recordSecurityEvent(logger, {
+		action: "create",
+		resourceType: "auth.two_factor",
+		resourceId: userId,
+		after: { outcome: "failure", code, method },
+		context: { actorUserId: userId, headers },
+	});
 }
 
 function denyTwoFactorAttempt(userId: string, headers: Headers, resetMs: number, limit: "address" | "account"): never {

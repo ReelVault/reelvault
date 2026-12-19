@@ -32,7 +32,9 @@ The anonymous reads answer without a session. The server still enforces authoriz
 `watchlist.manage.own`). `getPermissions()` in `src/services/auth/permission.service.ts` maps a
 principal to that list: admins receive all permissions, other signed-in users receive
 `playback.play` and `watchlist.manage.own`, anonymous requests receive none. `getNavigation()`
-derives route ids from the same list; plugin pages are reserved and currently empty.
+derives route ids from the same list; plugin pages are reserved and currently empty. The list
+stays role-based: per-profile policy blobs such as `blockPlayback`/`blockDownloads` are applied in
+navigation and object actions, not folded into `GET /me/permissions`.
 
 Permissions answer "may this session attempt this kind of operation?" They do not answer "is this
 specific object playable right now?" — that is an action.

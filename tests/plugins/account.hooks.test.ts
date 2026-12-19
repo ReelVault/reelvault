@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { rejectPluginHook } from "@reelvault/sdk/plugin";
 import { stubMethod } from "../helpers/method-stub.helper";
-import { insertVerifiedUser } from "../helpers/rows.fixture";
+import { insertUsers, insertVerifiedUser } from "../helpers/rows.fixture";
 import { useTestDatabase } from "../helpers/test-database.helper";
 import { waitFor } from "../helpers/wait.helper";
 
@@ -252,6 +252,28 @@ describe("beforeUserLogin hook on a password sign-in", () => {
 
 		await expect(beforeSessionLogin({ userId: "user-1", path: "/sign-in/email", headers: undefined })).resolves.toBeUndefined();
 		expect(lookups.calls).toEqual([]);
+	});
+
+	it("skips the temporary two-factor password session and runs once for the completed challenge", async () => {
+		await insertUsers(db.client(), {
+			id: "user-2fa",
+			name: "Two Factor",
+			email: "two-factor@example.com",
+			emailVerified: true,
+			twoFactorEnabled: true,
+		});
+		const methods: string[] = [];
+		unsubscribers.push(
+			pluginHookBus.register("account-plugin", "beforeUserLogin", ({ candidate }) => {
+				methods.push(candidate.method);
+				return undefined;
+			}),
+		);
+
+		await expect(beforeSessionLogin({ userId: "user-2fa", path: "/sign-in/email", headers: undefined })).resolves.toBeUndefined();
+		expect(methods).toEqual([]);
+		await expect(beforeSessionLogin({ userId: "user-2fa", path: "/two-factor/verify-totp", headers: undefined })).resolves.toBeUndefined();
+		expect(methods).toEqual(["password"]);
 	});
 
 	it("passes the stored user to the login hook before a two-factor verification", async () => {

@@ -145,6 +145,7 @@ const DECLARED_TAGS = [
 const PUBLIC_OPERATIONS = [
 	"GET /v1/announcement",
 	"GET /v1/auth/providers",
+	"GET /v1/auth/providers/{providerId}/callback",
 	"GET /v1/health/",
 	"GET /v1/health/live",
 	"GET /v1/health/ready",
@@ -262,12 +263,12 @@ describe("published OpenAPI document", () => {
 		expect(undescribed).toEqual([]);
 	});
 
-	test("every declared error response carries a description and a schema, and every operation answers a success status", async () => {
+	test("every declared error response carries a description and a schema, and every operation answers a success or redirect status", async () => {
 		const operations = await publishedOperations();
 		const incomplete: string[] = [];
 		for (const { key, operation } of operations) {
 			const responses = operation.responses ?? {};
-			if (!Object.keys(responses).some((status) => status.startsWith("2"))) incomplete.push(`${key} success`);
+			if (!Object.keys(responses).some((status) => status.startsWith("2") || status.startsWith("3"))) incomplete.push(`${key} success`);
 			for (const status of ERROR_STATUSES) {
 				const response = responses[status];
 				if (!response) continue;

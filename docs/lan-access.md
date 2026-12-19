@@ -58,4 +58,6 @@ The probe is a LAN broadcast, and it does not cross Docker's default bridge netw
 
 Set `APP_PUBLIC_URL` to the PC's LAN URL (for example `http://192.168.1.20:3030`) in either case. Without it, a wildcard bind advertises the container's own interface address, which the TV cannot reach. With it, the reply advertises the URL you set.
 
-Discovery is a convenience. Every client also accepts the server URL typed by hand.
+Discovery is a convenience and its replies are unauthenticated advisory data — any device on the
+LAN can announce an address. Clients never auto-trust a discovered URL; the operator confirms the
+server before connecting, and every client also accepts a URL typed by hand.

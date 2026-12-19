@@ -357,20 +357,17 @@ describe("assertPluginHttpQuota", () => {
 		);
 	});
 
-	it("does not limit a plugin without a declared request quota", () => {
-		const pluginId = "org.reelvault.http-unlimited";
-		const failure = () => {
-			try {
-				assertPluginHttpQuota(pluginId, undefined);
-				assertPluginHttpQuota(pluginId, undefined);
+	it("applies the default sixty-per-minute quota when the manifest omits a request quota", () => {
+		const pluginId = "org.reelvault.http-default-quota";
+		for (let index = 0; index < 60; index += 1) assertPluginHttpQuota(pluginId, undefined);
 
-				return undefined;
-			} catch (error) {
-				return error;
-			}
-		};
-
-		expect(failure()).toBeUndefined();
+		expect(() => assertPluginHttpQuota(pluginId, undefined)).toThrow(
+			expect.objectContaining({
+				category: "too_many_requests",
+				code: "plugin.http.rate_limited",
+				params: { plugin: pluginId, max: 60, retryAfterSeconds: 60 },
+			}),
+		);
 	});
 });
 
@@ -411,7 +408,10 @@ describe("getPluginHttpQuotaUsage", () => {
 		expect(getPluginHttpQuotaUsage("org.reelvault.http-usage-unused", 5)).toEqual({ requests: 0 });
 	});
 
-	it("reports no requests and no reset for a plugin without a declared request quota", () => {
-		expect(getPluginHttpQuotaUsage("org.reelvault.http-usage-unlimited", undefined)).toEqual({ requests: 0 });
+	it("reports spending against the default quota when the manifest omits one", () => {
+		const pluginId = "org.reelvault.http-usage-default";
+		assertPluginHttpQuota(pluginId, undefined);
+
+		expect(getPluginHttpQuotaUsage(pluginId, undefined)).toEqual({ requests: 1, resetSeconds: 60 });
 	});
 });

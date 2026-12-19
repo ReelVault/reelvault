@@ -66,6 +66,35 @@ function triggerNames(index: FtsIndexDefinition): readonly string[] {
 	return [`${index.table}_insert`, `${index.table}_delete`, `${index.table}_update`];
 }
 
+/** Legacy content-carrying `people_fts` trigger bodies shipped before the external-content conversion. */
+const LEGACY_PEOPLE_FTS_TRIGGER_SQL: Readonly<Record<string, string>> = {
+	people_fts_insert:
+		"CREATE TRIGGER people_fts_insert AFTER INSERT ON people BEGIN INSERT INTO people_fts (rowid, name, person_id) VALUES (new.rowid, new.name, new.id); END",
+	people_fts_delete: "CREATE TRIGGER people_fts_delete AFTER DELETE ON people BEGIN DELETE FROM people_fts WHERE rowid = old.rowid; END",
+	people_fts_update:
+		"CREATE TRIGGER people_fts_update AFTER UPDATE OF name ON people BEGIN DELETE FROM people_fts WHERE rowid = old.rowid; INSERT INTO people_fts (rowid, name, person_id) VALUES (new.rowid, new.name, new.id); END",
+};
+
+function normalizedTriggerSql(sql: string): string {
+	return normalizedSql(sql).replaceAll("ifnotexists", "");
+}
+
+/** Whether `name` + `sql` is exactly one of the known FTS maintenance trigger definitions. */
+export function isExpectedFtsTrigger(name: string, sql: string | null): boolean {
+	if (sql === null) return false;
+	const actual = normalizedTriggerSql(sql);
+	for (const index of FTS_INDEXES) {
+		if (!triggerNames(index).includes(name)) continue;
+		for (const statement of triggerStatements(index)) {
+			if (statement.startsWith(`CREATE TRIGGER ${name} `) && normalizedTriggerSql(statement) === actual) return true;
+		}
+		const legacy = LEGACY_PEOPLE_FTS_TRIGGER_SQL[name];
+		if (legacy !== undefined && normalizedTriggerSql(legacy) === actual) return true;
+	}
+
+	return false;
+}
+
 /** Names of every source table, FTS table and trigger present in `sqlite_master`. */
 function existingObjectNames(db: Database): Set<string> {
 	const wanted = new Set<string>();

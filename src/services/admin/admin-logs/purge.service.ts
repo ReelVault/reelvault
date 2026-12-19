@@ -1,5 +1,7 @@
-import { readdir, rmdir, truncate } from "node:fs/promises";
+import { readdir, readFile, rename, rmdir, truncate, unlink, utimes, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
 import { file as bunFile } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import { DAY } from "@/config/server/server.constants";
@@ -8,9 +10,75 @@ import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { directoryExists } from "@/utils/filesystem/directory.utils";
+import { fileExists } from "@/utils/filesystem/file.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { isFiniteNumber } from "@/utils/types/type.utils";
 import { adminLogsLog } from "./admin-logs.logger";
+
+const gzipAsync = promisify(gzip);
+/** Rotated archives older than this are compressed in place by the daily log cleanup. */
+export const LOG_ARCHIVE_COMPRESSION_AGE_DAYS = 7;
+
+/** Reduces disk use of old rotated log archives by gzipping `.log` files older than the configured age. */
+export async function compressOldLogArchives(signal?: AbortSignal, ageDays: number = LOG_ARCHIVE_COMPRESSION_AGE_DAYS) {
+	return await runSafely(
+		adminLogsLog,
+		"compressOldLogArchives",
+		async () => {
+			throwIfAborted(signal);
+			const logsDir = serverConfig.paths.logs;
+			if (!(await directoryExists(logsDir))) return { scannedCount: 0, compressedCount: 0, freedBytes: 0 };
+
+			const cutoffMs = Date.now() - ageDays * DAY;
+			let scannedCount = 0;
+			let compressedCount = 0;
+			let freedBytes = 0;
+			await walkLogFiles(logsDir, {
+				logger: adminLogsLog.logger,
+				signal,
+				onFile: async (fullPath, stats) => {
+					scannedCount++;
+					if (stats.mtime.getTime() >= cutoffMs || isActiveLogFile(fullPath)) return;
+					const result = await compressLogArchive(fullPath, stats.size, stats.mtime, signal);
+					if (!result.compressed) return;
+					compressedCount++;
+					freedBytes += result.freedBytes;
+				},
+			});
+
+			return { scannedCount, compressedCount, freedBytes };
+		},
+		{ errorMessage: "Failed to compress old log archives" },
+	);
+}
+
+async function compressLogArchive(
+	fullPath: string,
+	originalBytes: number,
+	originalMtime: Date,
+	signal?: AbortSignal,
+): Promise<{ compressed: boolean; freedBytes: number }> {
+	const targetPath = `${fullPath}.gz`;
+	const tempPath = `${targetPath}.tmp`;
+	try {
+		if (await fileExists(targetPath)) return { compressed: false, freedBytes: 0 };
+		throwIfAborted(signal);
+		const source = await readFile(fullPath);
+		const compressed = await gzipAsync(source, { level: 1 });
+		// awaits: sequential — the temp file is written, renamed, aged, then the original removed
+		await writeFile(tempPath, compressed, { mode: 0o600 });
+		await rename(tempPath, targetPath);
+		await utimes(targetPath, originalMtime, originalMtime);
+		await unlink(fullPath);
+
+		return { compressed: true, freedBytes: Math.max(0, originalBytes - compressed.byteLength) };
+	} catch (error) {
+		await unlink(tempPath).catch(() => null);
+		adminLogsLog.logger.warn("Failed to compress old log archive", { path: fullPath, error: error });
+
+		return { compressed: false, freedBytes: 0 };
+	}
+}
 
 /** Settings shared by every directory visited during one log purge pass. */
 interface LogPurgeScope {
@@ -97,6 +165,7 @@ async function cleanLogDirectory(
 	await walkLogFiles(currentDir, {
 		logger: adminLogsLog.logger,
 		signal,
+		includeCompressed: true,
 		onFile: async (fullPath) => {
 			scannedCount++;
 			const result = await purgeSingleLogFile(fullPath, cutoffMs, dryRun);

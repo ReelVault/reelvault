@@ -158,6 +158,17 @@
 
 ### Fixes
 
+- **Sign-in checks two-factor only after the password and announces one completed login** - a failed password attempt answers the same invalid-credentials error whether or not the account exists or has TOTP configured, and the login hook runs once when the login completes instead of also on the temporary two-factor challenge session.
+- **Login budgets stay per account behind a shared address** - the login route's five-per-minute budget is keyed by account and client address, so different accounts behind one NAT or proxy address no longer spend each other's attempts.
+- **An account limits its active sign-in sessions** - completing a login past the configurable per-account cap (default 20) ends the oldest sessions together with their devices, streams and sockets, and leaves the newly completed session signed in.
+- **Plugin sign-in redirects land on the app and plugin HTTP has a default quota** - the host callback URL answers with a redirect to the app carrying the provider's query parameters for client-side completion, and a plugin that omits its HTTP request quota is limited to 60 requests per minute while legacy hosts stay as documented.
+- **Security events and old logs are kept under explicit limits** - failed two-factor verifications are audited with the account and client address, security event rows are retained for 30 days, and rotated log archives older than seven days are gzip-compressed.
+- **An unhandled promise rejection stops the server gracefully** - an unhandled rejection now logs at fatal level and triggers the normal shutdown with exit code 1, like an uncaught exception.
+- **A configured webhook receives critical alerts even with no types selected** - critical server notices deliver to a configured webhook URL while optional notifications still need their type selected.
+- **Backups with unexpected schema objects are refused and deleted accounts leave no stale references** - restore refuses a backup containing views or triggers other than the known FTS maintenance triggers, and deleting an account clears its user references in non-audit tables while keeping audit rows.
+- **Account and profile deletion can preview its impact** - passing `dryRun=true` to the admin user or profile delete routes returns the profile, active-session, avatar-file and plugin-refusal counts without deleting anything.
+- **Filter options honor the profile rating ceiling for the ratings range** - the ratings range in `GET /v1/metadata/filter-options` is computed from titles the active profile may see, while every other filter block stays global.
+- **Test mode requires the test harness flag** - `NODE_ENV=test` alone no longer keeps generated secrets in memory or suppresses log files; only the explicit preload flag used by the test suite does.
 - **Restricted catalog reads require an active profile** - catalog list and detail routes now refuse a restricted account that omits its profile, so the rating ceiling cannot be bypassed by leaving the profile header out.
 - **Profile unlock proof is session-bound and short-lived** - a profile-unlock token now expires after one hour and only works for the sign-in session that issued it, while API keys can never unlock a PIN-protected profile with a browser cookie.
 - **Local artwork sources stay inside the configured libraries** - sidecar artwork paths are confined to active library roots, including symlink targets, before the image is read or resized.

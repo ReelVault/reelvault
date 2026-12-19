@@ -26,7 +26,7 @@ export const catalogRoutes = new Elysia({ prefix: "/metadata", tags: ["Metadata"
 	.use(authMiddleware)
 	.use(rateLimitMiddleware)
 	.guard({ auth: true })
-	.get("/filter-options", async ({ query }) => await getCatalogFilterOptions(query.groups), {
+	.get("/filter-options", async ({ query, profile }) => await getCatalogFilterOptions(query.groups, profile?.id), {
 		query: FilterOptionsQuerySchema,
 		rateLimit: routeLimit("catalog-filter-options", 30),
 		response: { ...ROUTE_ERRORS.VALIDATED, 200: FilterOptionsResponseSchema },
@@ -35,6 +35,6 @@ export const catalogRoutes = new Elysia({ prefix: "/metadata", tags: ["Metadata"
 			operationId: "getMetadataFilterOptions",
 			summary: "Get metadata filter options",
 			description:
-				"Values and global title counts for every catalog filter, built from the library itself. `groups` keeps only the requested blocks; without it every block is returned.",
+				"Values and global title counts for every catalog filter, built from the library itself. `groups` keeps only the requested blocks; without it every block is returned. The ratings range honors the active profile's content-rating ceiling; every other block stays global.",
 		},
 	});

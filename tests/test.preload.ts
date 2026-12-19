@@ -5,6 +5,7 @@ import { join } from "node:path";
 const testRoot = join(tmpdir(), `reelvault-tests-${process.pid}`);
 
 process.env.NODE_ENV = "test";
+process.env.REELVAULT_TEST_MODE = "true";
 process.env.APP_PORT = "3030";
 process.env.ROOT_DIR = testRoot;
 process.env.DB_FILE_NAME = "reelvault-tests.sqlite";

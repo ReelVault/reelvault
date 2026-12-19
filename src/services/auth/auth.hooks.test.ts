@@ -34,6 +34,43 @@ test("a session created without client metadata is backfilled from the request h
 	expect(row?.userAgent).toBe("ReelVault TV");
 });
 
+test("a completed login past the account cap ends the oldest sessions", async () => {
+	systemSettingsStore.setRuntimeValue("auth.maxSessionsPerAccount", 2);
+	await insertUsers(db.client(), { id: "user-1", name: "Ann", email: "ann@example.com", emailVerified: true });
+	await insertSessions(db.client(), [
+		{
+			id: "session-old",
+			userId: "user-1",
+			token: "token-old",
+			createdAt: new Date("2026-01-01T00:00:00Z"),
+			expiresAt: new Date(Date.now() + 60_000),
+		},
+		{
+			id: "session-mid",
+			userId: "user-1",
+			token: "token-mid",
+			createdAt: new Date("2026-01-02T00:00:00Z"),
+			expiresAt: new Date(Date.now() + 60_000),
+		},
+		{
+			id: "session-current",
+			userId: "user-1",
+			token: "token-current",
+			createdAt: new Date("2026-01-03T00:00:00Z"),
+			expiresAt: new Date(Date.now() + 60_000),
+		},
+	]);
+
+	await afterSessionLogin({
+		userId: "user-1",
+		path: "/two-factor/verify-totp",
+		headers: new Headers(),
+		sessionId: "session-current",
+	});
+
+	expect((await selectSessions(db.client())).map((session) => session.id).toSorted()).toEqual(["session-current", "session-mid"]);
+});
+
 test("records a successful password login in the audit log", async () => {
 	await insertUsers(db.client(), { id: "user-1", name: "Ann", email: "ann@example.com", emailVerified: true });
 

@@ -63,6 +63,43 @@ export async function revokeUserSessions(userIds: string[], context?: AdminAudit
 }
 
 /**
+ * Keeps at most `maxSessions` active sessions of the account, ending the oldest
+ * ones with the same device, stream, socket and cache cleanup as a revocation.
+ * The just-completed login (when named) is always kept.
+ */
+export async function evictExcessSessions(
+	{ userId, currentSessionId }: { userId: string; currentSessionId?: string | undefined },
+	maxSessions: number,
+	context?: AdminAuditContext,
+): Promise<number> {
+	if (maxSessions < 1) return 0;
+	const activeIds = await sessionsRepository.findActiveIdsByUserId(userId);
+	const currentActive = currentSessionId !== undefined && activeIds.includes(currentSessionId);
+	const otherIds = activeIds.filter((id) => id !== currentSessionId);
+	const keptOthers = Math.max(0, maxSessions - (currentActive ? 1 : 0));
+	const excessIds = otherIds.slice(keptOthers);
+	if (excessIds.length === 0) return 0;
+
+	const endedIds = await unitOfWorkRepository.run(async (tx) => {
+		const ended = await sessionsRepository.deleteByIdsForUser({ userId, sessionIds: excessIds }, tx);
+		await pushDevicesRepository.deleteForSessions(ended, tx);
+
+		return ended;
+	});
+	invalidateSessionCache();
+	for (const sessionId of endedIds) {
+		realtimeService.sendToSession(sessionId, "auth:session:revoked", { sessionId, userId });
+		realtimeService.disconnectAuthSession(sessionId);
+	}
+	await Promise.all(endedIds.map((sessionId) => streamingManager.releaseSessionsForAuthSession(sessionId, "auth-session-revoked")));
+	if (endedIds.length > 0) {
+		auditSessionRevocation(userId, { reason: "session_cap", sessionCount: endedIds.length, maxSessions }, context);
+	}
+
+	return endedIds.length;
+}
+
+/**
  * Ends every session of the user except the caller's, with the same cache and socket cleanup as {@link revokeUserSessions}.
  * The push devices belonging to the ended sessions go too; the caller's session keeps its device.
  */
