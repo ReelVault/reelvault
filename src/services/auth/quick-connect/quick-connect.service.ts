@@ -13,6 +13,7 @@ import { profilesRepository } from "@/repositories/users/profiles/profiles.repos
 import { usersRepository } from "@/repositories/users/users.repository";
 import { runBeforeUserLogin } from "@/services/auth/auth.hooks";
 import { toPublicUser } from "@/services/auth/auth.service";
+import { revokeUserSession } from "@/services/auth/sessions/session-revocation.service";
 import { assertTwoFactorLoginAllowed } from "@/services/auth/two-factor/two-factor.policy";
 import { profileSessionLockService } from "@/services/users/profiles/profile-session-lock.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
@@ -55,6 +56,8 @@ export interface QuickConnectEntry {
 	profilePin?: string | undefined;
 	signedToken?: string | undefined;
 	cookies?: string[] | undefined;
+	/** Session created at authorize time; ended if the device never redeems it. */
+	sessionId?: string | undefined;
 	createdAt: Date;
 	expiresAt: Date;
 }
@@ -94,14 +97,14 @@ export class QuickConnectService {
 		this.sessionIssuer = sessionIssuer;
 	}
 
-	private generateCode(): string {
+	private async generateCode(): Promise<string> {
 		// 8 chars from a 32-symbol alphabet ≈ 2^40 combinations — the old 6-digit
 		// code (900k) was guessable within its 15-minute window.
 		for (let attempt = 0; attempt < 20; attempt++) {
 			let raw = "";
 			for (let index = 0; index < CODE_LENGTH; index++) raw += CODE_ALPHABET[secureRandomInt(0, CODE_ALPHABET.length - 1)];
 
-			if (!this.findByNormalizedCode(raw)) return `${raw.slice(0, 4)}-${raw.slice(4)}`;
+			if (!(await this.findByNormalizedCode(raw))) return `${raw.slice(0, 4)}-${raw.slice(4)}`;
 		}
 
 		throw new DomainError("internal", "Could not generate a unique quick-connect code", { code: "quick_connect.code_generation_failed" });
@@ -111,13 +114,13 @@ export class QuickConnectService {
 		return raw.replaceAll(/[^0-9a-zA-Z]/g, "").toUpperCase();
 	}
 
-	private findByNormalizedCode(normalized: string): QuickConnectEntry | undefined {
+	private async findByNormalizedCode(normalized: string): Promise<QuickConnectEntry | undefined> {
 		const entry = this.entriesByCode.get(normalized);
 		if (!entry) return undefined;
 
 		if (isExpired(entry.expiresAt)) {
-			// Expired but not yet swept — treat (and index) as absent.
-			this.entriesByCode.delete(normalized);
+			// Expired but not yet swept: end the session it created and treat it as absent.
+			await this.discardEntry(entry.secret);
 
 			return undefined;
 		}
@@ -125,33 +128,53 @@ export class QuickConnectService {
 		return entry;
 	}
 
-	private removeEntry(secret: string): void {
+	/** Removes an entry from both indexes and returns it, without touching the session it created. */
+	private removeEntry(secret: string): QuickConnectEntry | undefined {
 		const entry = this.entries.get(secret);
 		this.entries.delete(secret);
 		if (entry) {
 			const indexed = this.entriesByCode.get(entry.normalizedCode);
 			if (indexed === entry) this.entriesByCode.delete(entry.normalizedCode);
 		}
+
+		return entry;
+	}
+
+	/**
+	 * Removes an entry whose pairing code will never be redeemed and ends the session it
+	 * created at authorize time. Without this, an authorized-but-never-polled TV leaves a
+	 * live session (and its Devices entry) until the session policy expires it.
+	 */
+	private async discardEntry(secret: string): Promise<void> {
+		const entry = this.removeEntry(secret);
+		if (!(entry?.sessionId && entry.userId)) return;
+		try {
+			// The device never received the session, so the account's push devices are not its to remove.
+			await revokeUserSession(entry.userId, entry.sessionId, undefined, { keepPushDevices: true });
+		} catch (error) {
+			// The entry is already gone from memory; the session policy is the backstop.
+			this.logger.warn("Could not end an abandoned quick-connect session", { sessionId: entry.sessionId, error });
+		}
 	}
 
 	/** Drops the pending codes of a deleted account: a voucher must not sign in a user that no longer exists. */
-	removeForUser(userId: string): void {
+	async removeForUser(userId: string): Promise<void> {
 		for (const [key, entry] of this.entries) {
-			if (entry.userId === userId) this.removeEntry(key);
+			if (entry.userId === userId) await this.discardEntry(key);
 		}
 	}
 
 	/** Drops the pending codes of a deleted profile: redeeming one would set a cookie for a profile that is gone. */
-	removeForProfile(profileId: string): void {
+	async removeForProfile(profileId: string): Promise<void> {
 		for (const [key, entry] of this.entries) {
-			if (entry.profileId === profileId) this.removeEntry(key);
+			if (entry.profileId === profileId) await this.discardEntry(key);
 		}
 	}
 
-	private cleanupExpired(): void {
+	private async cleanupExpired(): Promise<void> {
 		const now = new Date();
 		for (const [key, entry] of this.entries) {
-			if (entry.expiresAt <= now) this.removeEntry(key);
+			if (entry.expiresAt <= now) await this.discardEntry(key);
 		}
 	}
 
@@ -171,7 +194,7 @@ export class QuickConnectService {
 		request: Request,
 		knownUser?: User,
 		profilePin?: string | null,
-	): Promise<{ signedToken: string; cookies: string[]; user: User }> {
+	): Promise<{ signedToken: string; cookies: string[]; user: User; sessionId?: string | undefined }> {
 		let user: User;
 		if (knownUser) {
 			user = knownUser;
@@ -202,7 +225,7 @@ export class QuickConnectService {
 		});
 		if (profileId) await profileSessionLockService.recordForProfile(sessionId, profileId);
 
-		return { signedToken, cookies, user };
+		return { signedToken, cookies, user, sessionId };
 	}
 
 	/**
@@ -211,8 +234,8 @@ export class QuickConnectService {
 	 * stamped client address and time are kept with the code.
 	 */
 	initiate(origin: string, request: Request): Promise<QuickConnectInitiateResponse> {
-		return runSafely(this, "initiate", () => {
-			const { entry, code } = this.createPendingEntry("device_pair");
+		return runSafely(this, "initiate", async () => {
+			const { entry, code } = await this.createPendingEntry("device_pair");
 			entry.initiator = {
 				userAgent: request.headers.get("user-agent")?.slice(0, MAX_USER_AGENT_LENGTH) ?? null,
 				address: getStampedClientIp(request.headers),
@@ -235,6 +258,8 @@ export class QuickConnectService {
 		return runSafely(this, "check", async () => {
 			const entry = this.entries.get(secret);
 			if (!entry || isExpired(entry.expiresAt)) {
+				// An expired pairing entry may still hold a session created at authorize time.
+				if (entry) await this.discardEntry(secret);
 				throw new DomainError("not_found", "Quick connect session expired or not found", { code: "quick_connect.session_expired" });
 			}
 
@@ -282,8 +307,8 @@ export class QuickConnectService {
 	}
 
 	/** The pairing entry a code names. A voucher is redeemed by the device that shows it, so it is refused with the way to use it. */
-	private findPairingEntry(code: string): QuickConnectEntry {
-		const entry = this.findByNormalizedCode(this.normalizeCode(code));
+	private async findPairingEntry(code: string): Promise<QuickConnectEntry> {
+		const entry = await this.findByNormalizedCode(this.normalizeCode(code));
 
 		if (entry?.type === "voucher") {
 			throw new DomainError("validation", "This is a login code: redeem it on the device instead", {
@@ -301,8 +326,8 @@ export class QuickConnectService {
 	 * Lets the signed-in user read who started a pending pairing code before authorizing it.
 	 */
 	getRequest(code: string): Promise<QuickConnectRequestResponse> {
-		return runSafely(this, "getRequest", () => {
-			const entry = this.findPairingEntry(code);
+		return runSafely(this, "getRequest", async () => {
+			const entry = await this.findPairingEntry(code);
 			if (entry.status !== "pending" || entry.authorizing) {
 				throw new DomainError("validation", "Quick connect code has already been used", { code: "quick_connect.code_already_used" });
 			}
@@ -319,7 +344,7 @@ export class QuickConnectService {
 	 */
 	authorize(code: string, user: User, request: Request, profile?: QuickConnectProfile | null): Promise<{ success: boolean }> {
 		return runSafely(this, "authorize", async () => {
-			const entry = this.findPairingEntry(code);
+			const entry = await this.findPairingEntry(code);
 
 			// Synchronous claim: two concurrent authorizes of the same code must not
 			// create two sessions (the pending check alone races across awaits).
@@ -340,13 +365,14 @@ export class QuickConnectService {
 					});
 				}
 				// The caller already holds the user row — skip the second read.
-				const { signedToken, cookies } = await this.createSessionAndCookies(user.id, profile?.id, request, user, profile?.pin);
+				const { signedToken, cookies, sessionId } = await this.createSessionAndCookies(user.id, profile?.id, request, user, profile?.pin);
 
 				entry.status = "authenticated";
 				entry.userId = user.id;
 				entry.profileId = profile?.id;
 				entry.signedToken = signedToken;
 				entry.cookies = cookies;
+				entry.sessionId = sessionId;
 			} catch (error) {
 				entry.authorizing = false;
 				throw error;
@@ -360,8 +386,8 @@ export class QuickConnectService {
 	 * Voucher flow: Logged-in user generates a quick login code directly from their account/profile.
 	 */
 	generate(user: User, profile?: QuickConnectProfile | null): Promise<QuickConnectGenerateResponse> {
-		return runSafely(this, "generate", () => {
-			const { code } = this.createPendingEntry("voucher", {
+		return runSafely(this, "generate", async () => {
+			const { code } = await this.createPendingEntry("voucher", {
 				userId: user.id,
 				profileId: profile?.id,
 				profilePin: profile?.pin ?? undefined,
@@ -375,18 +401,18 @@ export class QuickConnectService {
 	}
 
 	/** Registers a fresh pending entry — shared by the pairing and voucher flows. */
-	private createPendingEntry(
+	private async createPendingEntry(
 		type: QuickConnectEntry["type"],
 		owner?: { userId: string; profileId?: string | undefined; profilePin?: string | undefined },
-	): { entry: QuickConnectEntry; code: string } {
-		this.cleanupExpired();
+	): Promise<{ entry: QuickConnectEntry; code: string }> {
+		await this.cleanupExpired();
 		// Map iteration order is insertion order, so the first key is the oldest entry.
 		if (this.entries.size >= MAX_PENDING_ENTRIES) {
 			const oldest = this.entries.keys().next().value;
-			if (oldest !== undefined) this.removeEntry(oldest);
+			if (oldest !== undefined) await this.discardEntry(oldest);
 		}
 
-		const code = this.generateCode();
+		const code = await this.generateCode();
 		const secret = crypto.randomUUID();
 		const now = new Date();
 
@@ -415,7 +441,7 @@ export class QuickConnectService {
 	redeem(code: string, request: Request): Promise<Response> {
 		return runSafely(this, "redeem", async () => {
 			const normalized = this.normalizeCode(code);
-			const entry = this.findByNormalizedCode(normalized);
+			const entry = await this.findByNormalizedCode(normalized);
 
 			// A TV's pairing code is authorized from a signed-in device, so it is refused here with the way to use it.
 			if (entry?.type === "device_pair") {

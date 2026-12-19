@@ -420,7 +420,7 @@ class ProfilesService {
 
 			await profilesRepository.deleteOwned({ profileId, userId });
 			await endProfileStreams(profileId);
-			quickConnectService.removeForProfile(profileId);
+			await quickConnectService.removeForProfile(profileId);
 			pluginEventBus.publish("profile.deleted", { profileId, userId: profile.userId });
 
 			return { success: true };

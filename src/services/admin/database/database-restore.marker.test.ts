@@ -23,7 +23,7 @@ import { useTestDatabase } from "../../../../tests/helpers/test-database.helper"
 import { waitFor } from "../../../../tests/helpers/wait.helper";
 import { writeBackupManifest } from "./backup-manifest.utils";
 import { databaseBackupService } from "./database-backup.service";
-import { consumeRestoreMarker, readRestoreMarker, sweepAbandonedRestoreFiles } from "./database-restore.marker.utils";
+import { consumeRestoreMarker, readRestoreMarker, requestRestoreRevert, sweepAbandonedRestoreFiles } from "./database-restore.marker.utils";
 import { DatabaseRestoreService } from "./database-restore.service";
 import { clearMaintenanceProgress, getMaintenanceStatus } from "./maintenance-progress.publisher";
 
@@ -237,6 +237,7 @@ test("a restore writes the swap marker and announces every stage up to the resta
 		outcome: "pending",
 		path: join(restoreRoot, "reelvault.sqlite"),
 		preRestoreBackup: "pre-restore.sqlite",
+		preRestoreBackupPath: join(backupsDir, "pre-restore.sqlite"),
 		restoredSha256: expectedRestoredContentSha256(await readFile(join(backupsDir, fileName))),
 		secretFingerprint: MARKER_SECRET_FINGERPRINT,
 	});
@@ -477,6 +478,7 @@ test("a same-directory rename swaps the staged database in place and removes WAL
 		outcome: "completed",
 		path: swap.dbPath,
 		preRestoreBackup: "pre-restore.sqlite",
+		preRestoreBackupPath: join(backupsDir, "pre-restore.sqlite"),
 		restoredSha256: expectedRestoredContentSha256(stagedBytes),
 		secretFingerprint: MARKER_SECRET_FINGERPRINT,
 	});
@@ -514,6 +516,7 @@ test("a failed rename falls back to copying the staged database and removes WAL 
 		outcome: "completed",
 		path: swap.dbPath,
 		preRestoreBackup: "pre-restore.sqlite",
+		preRestoreBackupPath: join(backupsDir, "pre-restore.sqlite"),
 		restoredSha256: expectedRestoredContentSha256(stagedBytes),
 		secretFingerprint: MARKER_SECRET_FINGERPRINT,
 	});
@@ -545,6 +548,7 @@ test("a missing staged file writes the failed marker and leaves the live databas
 		outcome: "failed",
 		path: swap.dbPath,
 		preRestoreBackup: "pre-restore.sqlite",
+		preRestoreBackupPath: join(backupsDir, "pre-restore.sqlite"),
 		restoredSha256: expectedRestoredContentSha256(await readFile(join(backupsDir, fileName))),
 		secretFingerprint: MARKER_SECRET_FINGERPRINT,
 	});
@@ -571,6 +575,7 @@ test("a read-only live database writes the failed marker and keeps the staged co
 		outcome: "failed",
 		path: swap.dbPath,
 		preRestoreBackup: "pre-restore.sqlite",
+		preRestoreBackupPath: join(backupsDir, "pre-restore.sqlite"),
 		restoredSha256: expectedRestoredContentSha256(await readFile(join(backupsDir, fileName))),
 		secretFingerprint: MARKER_SECRET_FINGERPRINT,
 	});
@@ -725,6 +730,7 @@ test("a restore on Windows registers the database swap with a batch helper inste
 		outcome: "completed",
 		path: swap.dbPath,
 		preRestoreBackup: "pre-restore.sqlite",
+		preRestoreBackupPath: join(backupsDir, "pre-restore.sqlite"),
 		restoredSha256: expectedRestoredContentSha256(await readFile(join(backupsDir, fileName))),
 		secretFingerprint: MARKER_SECRET_FINGERPRINT,
 	});
@@ -735,6 +741,7 @@ test("a restore on Windows registers the database swap with a batch helper inste
 		outcome: "pending",
 		path: swap.dbPath,
 		preRestoreBackup: "pre-restore.sqlite",
+		preRestoreBackupPath: join(backupsDir, "pre-restore.sqlite"),
 		restoredSha256: expectedRestoredContentSha256(await readFile(join(backupsDir, fileName))),
 		secretFingerprint: MARKER_SECRET_FINGERPRINT,
 	});
@@ -755,4 +762,66 @@ test("sweep removes a leftover restore staging copy and journal but keeps the li
 	expect(existsSync(stagedPath)).toBe(false);
 	expect(existsSync(journalPath)).toBe(false);
 	expect(await readFile(dbPath, "utf8")).toBe("live-database-bytes");
+});
+
+test("a failed boot records a one-shot revert request carrying the absolute backup path", async () => {
+	const dbPath = join(restoreRoot, "reelvault.sqlite");
+	const backupPath = join(backupsDir, "pre-restore.sqlite");
+	const operationId = "99999999-9999-4999-8999-999999999999";
+
+	const requested = await requestRestoreRevert({
+		dbPath,
+		rootDir: restoreRoot,
+		notice: {
+			fileName: "nightly.sqlite",
+			actorUserId: "admin-9",
+			operationId,
+			outcome: "completed",
+			preRestoreBackup: "pre-restore.sqlite",
+			preRestoreBackupPath: backupPath,
+			reverted: false,
+			fingerprintMismatch: false,
+		},
+	});
+
+	expect(requested).toBe(true);
+	expect(JSON.parse(await readFile(join(restoreRoot, RESTORE_MARKER_FILE_NAME), "utf8"))).toEqual({
+		fileName: "nightly.sqlite",
+		actorUserId: "admin-9",
+		operationId,
+		outcome: "failed",
+		path: dbPath,
+		preRestoreBackup: "pre-restore.sqlite",
+		preRestoreBackupPath: backupPath,
+		revertRequested: true,
+	});
+});
+
+test("no revert is requested after one already ran or when the backup path is unknown", async () => {
+	const notice = {
+		fileName: "nightly.sqlite",
+		actorUserId: "admin-9",
+		operationId: "99999999-9999-4999-8999-999999999998",
+		outcome: "failed" as const,
+		preRestoreBackup: "pre-restore.sqlite",
+		preRestoreBackupPath: join(backupsDir, "pre-restore.sqlite"),
+		reverted: false,
+		fingerprintMismatch: false,
+	};
+
+	expect(
+		await requestRestoreRevert({
+			dbPath: join(restoreRoot, "reelvault.sqlite"),
+			rootDir: restoreRoot,
+			notice: { ...notice, reverted: true },
+		}),
+	).toBe(false);
+	expect(
+		await requestRestoreRevert({
+			dbPath: join(restoreRoot, "reelvault.sqlite"),
+			rootDir: restoreRoot,
+			notice: { ...notice, preRestoreBackupPath: null },
+		}),
+	).toBe(false);
+	expect(existsSync(join(restoreRoot, RESTORE_MARKER_FILE_NAME))).toBe(false);
 });

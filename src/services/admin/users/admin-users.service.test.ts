@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { rejectPluginHook } from "@reelvault/sdk/plugin";
 import { eq } from "drizzle-orm";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { getOrSetSession, invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
@@ -8,7 +9,9 @@ import { streamingManager } from "@/modules/streaming/runtime/streaming.manager"
 import { sessionsRepository } from "@/repositories/auth/sessions.repository";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
+import { apiKeysService } from "@/services/admin/access/api-keys.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
+import { PLUGIN_HOOK_NAMES, pluginHookBus } from "@/system/extensions/plugin.hooks";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { connectSocketDouble, unregisterSocketDoubles } from "../../../../tests/helpers/realtime-socket.helper";
 import {
@@ -418,11 +421,14 @@ describe("admin user security mutations", () => {
 		};
 		const messages = connect("conn-ban", "user-1", "session-1");
 		await getOrSetSession("token-1", readSession);
+		const apiKey = await apiKeysService.create({ name: "integration", scope: "full", creatorUserId: "user-1" });
+		expect(await apiKeysService.authenticate(apiKey.key)).toMatchObject({ id: apiKey.id });
 
 		const updated = await adminUsersService.update("user-1", { banned: true }, { actorUserId: "admin-1", headers: new Headers() });
 
 		expect(updated.banned).toBe(true);
 		expect(await selectSessions(client())).toEqual([]);
+		expect(await apiKeysService.authenticate(apiKey.key)).toBeUndefined();
 		expect(messages.map((message) => JSON.parse(message).type)).toEqual(["auth:session:revoked"]);
 		await getOrSetSession("token-1", readSession);
 		expect(reads).toBe(2);
@@ -1076,6 +1082,69 @@ describe("admin session policy updates", () => {
 		await expect(
 			adminUsersService.update("user-1", { sessionIdleSeconds: 10 }, { actorUserId: "admin-1", headers: new Headers() }),
 		).rejects.toMatchObject({ code: "admin.session_idle_invalid" });
+	});
+});
+
+describe("account deletion plugin hook", () => {
+	test("a plugin refusal stops the deletion before any teardown", async () => {
+		await insertProfiles(client(), { id: "profile-delete-refused", userId: "user-1", name: "Kids" });
+		await insertSessions(client(), {
+			id: "session-refused",
+			userId: "user-1",
+			token: "token-refused",
+			expiresAt: new Date(Date.now() + 60_000),
+		});
+		let seen: unknown;
+		const unregister = pluginHookBus.register("refuse-plugin", PLUGIN_HOOK_NAMES.userDelete, ({ candidate }) => {
+			seen = candidate;
+
+			return rejectPluginHook("This account is in use");
+		});
+		try {
+			await expect(adminUsersService.delete("user-1", { actorUserId: "admin-1", headers: new Headers() })).rejects.toMatchObject({
+				category: "forbidden",
+				code: "plugin.hook_rejected",
+				params: { hook: "beforeUserDelete", plugin: "refuse-plugin" },
+			});
+		} finally {
+			unregister();
+		}
+
+		expect(seen).toEqual({
+			userId: "user-1",
+			email: "user@example.com",
+			name: "User",
+			role: "user",
+			profiles: [{ id: "profile-delete-refused", name: "Kids" }],
+		});
+		expect((await selectUsers(client())).map((user) => user.id)).toContain("user-1");
+		expect((await selectProfiles(client())).map((profile) => profile.id)).toContain("profile-delete-refused");
+		expect((await selectSessions(client())).map((session) => session.id)).toContain("session-refused");
+	});
+
+	test("an accepting plugin hook sees a frozen candidate and the deletion proceeds", async () => {
+		await insertProfiles(client(), { id: "profile-delete-accepted", userId: "user-1", name: "Main" });
+		let frozen: boolean[] = [];
+		const unregister = pluginHookBus.register("accept-plugin", PLUGIN_HOOK_NAMES.userDelete, ({ candidate }) => {
+			frozen = [Object.isFrozen(candidate), Object.isFrozen(candidate.profiles), Object.isFrozen(candidate.profiles[0])];
+
+			return undefined;
+		});
+		stubs.push(
+			stubMethod(betterAuthApi, "removeUser", async ({ userId }: { userId: string }) => {
+				await client().delete(schema.users).where(eq(schema.users.id, userId));
+			}),
+		);
+		let result: { success: boolean };
+		try {
+			result = await adminUsersService.delete("user-1", { actorUserId: "admin-1", headers: new Headers(), sessionId: "admin-session" });
+		} finally {
+			unregister();
+		}
+
+		expect(result).toEqual({ success: true });
+		expect(frozen).toEqual([true, true, true]);
+		expect((await selectUsers(client())).map((user) => user.id)).not.toContain("user-1");
 	});
 });
 

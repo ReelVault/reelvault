@@ -18,7 +18,7 @@ const { domainErrorsMiddleware } = await import("./domain-errors.middleware");
 
 afterAll(() => restoreModuleMocks());
 
-test("an aborted request answers 499 without logging a server failure", async () => {
+test("an aborted request answers 499 and records an access log without a server failure", async () => {
 	const app = new Elysia().use(domainErrorsMiddleware).get("/disconnected", () => {
 		throw new Error("the route was cancelled");
 	});
@@ -36,5 +36,5 @@ test("an aborted request answers 499 without logging a server failure", async ()
 		code: "client.closed_request",
 		instance: "/disconnected",
 	});
-	expect(loggedFailures).toEqual([]);
+	expect(loggedFailures).toEqual([{ status: 499, code: "client.closed_request" }]);
 });

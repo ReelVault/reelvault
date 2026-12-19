@@ -11,7 +11,8 @@
  *                                      the schema is not newer than this build
  *   bun run db:vacuum                  snapshot the file first, rewrite it to reclaim space, then PRAGMA optimize
  *   bun run db:backup [target.sqlite]  integrity check, then a consistent snapshot
- *                                      (default: <backups dir>/reelvault_backup_manual-<timestamp>.sqlite)
+ *                                      (default: the server's own backup path - retention-tracked
+ *                                      name, manifest, rotation and offsite targets)
  *
  * Both migrate and check refuse a database whose applied migration tags are unknown to this build;
  * neither downgrades or otherwise rewrites such a schema.
@@ -33,6 +34,7 @@ import { findSortTitleKeyDrift, findTitleKeyDrift } from "@/repositories/catalog
 import { findDefaultVideoHeightDrift } from "@/repositories/media/media-files/default-video-height.writer";
 import { findMediaStatsDrift } from "@/repositories/media/media-stats.repository";
 import { inspectBackupManifest, writeBackupManifest } from "@/services/admin/database/backup-manifest.utils";
+import { databaseBackupService } from "@/services/admin/database/database-backup.service";
 import { migrateWithBackup } from "@/services/admin/database/migration-safety.service";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { restrictToOwnerSync } from "@/utils/filesystem/file.utils";
@@ -187,15 +189,21 @@ try {
 		}
 		case "backup": {
 			assertHealthy();
-			const destination =
-				target ?? join(serverConfig.paths.backups, `reelvault_backup_manual-${new Date().toISOString().replaceAll(":", "-")}.sqlite`);
-			await mkdir(dirname(destination), { recursive: true });
-			restrictToOwnerSync(dirname(destination), "directory");
+			// No target: the server's own backup path, so the file gets the
+			// retention-tracked name, owner-only modes, a manifest, offsite
+			// replication and rotation exactly like an automatic backup.
+			if (target === undefined) {
+				const backup = await databaseBackupService.createBackup();
+				console.log(`Backup written to ${backup.filePath}`);
+				break;
+			}
+			await mkdir(dirname(target), { recursive: true });
+			restrictToOwnerSync(dirname(target), "directory");
 			// awaits: sequential — the manifest describes the completed snapshot
-			await databaseFactory.backup(destination);
-			restrictToOwnerSync(destination);
-			await writeBackupManifest(destination);
-			console.log(`Backup written to ${destination}`);
+			await databaseFactory.backup(target);
+			restrictToOwnerSync(target);
+			await writeBackupManifest(target);
+			console.log(`Backup written to ${target}`);
 			break;
 		}
 		default:

@@ -22,7 +22,7 @@ import { usersRepository } from "@/repositories/users/users.repository";
 import { apiKeysService } from "@/services/admin/access/api-keys.service";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
-import { runBeforeUserCreate } from "@/services/auth/auth.hooks";
+import { runBeforeUserCreate, runBeforeUserDelete } from "@/services/auth/auth.hooks";
 import { type ActionViewer, adminUserActions } from "@/services/auth/permissions/admin-actions.service";
 import { quickConnectService } from "@/services/auth/quick-connect/quick-connect.service";
 import { endProfileStreams, revokeUserSession, revokeUserSessions } from "@/services/auth/sessions/session-revocation.service";
@@ -43,6 +43,7 @@ import {
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { hasEntry } from "@/utils/array/array.utils";
 import { KeyedMutex } from "@/utils/async/concurrency.utils";
+import { normalizeAccountRole } from "@/utils/auth/role.utils";
 import { invalidateProfileResponseBodies } from "@/utils/cache/response-body.cache";
 import { assertExists, assertFound, assertPresent, DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
@@ -335,6 +336,15 @@ class AdminUsersService {
 			// and an error answer it could not undo.
 			// awaits: sequential — ordered teardown, then delete
 			const profiles = await profilesRepository.findByUserId(userId);
+			// A plugin may refuse the deletion before anything is revoked or removed; the
+			// hook sees the account and every profile the cascade takes with it.
+			await runBeforeUserDelete({
+				userId: user.id,
+				email: user.email,
+				name: user.name,
+				role: normalizeAccountRole(user.role),
+				profiles: profiles.map((profile) => ({ id: profile.id, name: profile.name })),
+			});
 			await revokeUserSessions([userId], context);
 			// removeUser needs the caller's better-auth session; an API-key caller has
 			// none, and the host has already authorized the actor above, so the record
@@ -349,7 +359,7 @@ class AdminUsersService {
 				profilePreferencesRepository.invalidateProfile(profile.id);
 				invalidateProfileResponseBodies(profile.id);
 			}
-			quickConnectService.removeForUser(userId);
+			await quickConnectService.removeForUser(userId);
 			pluginEventBus.publish("user.deleted", { userId });
 			recordAuditSafe(
 				{
@@ -513,7 +523,7 @@ class AdminUsersService {
 			// awaits: sequential — the profile row goes first, so a failed delete never ends its streams
 			await profilesRepository.deleteOwned({ profileId: profile.id, userId });
 			await endProfileStreams(profile.id);
-			quickConnectService.removeForProfile(profile.id);
+			await quickConnectService.removeForProfile(profile.id);
 			pluginEventBus.publish("profile.deleted", { profileId: profile.id, userId });
 			recordAuditSafe(
 				{ action: "delete", resourceType: "profile", resourceId: profileId, before: toAdminUserProfile(profile), context },

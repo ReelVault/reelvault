@@ -282,7 +282,7 @@ export class DatabaseRestoreService {
 				await Bun.write(stagedPath, Bun.file(validation.backup.filePath));
 				restrictToOwnerSync(stagedPath);
 				let restoredSha256: string;
-				let preRestore: { fileName: string };
+				let preRestore: { fileName: string; filePath: string };
 				try {
 					await verifyStagedCopy(validation, stagedPath);
 					throwIfAborted(signal);
@@ -312,6 +312,7 @@ export class DatabaseRestoreService {
 					outcome: "pending",
 					path: dbPath,
 					preRestoreBackup: preRestore.fileName,
+					preRestoreBackupPath: preRestore.filePath,
 					restoredSha256,
 					secretFingerprint: secretFingerprint(env.BETTER_AUTH_SECRET),
 				};

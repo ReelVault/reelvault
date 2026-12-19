@@ -215,9 +215,12 @@ export const domainErrorsMiddleware = new Elysia({ name: "DomainErrors" }).onErr
 		set.headers["content-type"] = "application/problem+json";
 
 		// A disconnected client gets an answer, not a server-failure log: the route
-		// was cancelled, so whatever error surfaced is not evidence of a bug.
+		// was cancelled, so whatever error surfaced is not evidence of a bug. The
+		// access record is still written (info, not error), because a silent 499
+		// hides who disappeared and on which route.
 		if (request.signal.aborted) {
 			set.status = 499;
+			logRequestFailure(logContext, { status: 499, code: "client.closed_request" });
 
 			return problemResponse(errorResponse({ status: 499, code: "client.closed_request", requestId, instance, request, set }));
 		}

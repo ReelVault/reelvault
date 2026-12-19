@@ -5,8 +5,9 @@ import { join } from "node:path";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { registerStorageHealthPort } from "@/utils/storage/storage-health.ports";
+import { isRecord } from "@/utils/types/type.utils";
 import { checkProperty, checkPropertyAsync, custom } from "../../../../tests/helpers/property.helper";
-import { parseXmlDocumentInline } from "./xml-document.parser";
+import { hasForbiddenXmlDeclaration, parseXmlDocumentInline } from "./xml-document.parser";
 import {
 	assertXmlDocumentSize,
 	loadXmlDocumentFile,
@@ -300,6 +301,25 @@ function randomText(random: () => number, maxLength: number): string {
 	);
 }
 
+/** Text as a hostile sidecar can carry it: markup metacharacters, controls, quotes and non-ASCII. */
+const ARBITRARY_XML_CHARS = [
+	...Array.from("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<>/&;=\"'?![]- \n\r\t\\", (char) => char),
+	"\u0000",
+	"\u0001",
+	"é",
+	"ż",
+	"😀",
+	"<!DOCTYPE",
+	"<!ENTITY",
+];
+
+function randomArbitraryXmlText(random: () => number, maxLength: number): string {
+	return Array.from(
+		{ length: Math.floor(random() * maxLength) },
+		() => ARBITRARY_XML_CHARS[Math.floor(random() * ARBITRARY_XML_CHARS.length)] ?? "a",
+	).join("");
+}
+
 function sizeError(size: number | undefined): unknown {
 	try {
 		assertXmlDocumentSize("movie.nfo", size);
@@ -323,6 +343,21 @@ test("assertXmlDocumentSize accepts a missing size and the exact cap, and refuse
 				params: { maxMb: 2 },
 			});
 		},
+	);
+});
+
+test("readXmlDocument survives arbitrary bytes: never rejects, guards DTD/entity input, and is deterministic", async () => {
+	await checkPropertyAsync(
+		custom((random) => randomArbitraryXmlText(random, 200)),
+		async (input) => {
+			const first = await readXmlDocument(input, { thresholdBytes: MAX_XML_DOCUMENT_BYTES });
+			const second = await readXmlDocument(input, { thresholdBytes: MAX_XML_DOCUMENT_BYTES });
+
+			expect(second).toEqual(first);
+			if (hasForbiddenXmlDeclaration(input)) expect(first).toBeNull();
+			if (first !== null) expect(isRecord(first.values)).toBe(true);
+		},
+		{ runs: 250, seed: 0x584d4c46 },
 	);
 });
 

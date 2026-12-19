@@ -2,6 +2,7 @@
 
 ### Features
 
+- **Plugins can refuse account deletion** - a plugin's `beforeUserDelete` hook runs before an account and its profiles are removed, with a read-only candidate carrying the account and every profile the cascade deletes, and a refusal stops the deletion.
 - **The server archive ships an offline rollback** - when an update does not start, `rollback.sh` beside `start.sh` puts the previous server, web and runtime files back without a running server, and leaves the data folder untouched.
 - **Plugin route handlers know the caller's display name** — authenticated plugin routes receive the account's `name` and the active profile's `name` as `profileName`, while public routes keep the anonymous `{ id: "", role: "public" }` identity.
 - **Playback decisions expose the server's resume target and preferred file** — smart-play suggestions and playback progress items now carry `resumePositionSeconds` (computed once from the completion, near-end and compatible-version rules), and episode reads carry `preferredMediaFileId` whenever their media files are resolved (default file, else newest); 1.6 compatibility responses are unchanged.
@@ -154,6 +155,11 @@
 
 ### Fixes
 
+- **An abandoned TV pairing leaves no live sign-in** - a pairing code that expires, is evicted, or loses its profile or account now ends the session it created at authorization, while a code the TV actually redeems keeps it.
+- **A cross-site link cannot trigger fresh health probes** - `?fresh=true` runs the synchronous probes only for a non-navigation request or one carrying an explicit `X-Health-Fresh: true` header, so an administrator's browser cannot be made to run them from another site.
+- **A disconnected request is still in the access log** - an aborted request keeps its 499 answer and now logs the route and caller at info level instead of leaving no entry.
+- **A malformed plugin archive is a domain error** - corrupt zip, gzip or tar input is refused with `plugin.archive_invalid` instead of a raw decoder error escaping the response envelope.
+- **A ban ends API keys too** - blocking an account revokes its API keys together with its sessions and push devices, so none of them come back after an unban.
 - **The API reference has its own request budget** - `/openapi` and `/openapi/json` are limited per client address like the rest of the server instead of being unthrottled.
 - **An administrator with an API key can delete accounts** - deleting a user no longer fails when the caller authenticated with an API key instead of a browser session.
 - **A health check says whether its fresh probe ran** - when `?fresh=true` is requested without administrator rights the answer now carries `X-Health-Fresh: false` (the cached result is returned as before), so a client can tell a live check from a cached one instead of assuming the flag was honored.

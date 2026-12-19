@@ -6,8 +6,10 @@ import { join } from "node:path";
 import { strToU8, zipSync } from "fflate";
 import { serverConfig } from "@/config/server/server.config";
 import { CancellationError } from "@/utils/async/cancellation.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
+import { checkPropertyAsync, custom } from "../../../../tests/helpers/property.helper";
 import { waitFor } from "../../../../tests/helpers/wait.helper";
 import { extractArchive, extractPluginPackage } from "./extract.extractor";
 import { extractArchiveInWorker } from "./plugin-package-extract.runner";
@@ -113,6 +115,34 @@ test("deadline timer is unref'd while an extraction is pending", async () => {
 	} finally {
 		stub.restore();
 	}
+});
+
+test("arbitrary bytes never escape the work root and fail as a domain error", async () => {
+	await checkPropertyAsync(
+		custom((random) => {
+			const magic = [[], [0x50, 0x4b, 3, 4], [0x1f, 0x8b, 8]][Math.floor(random() * 3)] ?? [];
+			const length = Math.floor(random() * 256);
+
+			return new Uint8Array([...magic, ...Array.from({ length }, () => Math.floor(random() * 256))]);
+		}),
+		async (bytes) => {
+			const root = await mkdtemp(join(tmpdir(), "reelvault-extract-fuzz-"));
+			temporaryDirectories.push(root);
+			const workRoot = join(root, "work");
+			await mkdir(workRoot);
+			const archivePath = join(root, "package.bin");
+			await Bun.write(archivePath, new Blob([bytes]));
+			const outcome = await extractArchive(archivePath, workRoot, 1024 * 1024).then(
+				() => "resolved",
+				(error: unknown) => (error instanceof DomainError ? "domain" : `raw: ${String(error)}`),
+			);
+			// Whatever the bytes claim, the answer is a clean outcome or a domain error - never a raw decoder error.
+			expect(["resolved", "domain"]).toContain(outcome);
+			// Nothing may be written beside the archive or the work root, whatever the bytes claimed.
+			expect(await readdir(root)).toEqual(["package.bin", "work"]);
+		},
+		{ runs: 25, seed: 0x41524348 },
+	);
 });
 
 async function writeArchive(bytes: Uint8Array<ArrayBuffer>): Promise<string> {

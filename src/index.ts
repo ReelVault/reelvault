@@ -25,6 +25,7 @@ import {
 	type RestoreMarkerNotice,
 	readRestoreMarker,
 	recordRestoreMarkerAudit,
+	reportRestoreBootFailure,
 	sweepAbandonedRestoreFiles,
 } from "@/services/admin/database/database-restore.marker.utils";
 import { migrateWithBackup } from "@/services/admin/database/migration-safety.service";
@@ -168,6 +169,7 @@ async function prepareDatabaseStorage(): Promise<RestoreMarkerNotice | null> {
 			restoredFrom: restoreMarker.fileName,
 			outcome: restoreMarker.outcome,
 			preRestoreBackup: restoreMarker.preRestoreBackup,
+			reverted: restoreMarker.reverted,
 			fingerprintMismatch: restoreMarker.fingerprintMismatch,
 		});
 	} else {
@@ -182,11 +184,8 @@ async function prepareDatabaseStorage(): Promise<RestoreMarkerNotice | null> {
 		logger.info("Database migrations applied", { appliedMigrations: applied, preMigrationBackup: backupPath });
 	} catch (error) {
 		if (restoreMarker) {
-			logger.error("Database failed to start after a restore; restore the pre-restore backup if needed", {
-				restoredFrom: restoreMarker.fileName,
-				preRestoreBackup: restoreMarker.preRestoreBackup,
-				error,
-			});
+			// Leave a one-shot request so the next boot swaps the pre-restore safety copy back.
+			await reportRestoreBootFailure({ dbFileName: env.DB_FILE_NAME, error, notice: restoreMarker, rootDir: env.ROOT_DIR });
 		}
 		throw error;
 	}

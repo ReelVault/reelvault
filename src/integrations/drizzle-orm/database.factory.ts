@@ -12,7 +12,7 @@ import { MigrationRunner } from "./database-migrations.runner";
 import { WriteCoordinator } from "./database-write.coordinator";
 import { DatabaseQueryLogger, instrumentSqliteClient } from "./query-logger.logger";
 import { relations } from "./relations.schema";
-import { recoverPendingRestoreSwap } from "./restore-marker.recovery";
+import { recoverPendingRestoreSwap, recoverRequestedRestoreRevert } from "./restore-marker.recovery";
 
 export { MIGRATIONS_TABLE_NAME, pageCacheKiBForMemoryKiB };
 
@@ -215,7 +215,11 @@ export class DatabaseFactory {
 // starts on the restored bytes instead of reporting the restore failed. This is the
 // one async step at module scope: it must precede the connection, hence the top-level
 // await rather than a call in a later boot phase.
+// awaits: sequential — a pending swap is resolved before the revert decision reads the marker
 await recoverPendingRestoreSwap(env.ROOT_DIR, env.DB_FILE_NAME);
+// The previous boot consumed the restore marker and then failed on the restored database:
+// put the pre-restore safety copy back before the connection opens, once (the request is cleared).
+await recoverRequestedRestoreRevert(env.ROOT_DIR, env.DB_FILE_NAME);
 
 /**
  * A missing database file in a directory that already holds ReelVault data is a

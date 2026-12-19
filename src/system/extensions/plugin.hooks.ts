@@ -11,6 +11,7 @@ import {
 	type SettingsUpdateCandidate,
 	type StreamInitCandidate,
 	type UserCreationCandidate,
+	type UserDeletionCandidate,
 	type UserLoginCandidate,
 	type UserRegistrationCandidate,
 } from "@reelvault/sdk/plugin";
@@ -39,6 +40,7 @@ export interface PluginHookCandidates {
 	beforeUserRegister: UserRegistrationCandidate;
 	beforeUserLogin: UserLoginCandidate;
 	beforeUserCreate: UserCreationCandidate;
+	beforeUserDelete: UserDeletionCandidate;
 	beforeProfileCreate: ProfileCreationCandidate;
 	beforeStreamInit: StreamInitCandidate;
 	beforeSeek: SeekCandidate;
@@ -58,6 +60,7 @@ export const PLUGIN_HOOK_NAMES = {
 	userRegister: "beforeUserRegister",
 	userLogin: "beforeUserLogin",
 	userCreate: "beforeUserCreate",
+	userDelete: "beforeUserDelete",
 	profileCreate: "beforeProfileCreate",
 	streamInit: "beforeStreamInit",
 	seek: "beforeSeek",
@@ -118,6 +121,7 @@ export class PluginHookBus {
 		[PLUGIN_HOOK_NAMES.userRegister]: new PluginHandlerTable(),
 		[PLUGIN_HOOK_NAMES.userLogin]: new PluginHandlerTable(),
 		[PLUGIN_HOOK_NAMES.userCreate]: new PluginHandlerTable(),
+		[PLUGIN_HOOK_NAMES.userDelete]: new PluginHandlerTable(),
 		[PLUGIN_HOOK_NAMES.profileCreate]: new PluginHandlerTable(),
 		[PLUGIN_HOOK_NAMES.streamInit]: new PluginHandlerTable(),
 		[PLUGIN_HOOK_NAMES.seek]: new PluginHandlerTable(),

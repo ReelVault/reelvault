@@ -1,5 +1,6 @@
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { usersRepository } from "@/repositories/users/users.repository";
+import { apiKeysService } from "@/services/admin/access/api-keys.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import {
 	MIN_SESSION_IDLE_SECONDS,
@@ -84,9 +85,11 @@ export async function applyAccountState(
 	}
 
 	if (freshBan) {
-		// awaits: sequential — the ban must be stored before its sessions are revoked
+		// awaits: sequential — the ban must be stored before its credentials are revoked
 		await betterAuthApi.banUser({ userId, banReason: body.banReason ?? undefined, headers: context.headers });
-		await revokeUserSessions([userId], context);
+		// A ban must end every credential at once, not only cookies and push devices:
+		// an API key is the owner's access and would otherwise come back on unban.
+		await Promise.all([revokeUserSessions([userId], context), apiKeysService.revokeAllForUser(userId)]);
 	}
 
 	if (body.banned === false && user.banned) {

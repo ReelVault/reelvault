@@ -143,6 +143,13 @@ function sniffArchiveType(chunk: Uint8Array): "zip" | "gzip" | "tar" {
 	return "tar";
 }
 
+/** Decode failures are the archive's fault, not the server's: keep DomainErrors and wrap everything else. */
+function archiveFailure(error: unknown): DomainError {
+	if (error instanceof DomainError) return error;
+
+	return new DomainError("validation", "Plugin archive could not be decoded", { code: "plugin.archive_invalid", cause: error });
+}
+
 /** Wires the sniffed archive type to its streaming decoder; `finish` flushes and rethrows failures. */
 async function createArchiveSink(
 	mode: "zip" | "gzip" | "tar",
@@ -166,7 +173,7 @@ async function createArchiveSink(
 				try {
 					unzip.push(chunk, final);
 				} catch (error) {
-					failure = error instanceof Error ? error : new Error(String(error));
+					failure = archiveFailure(error);
 				}
 			},
 			finish() {
@@ -182,13 +189,25 @@ async function createArchiveSink(
 		gunzip.ondata = (data) => tar.push(data);
 
 		return {
-			dispatch: (chunk, final) => gunzip.push(chunk, final),
+			dispatch: (chunk, final) => {
+				try {
+					gunzip.push(chunk, final);
+				} catch (error) {
+					throw archiveFailure(error);
+				}
+			},
 			finish: () => tar.finish(),
 		};
 	}
 
 	return {
-		dispatch: (chunk) => tar.push(chunk),
+		dispatch: (chunk) => {
+			try {
+				tar.push(chunk);
+			} catch (error) {
+				throw archiveFailure(error);
+			}
+		},
 		finish: () => tar.finish(),
 	};
 }

@@ -158,12 +158,18 @@ async function cleanUpEndedSessions({
 
 /**
  * Ends one session of a user, with the same cache and socket cleanup as {@link revokeUserSessions}. The user's push devices
- * go only when a session was actually ended, for the same reason as in {@link revokeOtherUserSessions}.
+ * go only when a session was actually ended, for the same reason as in {@link revokeOtherUserSessions} - a caller ending a
+ * session that never reached a device (an unredeemed pairing) keeps them with `keepPushDevices`.
  */
-export async function revokeUserSession(userId: string, sessionId: string, context?: AdminAuditContext): Promise<boolean> {
+export async function revokeUserSession(
+	userId: string,
+	sessionId: string,
+	context?: AdminAuditContext,
+	options: { keepPushDevices?: boolean } = {},
+): Promise<boolean> {
 	const revoked = await unitOfWorkRepository.run(async (tx) => {
 		const ended = await sessionsRepository.deleteForUser({ userId, sessionId }, tx);
-		if (ended) await pushDevicesRepository.deleteForUsers([userId], tx);
+		if (ended && !options.keepPushDevices) await pushDevicesRepository.deleteForUsers([userId], tx);
 
 		return ended;
 	});

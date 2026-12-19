@@ -181,6 +181,45 @@ test("?fresh=true bypasses the cache only for an authenticated admin", async () 
 	expect(requestedFresh[1]).toBe(true);
 });
 
+test("a cross-site navigation cannot trigger the fresh probes, but an explicit header can", async () => {
+	const requestedFresh: Array<boolean | undefined> = [];
+	stubs.push(
+		stubMethod(healthService, "check", (options: { fresh?: boolean | undefined } | undefined) => {
+			requestedFresh.push(options?.fresh);
+
+			return Promise.resolve({
+				status: "ok",
+				timestamp: "2026-01-01T00:00:00.000Z",
+				uptime: 1,
+				environment: "test",
+				subsystems: [{ name: "database", status: "healthy" }],
+				apiContractVersion: "contract-1",
+			});
+		}),
+	);
+	stubs.push(
+		stubMethod(sessionResolver, "fromSessionCookie", () =>
+			Promise.resolve({ user: { id: "user-1", role: "admin" }, session: null, profile: null }),
+		),
+	);
+
+	const navigation = await app.handle(
+		new Request("http://localhost/v1/health?fresh=true", {
+			headers: { cookie: "better-auth.session_token=admin-token", "sec-fetch-mode": "navigate" },
+		}),
+	);
+	expect(navigation.headers.get("X-Health-Fresh")).toBe("false");
+	expect(requestedFresh[0]).toBe(false);
+
+	const explicit = await app.handle(
+		new Request("http://localhost/v1/health?fresh=true", {
+			headers: { cookie: "better-auth.session_token=admin-token", "sec-fetch-mode": "navigate", "x-health-fresh": "true" },
+		}),
+	);
+	expect(explicit.headers.get("X-Health-Fresh")).toBe("true");
+	expect(requestedFresh[1]).toBe(true);
+});
+
 test("an anonymous caller gets subsystem status without disk, memory, uptime or environment", async () => {
 	stubs.push(
 		stubMethod(healthService, "check", () =>

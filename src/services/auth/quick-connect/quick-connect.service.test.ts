@@ -10,9 +10,12 @@ import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import {
 	insertProfilePolicies,
 	insertProfiles,
+	insertPushDevices,
 	insertSessions,
 	insertUsers,
 	selectProfileSessionLocks,
+	selectPushDevices,
+	selectSessions,
 } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { type QuickConnectProfile, QuickConnectService } from "./quick-connect.service";
@@ -383,7 +386,7 @@ describe("quickConnectService pending entries and PIN", () => {
 		const service = new QuickConnectService(mockIssueSession);
 		const voucher = await service.generate(mockUser, mockProfile);
 
-		service.removeForProfile(mockProfile.id);
+		await service.removeForProfile(mockProfile.id);
 
 		await expect(service.redeem(voucher.code, requestFrom(TV_ADDRESS))).rejects.toMatchObject({
 			code: "quick_connect.voucher_invalid",
@@ -394,7 +397,7 @@ describe("quickConnectService pending entries and PIN", () => {
 		const service = new QuickConnectService(mockIssueSession);
 		const voucher = await service.generate(mockUser, null);
 
-		service.removeForUser(mockUser.id);
+		await service.removeForUser(mockUser.id);
 
 		await expect(service.redeem(voucher.code, requestFrom(TV_ADDRESS))).rejects.toMatchObject({
 			code: "quick_connect.voucher_invalid",
@@ -422,6 +425,46 @@ describe("quickConnectService session policy", () => {
 		await service.authorize(pair.code, mockUser, requestFrom(TV_ADDRESS), { id: "profile-lock", pin: null });
 
 		expect(await selectProfileSessionLocks(client())).toMatchObject([{ sessionId: "qc-session-lock", profileId: "profile-lock" }]);
+	});
+
+	test("ends the session of a pairing code that is never redeemed", async () => {
+		await insertSessions(client(), {
+			id: "qc-abandoned-session",
+			userId: mockUser.id,
+			token: "qc-abandoned-token",
+			expiresAt: new Date(Date.now() + 86_400_000),
+		});
+		await insertPushDevices(client(), { id: "qc-push", userId: mockUser.id, platform: "android", token: "push-token" });
+		const service = new QuickConnectService(() =>
+			Promise.resolve({ signedToken: "abandoned.sig", cookies: [], sessionId: "qc-abandoned-session" }),
+		);
+		const pair = await service.initiate(PUBLIC_ORIGIN, requestFrom(TV_ADDRESS));
+		await service.authorize(pair.code, mockUser, requestFrom(TV_ADDRESS), mockProfile);
+
+		await service.removeForProfile(mockProfile.id);
+
+		expect((await selectSessions(client())).map((row) => row.id)).not.toContain("qc-abandoned-session");
+		// The session never reached the TV, so the account's push registration stays.
+		expect((await selectPushDevices(client())).map((row) => row.id)).toContain("qc-push");
+	});
+
+	test("keeps the session once the paired device redeemed it", async () => {
+		await insertSessions(client(), {
+			id: "qc-redeemed-session",
+			userId: mockUser.id,
+			token: "qc-redeemed-token",
+			expiresAt: new Date(Date.now() + 86_400_000),
+		});
+		const service = new QuickConnectService(() =>
+			Promise.resolve({ signedToken: "redeemed.sig", cookies: [], sessionId: "qc-redeemed-session" }),
+		);
+		const pair = await service.initiate(PUBLIC_ORIGIN, requestFrom(TV_ADDRESS));
+		await service.authorize(pair.code, mockUser, requestFrom(TV_ADDRESS), mockProfile);
+		await service.check(pair.secret, requestFrom(TV_ADDRESS));
+
+		await service.removeForProfile(mockProfile.id);
+
+		expect((await selectSessions(client())).map((row) => row.id)).toContain("qc-redeemed-session");
 	});
 
 	test("refuses issuing a session for an account that two-factor enforcement requires to enroll", async () => {

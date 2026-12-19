@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
@@ -11,6 +11,8 @@ import { removeTreeSync } from "@/utils/filesystem/directory.utils";
  */
 
 const REPO_ROOT = join(import.meta.dir, "..", "..");
+/** The retention-tracked backup name `databaseBackupService` writes; `manual-*` is outside it. */
+const RETAINED_BACKUP_NAME = /^reelvault_backup_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}-\d{3}\.sqlite$/;
 const dataRoots: string[] = [];
 
 afterAll(() => {
@@ -62,6 +64,22 @@ describe("maintenance commands", () => {
 		} finally {
 			snapshot.close();
 		}
+	});
+
+	test("db:backup without a target uses the server backup path: numbered name, manifest, owner-only", async () => {
+		const dataRoot = mkdtempSync(join(tmpdir(), "rv-cli-default-backup-"));
+		// The default path verifies the snapshot, so the database must be a real migrated one.
+		const migrated = await runScript(["scripts/admin/database.script.ts", "migrate"], dataRoot);
+		expect(migrated.exitCode).toBe(0);
+		const result = await runScript(["scripts/admin/database.script.ts", "backup"], dataRoot);
+
+		expect(result.exitCode).toBe(0);
+		const backupsDir = join(dataRoot, "backups");
+		const names = readdirSync(backupsDir);
+		const backupName = names.find((name) => RETAINED_BACKUP_NAME.test(name));
+		if (!backupName) throw new Error(`No retention-tracked backup name among: ${names.join(", ")}`);
+		expect(names).toContain(`${backupName}.manifest.json`);
+		expect(statSync(join(backupsDir, backupName)).mode & 0o777).toBe(0o600);
 	});
 
 	test("reset-password refuses an address that has no account", async () => {

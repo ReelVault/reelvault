@@ -82,7 +82,7 @@ export const healthRoutes = new Elysia({
 	)
 	.get(
 		"/",
-		async ({ query, set, status, user, profile, profileLocked, apiKey }) => {
+		async ({ query, set, status, user, profile, profileLocked, apiKey, request }) => {
 			// `?fresh=true` bypasses the cache and runs synchronous DB/IO probes, so
 			// it is admin-only. Anonymous liveness probes get the cached result;
 			// the dedicated route limit still bounds request volume (the global
@@ -92,7 +92,13 @@ export const healthRoutes = new Elysia({
 			// the public result this route already serves everyone else.
 			const isAdmin = await isAdminHealthCaller(user, profile, profileLocked, apiKey);
 			const requestedFresh = coerceBoolean(query.fresh);
-			const fresh = requestedFresh && isAdmin;
+			// A cross-site top-level navigation carries the admin's SameSite=Lax
+			// cookie to this GET; the synchronous probes behind `?fresh=true` must
+			// not run for it. A deliberate caller sends a custom header, which a
+			// browser navigation cannot set.
+			const navigated = request.headers.get("sec-fetch-mode") === "navigate";
+			const explicitFresh = request.headers.get("x-health-fresh") === "true";
+			const fresh = requestedFresh && isAdmin && (!navigated || explicitFresh);
 			// The SDK documents that a non-admin's `?fresh=true` is ignored and the
 			// cached answer returned; say so in the answer instead of leaving the
 			// caller to believe the diagnostics are live.

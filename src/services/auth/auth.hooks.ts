@@ -1,5 +1,5 @@
 import { AdminCreateUserSchema, RegisterRequestSchema } from "@reelvault/sdk/common";
-import type { PluginLoginMethod, UserCreationCandidate, UserRegistrationCandidate } from "@reelvault/sdk/plugin";
+import type { PluginLoginMethod, UserCreationCandidate, UserDeletionCandidate, UserRegistrationCandidate } from "@reelvault/sdk/plugin";
 import { Value } from "@sinclair/typebox/value";
 import { registerTypeboxFormats } from "@/config/typebox-formats.config";
 import type { AuthSessionCreation } from "@/integrations/better-auth/better-auth.ports";
@@ -94,6 +94,17 @@ export async function runBeforeUserLogin(input: {
 	if (!pluginHookBus.hasHandlers(PLUGIN_HOOK_NAMES.userLogin)) return;
 
 	await pluginHookBus.run(PLUGIN_HOOK_NAMES.userLogin, input);
+}
+
+/**
+ * Runs `beforeUserDelete` before an account and its profiles are removed. The
+ * hook is read-only: its return value is ignored, and only a rejection changes
+ * the outcome (the bus answers a `rejectPluginHook` as `plugin.hook_rejected`).
+ */
+export async function runBeforeUserDelete(input: UserDeletionCandidate): Promise<void> {
+	if (!pluginHookBus.hasHandlers(PLUGIN_HOOK_NAMES.userDelete)) return;
+
+	await pluginHookBus.run(PLUGIN_HOOK_NAMES.userDelete, input);
 }
 
 /** The login method a Better Auth session endpoint completes, or undefined when the session is not a login. */

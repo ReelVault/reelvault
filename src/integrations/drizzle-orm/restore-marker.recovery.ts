@@ -1,6 +1,7 @@
-import { rename, rm } from "node:fs/promises";
+import { copyFile, rename, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { FS_STAT_TIMEOUT_MS } from "@/config/server/server.constants";
+import { restrictToOwnerSync } from "@/utils/filesystem/file.utils";
 import { hashFileStream } from "@/utils/filesystem/file-hash.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { acquireInstanceLock, INSTANCE_LOCK_FILE_NAME, releaseInstanceLock } from "@/utils/process/instance-lock.utils";
@@ -114,4 +115,111 @@ export async function recoverPendingRestoreSwap(rootDir: string, dbFileName: str
 	logger.info("Completed a pending database restore swap at boot", { targetPath });
 
 	return true;
+}
+
+interface RevertRequest {
+	path: string;
+	preRestoreBackupPath: string;
+	marker: Record<string, unknown>;
+}
+
+/** The revert fields a marker must carry; anything else is left to the boot report. */
+function requestedRevert(parsed: unknown): RevertRequest | null {
+	if (!isRecord(parsed) || parsed.revertRequested !== true) return null;
+	if (!(isNonEmptyString(parsed.path) && isNonEmptyString(parsed.preRestoreBackupPath))) return null;
+
+	return { path: parsed.path, preRestoreBackupPath: parsed.preRestoreBackupPath, marker: parsed };
+}
+
+/**
+ * Swaps the pre-restore safety copy back when the previous boot proved the restored
+ * database cannot start. Runs before the database is opened, exactly like
+ * {@link recoverPendingRestoreSwap}, and rewrites the marker as `reverted`: the boot
+ * report still names the failed restore, and a second failure never reverts again
+ * (the loop guard). The restored copy is kept beside the database for diagnosis.
+ */
+export async function recoverRequestedRestoreRevert(rootDir: string, dbFileName: string): Promise<boolean> {
+	const markerPath = join(rootDir, RESTORE_MARKER_FILE_NAME);
+	const markerFile = Bun.file(markerPath);
+	if (!(await markerFile.exists())) return false;
+
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(await markerFile.text());
+	} catch {
+		// An unreadable marker is left for the boot report, which owns its message.
+		return false;
+	}
+	const revert = requestedRevert(parsed);
+	if (!revert) return false;
+
+	const targetPath = join(rootDir, dbFileName);
+	if (resolve(revert.path) !== resolve(targetPath)) {
+		logger.warn("A restore revert marker names another database path; not reverting", { markerPath: revert.path, targetPath });
+
+		return false;
+	}
+
+	if (!(await Bun.file(revert.preRestoreBackupPath).exists())) {
+		logger.error("The pre-restore backup named by the revert marker is missing; leaving the database untouched", {
+			preRestoreBackupPath: revert.preRestoreBackupPath,
+		});
+		// Drop the request: retrying it on every boot would bury the real failure.
+		await rm(markerPath, { force: true });
+
+		return false;
+	}
+
+	const lockPath = join(rootDir, INSTANCE_LOCK_FILE_NAME);
+	try {
+		acquireInstanceLock(lockPath);
+	} catch (error) {
+		logger.warn("Another instance is running; not reverting the restored database", { error });
+
+		return false;
+	}
+	const failedPath = `${targetPath}.restore-failed`;
+	let swapped = false;
+	try {
+		// awaits: sequential — the stale failed copy must be gone before the restored file moves onto its name
+		await rm(failedPath, { force: true });
+		// Keep the restored copy for diagnosis instead of deleting the evidence.
+		await rename(targetPath, failedPath);
+		try {
+			await copyFile(revert.preRestoreBackupPath, targetPath);
+			restrictToOwnerSync(targetPath);
+			swapped = true;
+		} catch (error) {
+			// A half-finished revert is worse than none: put the restored database back.
+			await rename(failedPath, targetPath).catch((renameError: unknown) =>
+				logger.error("Could not put the restored database back after a failed revert", { error: renameError }),
+			);
+			throw error;
+		}
+		// These sidecars describe the database that was just replaced; next to the reverted file they would corrupt it.
+		for (const suffix of ["-wal", "-shm", "-journal"]) {
+			await rm(`${targetPath}${suffix}`, { force: true });
+		}
+		await writeFile(markerPath, `${JSON.stringify({ ...revert.marker, revertRequested: false, reverted: true })}\n`, { mode: 0o600 });
+		logger.info("The restored database would not start; swapped the pre-restore backup back", {
+			preRestoreBackupPath: revert.preRestoreBackupPath,
+			failedCopy: failedPath,
+		});
+
+		return true;
+	} catch (error) {
+		logger.error("Could not revert to the pre-restore backup", { error });
+		// One attempt per request: a permanent failure must not restart-loop.
+		await writeFile(
+			markerPath,
+			`${JSON.stringify({ ...revert.marker, revertRequested: false, ...(swapped ? { reverted: true } : {}) })}\n`,
+			{
+				mode: 0o600,
+			},
+		).catch((markerError: unknown) => logger.error("Could not clear the revert request after a failed revert", { error: markerError }));
+
+		return false;
+	} finally {
+		releaseInstanceLock(lockPath);
+	}
 }

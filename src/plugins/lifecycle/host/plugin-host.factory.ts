@@ -312,6 +312,16 @@ function buildHooksCapability(pluginId: string, scope: PluginScopeApi): PluginHo
 					return candidate;
 				}),
 			),
+		// Read-only: a deletion can only be refused, never rewritten.
+		beforeUserDelete: (handler) =>
+			withCapability(scope, "eventHandler", () =>
+				scope.subscribeHook(pluginId, PLUGIN_HOOK_NAMES.userDelete, async ({ candidate }) => {
+					await handler({ candidate });
+
+					// The plugin's return value is discarded; the candidate passes through unchanged.
+					return candidate;
+				}),
+			),
 		beforeUserCreate: (handler) =>
 			withCapability(scope, "eventHandler", () => scope.subscribeHook(pluginId, PLUGIN_HOOK_NAMES.userCreate, handler)),
 		beforeProfileCreate: (handler) =>

@@ -1,3 +1,4 @@
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { env } from "@/config/env.config";
 import { FS_STAT_TIMEOUT_MS } from "@/config/server/server.constants";
@@ -21,6 +22,12 @@ export interface RestoreMarker {
 	path: string;
 	/** Safety copy taken before the swap, so a failed start can point back to it. */
 	preRestoreBackup?: string | undefined;
+	/** Absolute path of the safety copy: the revert runs before settings (and a custom backups dir) are readable. */
+	preRestoreBackupPath?: string | undefined;
+	/** Boot failed on the restored database: the next boot swaps the safety copy back before opening it. */
+	revertRequested?: boolean | undefined;
+	/** The safety copy was already swapped back; a later failure never reverts a second time. */
+	reverted?: boolean | undefined;
 	/** SHA-256 of the staged database the swap was meant to install; resolves a pending marker at boot. */
 	restoredSha256?: string | undefined;
 	/** Tag of the BETTER_AUTH_SECRET this restore was prepared with, so a lost secrets file is visible at boot. */
@@ -34,6 +41,9 @@ export interface RestoreMarkerNotice {
 	operationId: string;
 	outcome: "completed" | "failed";
 	preRestoreBackup: string | null;
+	preRestoreBackupPath: string | null;
+	/** The restored database would not boot and this boot already swapped the safety copy back. */
+	reverted: boolean;
 	/** The boot secret differs from the one the restore was prepared with: stored secrets cannot be decrypted. */
 	fingerprintMismatch: boolean;
 }
@@ -57,6 +67,9 @@ function isRestoreMarker(value: unknown): value is RestoreMarker {
 		(value.outcome === "pending" || value.outcome === "completed" || value.outcome === "failed") &&
 		isNonEmptyString(value.path) &&
 		isOptionalNonEmptyString(value.preRestoreBackup) &&
+		isOptionalNonEmptyString(value.preRestoreBackupPath) &&
+		(value.revertRequested === undefined || typeof value.revertRequested === "boolean") &&
+		(value.reverted === undefined || typeof value.reverted === "boolean") &&
 		isOptionalNonEmptyString(value.restoredSha256) &&
 		isOptionalNonEmptyString(value.secretFingerprint)
 	);
@@ -165,8 +178,66 @@ export async function readRestoreMarker(rootDir: string, timeoutMs: number = FS_
 		operationId: parsed.operationId,
 		outcome,
 		preRestoreBackup: parsed.preRestoreBackup ?? null,
+		preRestoreBackupPath: parsed.preRestoreBackupPath ?? null,
+		reverted: parsed.reverted === true,
 		fingerprintMismatch,
 	};
+}
+
+/**
+ * Boot failed on the restored database: records a one-shot revert so the next boot
+ * swaps the pre-restore safety copy back before anything opens the database. The
+ * marker is rewritten (this boot already consumed it) with absolute paths only,
+ * because the revert runs before settings - and a custom backups directory - are
+ * readable. Returns whether the request was recorded.
+ */
+export async function requestRestoreRevert(input: { dbPath: string; notice: RestoreMarkerNotice; rootDir: string }): Promise<boolean> {
+	const { notice } = input;
+	// A revert already ran (or there is nothing to revert to): never revert twice.
+	if (notice.reverted || notice.preRestoreBackup === null || notice.preRestoreBackupPath === null) return false;
+
+	const marker: RestoreMarker = {
+		fileName: notice.fileName,
+		actorUserId: notice.actorUserId,
+		operationId: notice.operationId,
+		outcome: "failed",
+		path: input.dbPath,
+		preRestoreBackup: notice.preRestoreBackup,
+		preRestoreBackupPath: notice.preRestoreBackupPath,
+		revertRequested: true,
+	};
+	try {
+		await writeFile(restoreMarkerPath(input.rootDir), `${JSON.stringify(marker)}\n`, { mode: 0o600 });
+
+		return true;
+	} catch (error) {
+		markerLogger.error("Could not record the restore revert request", { error });
+
+		return false;
+	}
+}
+
+/**
+ * Boot failed on the restored database: records the one-shot revert request and logs
+ * what the next boot will do - or how to recover by hand when no revert is possible.
+ */
+export async function reportRestoreBootFailure(input: {
+	dbFileName: string;
+	error: unknown;
+	notice: RestoreMarkerNotice;
+	rootDir: string;
+}): Promise<void> {
+	const requested = await requestRestoreRevert({
+		dbPath: join(input.rootDir, input.dbFileName),
+		notice: input.notice,
+		rootDir: input.rootDir,
+	});
+	const report = { restoredFrom: input.notice.fileName, preRestoreBackup: input.notice.preRestoreBackup, error: input.error };
+	if (requested) {
+		markerLogger.error("Database failed to start after a restore; the next boot will swap the pre-restore backup back", report);
+	} else {
+		markerLogger.error("Database failed to start after a restore; restore the pre-restore backup if needed", report);
+	}
 }
 
 /** Records the boot audit entry for a consumed restore marker against the restored database. */
