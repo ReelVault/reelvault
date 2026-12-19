@@ -83,7 +83,7 @@ if [ "$(bun --version)" != "$BUN_VERSION" ]; then
 fi
 
 # The archives are assembled from tracked files: fail early, not halfway through.
-for required in bun.lock bunfig.toml tsconfig.json package.json src scripts/admin install/start.sh install/start.bat; do
+for required in bun.lock bunfig.toml tsconfig.json package.json src scripts/admin install/start.sh install/start.bat install/rollback.sh; do
 	[ -e "$ROOT/$required" ] || die "missing required file in the repository: $required"
 done
 
@@ -152,6 +152,8 @@ for TARGET in "${TARGETS[@]}"; do
 	mv "$WORK/$NAME/bun-extract/${BUN_ASSET%.zip}/$BUN_BIN" "$APP/bun/$BUN_BIN"
 
 	cp "$ROOT/install/$LAUNCHER" "$APP/"
+	# Offline rollback for a version that no longer starts (POSIX shells; Windows uses the .bat launcher).
+	cp "$ROOT/install/rollback.sh" "$APP/"
 
 	cp "$ROOT/package.json" "$ROOT/bun.lock" "$ROOT/bunfig.toml" "$ROOT/tsconfig.json" "$APP/server/"
 	if [ -d "$ROOT/patches" ]; then
@@ -169,7 +171,7 @@ for TARGET in "${TARGETS[@]}"; do
 		bun install --production --frozen-lockfile --no-progress --os="$OS" --cpu="$CPU" --libc='*'
 	)
 
-	chmod +x "$APP/$LAUNCHER" "$APP/bun/$BUN_BIN"
+	chmod +x "$APP/$LAUNCHER" "$APP/rollback.sh" "$APP/bun/$BUN_BIN"
 
 	if [ "$KIND" = tar ]; then
 		out="$OUT_DIR/ReelVault-Server-${VERSION_NO_V}-${NAME}.tar.gz"

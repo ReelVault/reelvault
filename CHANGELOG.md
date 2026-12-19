@@ -2,6 +2,7 @@
 
 ### Features
 
+- **The server archive ships an offline rollback** - when an update does not start, `rollback.sh` beside `start.sh` puts the previous server, web and runtime files back without a running server, and leaves the data folder untouched.
 - **Plugin route handlers know the caller's display name** — authenticated plugin routes receive the account's `name` and the active profile's `name` as `profileName`, while public routes keep the anonymous `{ id: "", role: "public" }` identity.
 - **Playback decisions expose the server's resume target and preferred file** — smart-play suggestions and playback progress items now carry `resumePositionSeconds` (computed once from the completion, near-end and compatible-version rules), and episode reads carry `preferredMediaFileId` whenever their media files are resolved (default file, else newest); 1.6 compatibility responses are unchanged.
 - **The server reports the 1.7 contract from the SDK's contract version** — `GET /server` answers `apiContractVersion` `1.7.0` (the SDK's `API_CONTRACT_VERSION` constant) with `minWebVersion` `1.6.0`, while `/health` and `/health/ready` keep reporting the oldest contract the compat layer still answers (`1.6.0`).
@@ -153,6 +154,7 @@
 
 ### Fixes
 
+- **A health check says whether its fresh probe ran** - when `?fresh=true` is requested without administrator rights the answer now carries `X-Health-Fresh: false` (the cached result is returned as before), so a client can tell a live check from a cached one instead of assuming the flag was honored.
 - **Log lines keep their real timestamp** - plain-text log entries are dated from the log file instead of the moment the viewer reads them.
 - **The metrics endpoint reports the heap limit** - `/metrics` exposes the process heap limit beside the used heap, so heap usage can be alerted on.
 - **A forwarded client address needs a local proxy** - `X-Forwarded-For` is honored only when the connection itself comes from a loopback or private-network address, and first-run setup without a token requires a loopback connection with no forwarded non-loopback hop, so a direct client can no longer choose its own address or reach setup through a same-host proxy.

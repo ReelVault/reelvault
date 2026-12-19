@@ -31,8 +31,9 @@ installed, ask the operator. Never hardcode a local filesystem path in this repo
   file runs as `bun test <file> --timeout=15000` from the root. The suite runs
   real `ffmpeg`/`ffprobe` (both must be on PATH) and every invocation passes
   `--timeout=15000` — bun's 5s default is not a bound this suite pins.
-- `bun run coverage`: same run with coverage; fails under the line floor (75% of
-  `src/`; today ~85%). CI runs this instead of `test` — agents do not run it locally.
+- `bun run coverage`: same run with coverage; fails under the line floor (85% of
+  `src/`; today ~93%) or the 80% function floor, and under the 90% per-file floor
+  on security code. CI runs this instead of `test` — agents do not run it locally.
 - `bun run mutation`: sensitivity only, never a certificate. Scoped forms:
   `--files=<path> --max-mutants=4 --max-tests=2`, `--in-diff=<base>`, `--plan`/`--list`
   (no tests run), `--jobs=N`, `--shard=i/n`. Run it on its own (it shares the machine).

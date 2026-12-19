@@ -1,4 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
+import { apiRouter } from "@/api/routes/api.routes";
 import { installSessionStub, prepareSecuritySuite, send } from "./security.helper";
 
 /**
@@ -96,4 +97,18 @@ test.each(LIMIT_ACCEPTING_CASES)("$method $template accepts exactly $max items",
 	const response = await send(limit.method, limit.template, { role: limit.role, body: limit.body(limit.max) });
 
 	expect(response.status).toBe(200);
+});
+
+test("every limit case names a route that still exists", () => {
+	// A renamed or removed route would otherwise silently stop testing its limit.
+	const registered = new Set(
+		apiRouter.routes
+			.filter((route) => "method" in route && "path" in route)
+			.map((route) => `${String(route.method)} ${String(route.path)}`),
+	);
+	const stale = LIMIT_CASES.filter((limit) => !registered.has(`${limit.method} ${limit.template}`)).map(
+		(limit) => `${limit.method} ${limit.template}`,
+	);
+
+	expect(stale).toEqual([]);
 });

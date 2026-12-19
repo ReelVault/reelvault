@@ -164,6 +164,7 @@ export function createHttpApp(): HttpApp {
 					"X-RateLimit-Limit",
 					"X-RateLimit-Remaining",
 					"X-RateLimit-Reset",
+					"X-Health-Fresh",
 					"X-Diagnostics-Version",
 					"X-Diagnostics-Entries",
 					"X-Diagnostics-Log-Lines",

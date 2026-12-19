@@ -164,6 +164,7 @@ test("?fresh=true bypasses the cache only for an authenticated admin", async () 
 
 	const anonymous = await app.handle(new Request("http://localhost/v1/health?fresh=true"));
 	expect(anonymous.status).toBe(200);
+	expect(anonymous.headers.get("X-Health-Fresh")).toBe("false");
 	expect(requestedFresh[0]).toBe(false);
 
 	stubs.push(
@@ -176,6 +177,7 @@ test("?fresh=true bypasses the cache only for an authenticated admin", async () 
 	);
 
 	expect(admin.status).toBe(200);
+	expect(admin.headers.get("X-Health-Fresh")).toBe("true");
 	expect(requestedFresh[1]).toBe(true);
 });
 

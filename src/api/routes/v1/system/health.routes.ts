@@ -82,7 +82,7 @@ export const healthRoutes = new Elysia({
 	)
 	.get(
 		"/",
-		async ({ query, status, user, profile, profileLocked, apiKey }) => {
+		async ({ query, set, status, user, profile, profileLocked, apiKey }) => {
 			// `?fresh=true` bypasses the cache and runs synchronous DB/IO probes, so
 			// it is admin-only. Anonymous liveness probes get the cached result;
 			// the dedicated route limit still bounds request volume (the global
@@ -91,7 +91,12 @@ export const healthRoutes = new Elysia({
 			// profile lock every other admin surface applies, downgraded here to
 			// the public result this route already serves everyone else.
 			const isAdmin = await isAdminHealthCaller(user, profile, profileLocked, apiKey);
-			const fresh = coerceBoolean(query.fresh) && isAdmin;
+			const requestedFresh = coerceBoolean(query.fresh);
+			const fresh = requestedFresh && isAdmin;
+			// The SDK documents that a non-admin's `?fresh=true` is ignored and the
+			// cached answer returned; say so in the answer instead of leaving the
+			// caller to believe the diagnostics are live.
+			if (requestedFresh) set.headers["X-Health-Fresh"] = String(fresh);
 			const checked = await healthService.check({ fresh });
 			const result = isAdmin ? checked : withoutHostDetails(checked);
 			if (result.status === "degraded") {
