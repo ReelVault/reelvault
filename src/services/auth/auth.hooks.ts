@@ -132,20 +132,8 @@ export async function beforeSessionLogin(session: AuthSessionCreation): Promise<
 	await runBeforeUserLogin({ userId: user.id, email: user.email, ip: getStampedClientIp(session.headers), method });
 }
 
-/** Better Auth's session-created hook: announces a login and backfills missing client metadata. */
+/** Better Auth's session-created hook: backfills missing client metadata on the stored row. */
 export async function afterSessionLogin(session: AuthSessionCreation): Promise<void> {
-	const method = sessionLoginMethod(session.path);
-	if (method !== undefined) {
-		recordSecurityEvent(logger, {
-			action: "create",
-			resourceType: "auth.login",
-			resourceId: session.userId,
-			after: { outcome: "success", method },
-			context: { actorUserId: session.userId, headers: session.headers },
-		});
-		pluginEventBus.publish("user.logged-in", { userId: session.userId, method });
-	}
-
 	if (!(session.sessionId && session.headers)) return;
 	const missingIp = !isNonEmptyString(session.ipAddress);
 	const missingUserAgent = !isNonEmptyString(session.userAgent);
@@ -159,4 +147,24 @@ export async function afterSessionLogin(session: AuthSessionCreation): Promise<v
 		...(isNonEmptyString(ipAddress) ? { ipAddress } : {}),
 		...(isNonEmptyString(userAgent) ? { userAgent } : {}),
 	});
+}
+
+/**
+ * Announces a login whose session survived the endpoint: the audit entry and the
+ * `user.logged-in` event. A password sign-in that still waits for a second factor
+ * never reaches this (its temporary session is discarded), so a challenge that is
+ * never completed announces nothing and a completed one announces once.
+ */
+export function onLoginCompleted(login: { userId: string; path: string | undefined; headers: Headers | undefined }): void {
+	const method = sessionLoginMethod(login.path);
+	if (method === undefined) return;
+
+	recordSecurityEvent(logger, {
+		action: "create",
+		resourceType: "auth.login",
+		resourceId: login.userId,
+		after: { outcome: "success", method },
+		context: { actorUserId: login.userId, headers: login.headers },
+	});
+	pluginEventBus.publish("user.logged-in", { userId: login.userId, method });
 }

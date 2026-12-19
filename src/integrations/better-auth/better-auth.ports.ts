@@ -34,6 +34,8 @@ export interface AuthSessionCreation {
 export interface AuthSessionPort {
 	onSessionCreating(session: AuthSessionCreation): Promise<void>;
 	onSessionCreated(session: AuthSessionCreation): Promise<void>;
+	/** Runs once a login's session survived the whole endpoint (a discarded two-factor challenge is not a login). */
+	onLoginCompleted(login: { userId: string; path: string | undefined; headers: Headers | undefined }): void | Promise<void>;
 }
 
 let sessionPort: AuthSessionPort | undefined;

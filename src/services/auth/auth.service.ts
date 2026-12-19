@@ -19,7 +19,7 @@ import { type ProfileRow, profilesRepository } from "@/repositories/users/profil
 import { usersRepository } from "@/repositories/users/users.repository";
 import { apiKeysService } from "@/services/admin/access/api-keys.service";
 import { recordSecurityEvent } from "@/services/admin/audit/security-audit.utils";
-import { afterSessionLogin, beforeSessionLogin, runBeforeUserRegister } from "@/services/auth/auth.hooks";
+import { afterSessionLogin, beforeSessionLogin, onLoginCompleted, runBeforeUserRegister } from "@/services/auth/auth.hooks";
 import { firstRunSetupService } from "@/services/auth/bootstrap/setup/setup/first-run-setup.service";
 import { consumePasswordConfirmation } from "@/services/auth/password/password-confirm.limiter";
 import { endSessionsAfterPasswordChange, endSignedOutSession } from "@/services/auth/sessions/session-revocation.service";
@@ -85,6 +85,7 @@ export function registerAuthListeners(): void {
 	wireAuthSession({
 		onSessionCreating: beforeSessionLogin,
 		onSessionCreated: afterSessionLogin,
+		onLoginCompleted,
 	});
 }
 

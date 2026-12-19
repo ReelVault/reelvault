@@ -8,7 +8,7 @@ import { waitFor } from "../helpers/wait.helper";
 const { pluginHookBus } = await import("@/system/extensions/plugin.hooks");
 const { pluginEventBus } = await import("@/system/extensions/plugin.events");
 const { runBeforeUserRegister, runBeforeUserCreate } = await import("@/services/auth/auth.hooks");
-const { afterSessionLogin, beforeSessionLogin } = await import("@/services/auth/auth.hooks");
+const { beforeSessionLogin, onLoginCompleted } = await import("@/services/auth/auth.hooks");
 const { usersRepository } = await import("@/repositories/users/users.repository");
 
 const db = useTestDatabase();
@@ -291,9 +291,22 @@ describe("user.logged-in event", () => {
 			}),
 		);
 
-		await afterSessionLogin({ userId: "user-1", path: "/sign-in/email", headers: undefined });
+		await onLoginCompleted({ userId: "user-1", path: "/sign-in/email", headers: undefined });
 		await waitFor(() => received.length === 1);
 
 		expect(received).toEqual([{ userId: "user-1", method: "password" }]);
+	});
+
+	it("announces nothing for an endpoint that is not a login", async () => {
+		const received: string[] = [];
+		unsubscribers.push(
+			pluginEventBus.on("event-observer", "user.logged-in", (payload) => {
+				received.push(payload.userId);
+			}),
+		);
+
+		await onLoginCompleted({ userId: "user-1", path: "/sign-up/email", headers: undefined });
+
+		expect(received).toEqual([]);
 	});
 });

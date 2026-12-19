@@ -486,6 +486,7 @@ const credentialedInner = new Elysia({ prefix: "/v1" }).use(domainErrorsMiddlewa
 		)
 		.get("/me/notifications", () => ({ data: [{ id: "n-1" }], total: 2 }), { auth: true })
 		.get("/server/capabilities", ({ user }) => ({ capabilities: [] as string[], userId: user?.id ?? null }))
+		.get("/me/playlists/default/items/:metadataId", ({ params }) => ({ id: params.metadataId, inDefaultList: false }), { auth: true })
 		.post("/me/playlists/default/items", ({ user }) => ({ id: "movie-1", userId: user?.id ?? null }), {
 			auth: true,
 			rateLimit: routeLimit("compat-default-list-add", 2),
@@ -595,6 +596,17 @@ describe("compat dispatch through the real auth and rate-limit middleware", () =
 		);
 
 		expect([directFirst.status, directSecond.status, directThird.status]).toEqual([200, 200, 429]);
+	});
+
+	test("a compat `run` rewrite counts the inner route's per-route limit", async () => {
+		const toggle = () => credentialedApp.handle(credentialedRequest("POST", "/v1/me/watchlist/toggle", { metadataId: "movie-1" }));
+		const first = await toggle();
+		const second = await toggle();
+		const third = await toggle();
+
+		expect([first.status, second.status, third.status]).toEqual([200, 200, 429]);
+		expect(await first.json()).toEqual({ added: true });
+		expect((await third.json()).code).toBe("rate_limit.exceeded");
 	});
 
 	test("a compat route to a public inner GET stays anonymous for a credentialed caller", async () => {

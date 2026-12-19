@@ -3,7 +3,7 @@ import { systemSettingsStore } from "@/config/system-settings.store";
 import { insertSessions, insertUsers, selectAdminAuditLogs, selectSessions } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { waitFor } from "../../../tests/helpers/wait.helper";
-import { afterSessionLogin, beforeSessionLogin } from "./auth.hooks";
+import { afterSessionLogin, beforeSessionLogin, onLoginCompleted } from "./auth.hooks";
 
 const db = useTestDatabase();
 
@@ -37,7 +37,7 @@ test("a session created without client metadata is backfilled from the request h
 test("records a successful password login in the audit log", async () => {
 	await insertUsers(db.client(), { id: "user-1", name: "Ann", email: "ann@example.com", emailVerified: true });
 
-	await afterSessionLogin({
+	await onLoginCompleted({
 		userId: "user-1",
 		path: "/sign-in/email",
 		headers: new Headers({ "x-reelvault-client-ip": "203.0.113.8", "x-request-id": "req-login" }),
@@ -55,6 +55,20 @@ test("records a successful password login in the audit log", async () => {
 		},
 	]);
 	expect(JSON.parse(rows[0]?.afterJson ?? "{}")).toEqual({ outcome: "success", method: "password" });
+});
+
+test("a session created for a two-factor challenge is not recorded as a login", async () => {
+	await insertUsers(db.client(), { id: "user-1", name: "Ann", email: "ann@example.com", emailVerified: true });
+	await insertSessions(db.client(), {
+		id: "session-1",
+		userId: "user-1",
+		token: "token-1",
+		expiresAt: new Date(Date.now() + 60_000),
+	});
+
+	await afterSessionLogin({ userId: "user-1", path: "/sign-in/email", headers: new Headers(), sessionId: "session-1" });
+
+	expect(await selectAdminAuditLogs(db.client())).toEqual([]);
 });
 
 test("refuses a session for an account without TOTP while two-factor enforcement covers it", async () => {

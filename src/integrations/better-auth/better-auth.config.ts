@@ -9,6 +9,7 @@ import { serverConfig } from "@/config/server/server.config";
 import { revisionMemo } from "@/config/settings-revision.cache";
 import { openBackupCodes, sealBackupCodes } from "@/integrations/better-auth/backup-codes.utils";
 import { authSession, authUserCreated } from "@/integrations/better-auth/better-auth.ports";
+import { loginObserverPlugin } from "@/integrations/better-auth/login-observer.plugin";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { CLIENT_IP_HEADER } from "@/utils/http/client-ip.utils";
@@ -199,5 +200,8 @@ export const auth = betterAuth({
 			},
 		}),
 		openAPI(),
+		// After two-factor: its after-hook discards the challenge's temporary
+		// session (and resets `newSession`) before this observer reads it.
+		loginObserverPlugin,
 	],
 });

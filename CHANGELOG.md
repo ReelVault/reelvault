@@ -155,6 +155,7 @@
 
 ### Fixes
 
+- **A two-factor challenge is not announced as a login** - the `user.logged-in` event and its audit entry fire only once a sign-in actually completes, instead of also when a password sign-in merely starts a two-factor challenge and again after it is verified.
 - **`db:backup` follows the server's backup settings** - the CLI backup now loads the stored settings, so it lands in the configured backups folder, replicates to the configured offsite targets and applies the same rotation as an automatic backup; an explicit target file is written directly as before.
 - **An abandoned TV pairing leaves no live sign-in** - a pairing code that expires, is evicted, or loses its profile or account now ends the session it created at authorization, while a code the TV actually redeems keeps it.
 - **A cross-site link cannot trigger fresh health probes** - `?fresh=true` runs the synchronous probes only for a non-navigation request or one carrying an explicit `X-Health-Fresh: true` header, so an administrator's browser cannot be made to run them from another site.
