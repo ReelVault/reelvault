@@ -47,18 +47,19 @@ const CONTENT_LENGTH_PATTERN = /^\d+$/;
 
 /**
  * Refuses an oversized declared body before Elysia parses it. Only headers are
- * read: the gate never buffers or inspects the body. A chunked body declares no
- * length, so on an ordinary route it is refused outright (the proxy or client
- * sends a length for a JSON body); an upload route keeps Bun's
- * `maxRequestBodySize` backstop.
+ * read: the gate never buffers or inspects the body.
+ *
+ * A chunked body declares no length, so the cap cannot be checked before it is
+ * read. Bun's `maxRequestBodySize` backstop would then answer a plain-text 413
+ * outside the API envelope, so a chunked body is refused here on every route,
+ * uploads included, and the JSON envelope is the only over-limit answer. Clients
+ * that upload files send a length (fetch sets one for `Blob`/`FormData`).
  */
 export const requestBodyLimitMiddleware = new Elysia({ name: "RequestBodyLimit" }).onRequest(({ request }) => {
 	const declaredLength = request.headers.get("content-length");
 	const limitBytes = requestBodyLimitFor(request.method, getNormalizedPathname(request));
-	if (declaredLength === null && isChunked(request) && limitBytes === DEFAULT_REQUEST_BODY_LIMIT_BYTES) {
-		// Without a declared length the cap cannot be checked before the body is read, so a client could hold the
-		// connection and the parser open for minutes with a body that never has to be small.
-		throw new DomainError("payload_too_large", "A chunked request body is not accepted on this route", {
+	if (declaredLength === null && isChunked(request)) {
+		throw new DomainError("payload_too_large", "A chunked request body is not accepted", {
 			code: "validation.payload_length_required",
 			params: { limitBytes },
 		});

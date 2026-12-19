@@ -2,8 +2,8 @@ import type { HealthStatus, SubsystemStatus } from "@reelvault/sdk/common";
 import { env } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
 import { OLDEST_SERVED_API_CONTRACT } from "@/config/version.constants";
+import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
-import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { getMemoryInfo } from "@/system/resource-allocator/host-metrics.reader";
 import { resourceAllocator } from "@/system/resource-allocator.service";
 import { withTimeout } from "@/utils/async/promise.utils";
@@ -122,8 +122,8 @@ export class HealthService {
 	/** Readiness: only what the API cannot work without (the database), cached briefly for frequent orchestrator probes. */
 	async checkReady(): Promise<HealthStatus> {
 		return await this.readyCache.getOrSet("ready", () =>
-			runSafely(this, "checkReady", async () => {
-				const database = await this.checkDatabase();
+			runSafely(this, "checkReady", () => {
+				const database = this.checkDatabase();
 
 				return {
 					status: database.status === "healthy" ? "ok" : "degraded",
@@ -138,8 +138,11 @@ export class HealthService {
 	}
 
 	private async buildHealthStatus(): Promise<HealthStatus> {
-		// Only checkDatabase/checkDisk can await (I/O); the rest are synchronous local reads.
-		const [database, disk] = await Promise.all([this.checkDatabase(), this.checkDisk()]);
+		// Only checkDisk can await (I/O); the database probe is synchronous SQLite.
+		// The disk read starts first so it overlaps the rest.
+		const diskPromise = this.checkDisk();
+		const database = this.checkDatabase();
+		const disk = await diskPromise;
 		const subsystems = [database, this.checkFFmpeg(), disk, this.checkMemory()];
 
 		const hasUnhealthy = subsystems.some((s) => s.status === "unavailable");
@@ -155,9 +158,11 @@ export class HealthService {
 		};
 	}
 
-	private async checkDatabase(): Promise<SubsystemStatus> {
+	private checkDatabase(): SubsystemStatus {
 		try {
-			await mediaRepository.ping();
+			// Synchronous by nature (SQLite), but the probe connection bounds the
+			// lock wait, so a locked database fails fast instead of freezing health.
+			databaseFactory.ping();
 
 			return { name: "database", status: "healthy" };
 		} catch (error) {

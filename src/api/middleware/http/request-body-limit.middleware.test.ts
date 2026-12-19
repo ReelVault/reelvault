@@ -138,7 +138,7 @@ test("a library icon upload gets its 256 KiB limit under its PUT route", () => {
 	expect(requestBodyLimitFor("PUT", "/v1/libraries/lib-1/icon/extra")).toBe(DEFAULT_BODY_LIMIT_BYTES);
 });
 
-test("a chunked library icon upload reaches the handler instead of the length-required refusal", async () => {
+test("a chunked library icon upload is refused with the envelope before the handler runs", async () => {
 	const harness = createHarness();
 	const request = new Request("http://localhost/v1/libraries/lib-1/icon", {
 		method: "PUT",
@@ -148,8 +148,11 @@ test("a chunked library icon upload reaches the handler instead of the length-re
 
 	const response = await harness.app.handle(request);
 
-	expect(response.status).toBe(200);
-	expect(harness.iconCalls()).toBe(1);
+	// Without a declared length the cap cannot be checked before the body is
+	// read, so the upload is refused instead of reaching Bun's plain-text 413.
+	expect(response.status).toBe(413);
+	expect(await response.json()).toMatchObject({ code: "validation.payload_length_required" });
+	expect(harness.iconCalls()).toBe(0);
 });
 
 test("a declared library icon upload above 256 KiB is refused before the handler runs", async () => {
@@ -172,7 +175,7 @@ test("a declared library icon upload above 256 KiB is refused before the handler
 	expect(harness.iconCalls()).toBe(0);
 });
 
-test("a chunked body is refused on an ordinary route before the handler runs and left to the backstop on an upload route", async () => {
+test("a chunked body is refused on every route with the envelope, so the Bun backstop never answers", async () => {
 	const harness = createHarness();
 	const chunked = (path: string) =>
 		new Request(`http://localhost${path}`, {
@@ -186,7 +189,8 @@ test("a chunked body is refused on an ordinary route before the handler runs and
 
 	expect(ordinary.status).toBe(413);
 	expect(await ordinary.json()).toMatchObject({ code: "validation.payload_length_required" });
+	expect(upload.status).toBe(413);
+	expect(await upload.json()).toMatchObject({ code: "validation.payload_length_required" });
 	expect(harness.loginCalls()).toBe(0);
-	expect(upload.status).toBe(200);
-	expect(harness.uploadCalls()).toBe(1);
+	expect(harness.uploadCalls()).toBe(0);
 });

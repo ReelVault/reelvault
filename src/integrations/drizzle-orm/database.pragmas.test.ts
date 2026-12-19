@@ -223,6 +223,67 @@ describe("database mmap refresh via optimize", () => {
 	});
 });
 
+describe("database health probe", () => {
+	test("the probe connection is query-only and waits at most its short lock budget", () => {
+		const factory = createFactory(1_024 * 1_024);
+		const probe = factory.getProbeClient();
+
+		// A probe sharing the main connection would inherit its 5 s wait; the
+		// short budget is the fix, so it is the invariant this pins.
+		expect(pragmaValueOn(probe, "busy_timeout")).toBe(250);
+		expect(pragmaValueOn(probe, "query_only")).toBe(1);
+		expect(pragmaValue(factory, "busy_timeout")).toBe(5000);
+		expect(probe).not.toBe(factory.sqlite);
+	});
+
+	test("the probe reads the database file and cannot write it", () => {
+		const factory = createFactory(1_024 * 1_024);
+
+		expect(factory.ping()).toBeUndefined();
+		expect(() => factory.getProbeClient().run("CREATE TABLE probe_write (id INTEGER)")).toThrow(
+			expect.objectContaining({ code: "SQLITE_READONLY" }),
+		);
+	});
+
+	test("the probe answers while a write transaction holds the write lock", async () => {
+		const factory = createFactory(1_024 * 1_024);
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let markEntered!: () => void;
+		const entered = new Promise<void>((resolve) => {
+			markEntered = resolve;
+		});
+		const holder = factory.transaction(
+			async () => {
+				markEntered();
+				await gate;
+			},
+			{ immediate: true },
+		);
+		await entered;
+
+		try {
+			// WAL lets the probe read while the writer is open; it must not queue
+			// on the in-process write lock.
+			expect(factory.ping()).toBeUndefined();
+		} finally {
+			release();
+			await holder;
+		}
+	});
+
+	test("shutdown closes the probe connection", () => {
+		const factory = createFactory(1_024 * 1_024);
+		const probe = factory.getProbeClient();
+
+		factory.shutdown();
+
+		expect(() => probe.query("SELECT 1 FROM sqlite_schema LIMIT 1").get()).toThrow("Cannot use a closed database");
+	});
+});
+
 describe("database shutdown", () => {
 	// bun:sqlite tolerates a repeated close(), so "closes nothing again" is the invariant
 	// that distinguishes an idempotent shutdown from a merely unthrowing one.

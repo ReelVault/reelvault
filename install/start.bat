@@ -24,19 +24,28 @@ if not defined APP_PORT set "APP_PORT=3030"
 
 if not exist "%ROOT_DIR%" mkdir "%ROOT_DIR%"
 
+rem One explicit env file, anchored at this launcher folder (see start.sh):
+rem without it the server and the admin commands below would each load the
+rem .env of a different working directory.
+if exist "%HERE%\.env" (
+  set "ENV_FILE_ARGS=--env-file="%HERE%\.env""
+) else (
+  set "ENV_FILE_ARGS=--no-env-file"
+)
+
 rem `start.bat <command> [args]` runs an administration command instead of the
 rem server: doctor, admin:reset-password <email>, db:backup, ... (package.json).
 if "%~1"=="" goto server
 set "PATH=%HERE%\bun;%PATH%"
 cd /d "%HERE%\server"
-"%HERE%\bun\bun.exe" run %*
+"%HERE%\bun\bun.exe" %ENV_FILE_ARGS% run %*
 exit /b %ERRORLEVEL%
 
 :server
 
 rem Optional Bun runtime flags — set APP_BUN_FLAGS=--smol in settings.cmd on
 rem small-RAM Windows hosts to shrink the JavaScript heap.
-"%HERE%\bun\bun.exe" %APP_BUN_FLAGS% run "%HERE%\server\src\index.ts"
+"%HERE%\bun\bun.exe" %APP_BUN_FLAGS% %ENV_FILE_ARGS% run "%HERE%\server\src\index.ts"
 set "REELVAULT_EXIT=%ERRORLEVEL%"
 if not "%REELVAULT_EXIT%"=="0" (
   echo.

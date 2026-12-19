@@ -83,12 +83,6 @@ export async function findIdByFilePath(filePath: string, tx?: DatabaseTransactio
 	return row;
 }
 
-/** Lightweight connectivity probe for the health endpoint. */
-export async function ping(): Promise<void> {
-	// Liveness probe: one narrow indexed row instead of a full SELECT * LIMIT 1.
-	await databaseFactory.getClient().select({ id: mediaFiles.primaryKeyColumn }).from(schema.mediaFiles).limit(1);
-}
-
 export async function findMany<F extends string>({
 	fields,
 	where,

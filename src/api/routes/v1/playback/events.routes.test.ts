@@ -83,6 +83,42 @@ test("an incomplete websocket handshake keeps the JSON error envelope", async ()
 	expect(await response.json()).toMatchObject({ code: "validation.invalid_request" });
 });
 
+test("the websocket upgrade path consumes the global rate limit, so a handshake flood is throttled", async () => {
+	// Production mounts the realtime routes under /v1; the exemption for plain
+	// page GETs only applies outside it, so the upgrade path must be counted.
+	const globalApp = new Elysia({ prefix: "/v1" }).use(cookieSchemeMiddleware).use(domainErrorsMiddleware).use(eventsRoutes);
+	const originalGlobalMax = env.REELVAULT_RATE_LIMIT_GLOBAL_MAX;
+	// The stored setting bottoms out at 100; the load-test hatch is the documented way to a small budget.
+	env.REELVAULT_RATE_LIMIT_GLOBAL_MAX = 2;
+	stubs.push(stubSignedInSession("user-admin"));
+	clearRateLimitBuckets();
+	const upgrade = () =>
+		globalApp.handle(
+			new Request("http://localhost/v1/events/ws", {
+				headers: {
+					upgrade: "websocket",
+					connection: "upgrade",
+					"sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+					"sec-websocket-version": "13",
+					cookie: SESSION_COOKIE,
+				},
+			}),
+		);
+
+	try {
+		// Two handshakes spend the whole budget; past the guards the adapter answers text 400.
+		const first = await upgrade();
+		const second = await upgrade();
+		const third = await upgrade();
+
+		expect([first.status, second.status]).toEqual([400, 400]);
+		expect(third.status).toBe(429);
+		expect(await third.json()).toMatchObject({ code: "rate_limit.exceeded" });
+	} finally {
+		env.REELVAULT_RATE_LIMIT_GLOBAL_MAX = originalGlobalMax;
+	}
+});
+
 test("a handshake naming a PIN-locked profile without an unlock cookie is refused as locked", async () => {
 	const response = await handshake(PIN_QUERY, SESSION_COOKIE);
 

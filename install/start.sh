@@ -49,12 +49,24 @@ fi
 
 mkdir -p "$ROOT_DIR"
 
+# One explicit env file, anchored at this launcher directory. Bun would
+# otherwise load .env from the caller's cwd for the server but from server/ for
+# the admin commands below (bun run executes a script from its package root),
+# so the same installation read different configuration depending on how it was
+# invoked. Values here win over any .env Bun still finds; settings.env is read
+# above. An install without .env loads none, never a stray one from the cwd.
+if [ -f "$HERE/.env" ]; then
+	ENV_FILE_ARGS=(--env-file="$HERE/.env")
+else
+	ENV_FILE_ARGS=(--no-env-file)
+fi
+
 # `start.sh <command> [args]` runs an administration command instead of the
 # server: doctor, admin:reset-password <email>, db:backup, ... (package.json).
 if [ $# -gt 0 ]; then
 	cd "$HERE/server"
-	PATH="$HERE/bun:$PATH" exec "$HERE/bun/bun" run "$@"
+	PATH="$HERE/bun:$PATH" exec "$HERE/bun/bun" "${ENV_FILE_ARGS[@]}" run "$@"
 fi
 
 # $APP_BUN_FLAGS is intentionally unquoted: it expands to zero or more runtime flags.
-exec "$HERE/bun/bun" ${APP_BUN_FLAGS:-} run "$HERE/server/src/index.ts"
+exec "$HERE/bun/bun" ${APP_BUN_FLAGS:-} "${ENV_FILE_ARGS[@]}" run "$HERE/server/src/index.ts"

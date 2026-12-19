@@ -155,6 +155,9 @@
 
 ### Fixes
 
+- **A chunked request body is refused with the JSON envelope everywhere** - an upload without a declared length no longer reaches the runtime's plain-text 413; every route answers the same `validation.payload_length_required` problem, and clients that upload files send a length.
+- **The health probe cannot freeze the server on a locked database** - it reads over its own query-only connection with a short lock wait, so `/health` reports the database unavailable instead of stalling the event loop for the main connection's five-second busy timeout.
+- **The release launcher reads one `.env` for everything** - the server and administration commands (`start.sh doctor`, …) both load the `.env` of the installation folder, instead of each reading the one in its own working directory.
 - **The sessions list only shows sessions that still work** - a session already ended by the account's lifetime or idle limit is no longer listed, and each listed session's `expiresAt` is the earliest of those limits and Better Auth's own sliding expiry; the admin user list counts active sessions under the same limits.
 - **Deleting an account cleans its files at once** - the avatar images, download artifacts and discover snapshots the account leaves behind are swept during the deletion instead of waiting for the daily maintenance pass.
 - **Plugin and worker error fields carry stable codes** - the `error` field of a bulk plugin action, a worker job, a worker operation and a scheduled task's last run is a catalogued code (the plugin's own code when it has one), never a raw exception message; the 1.6 compat reply forwards the same.

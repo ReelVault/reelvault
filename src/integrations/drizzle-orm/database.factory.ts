@@ -1,3 +1,4 @@
+import type { Database } from "bun:sqlite";
 import { join } from "node:path";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { env } from "@/config/env.config";
@@ -131,6 +132,21 @@ export class DatabaseFactory {
 
 	getClient({ tx }: { tx?: DatabaseTransaction | undefined } = {}): DatabaseTransaction {
 		return this.writeCoordinator.getClient({ tx });
+	}
+
+	/**
+	 * Fail-fast connectivity probe for the health endpoint: one read on the
+	 * dedicated probe connection, which is query-only and waits at most the
+	 * short probe timeout for a lock. Throws `SQLITE_BUSY` instead of stalling
+	 * the event loop for the main connection's 5 s when the database is locked.
+	 */
+	ping(): void {
+		this.connection.probe();
+	}
+
+	/** The probe connection behind `ping()`, exposed like `sqlite` for diagnostics and tests. */
+	getProbeClient(): Database {
+		return this.connection.getProbeConnection();
 	}
 
 	/**

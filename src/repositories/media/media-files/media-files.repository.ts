@@ -52,7 +52,6 @@ import {
 	findSizesByIds,
 	findStatsByLibraryIdPage,
 	hasMediaFileInDirectory,
-	ping,
 	scanAllIdentities,
 	scanAllStoragePaths,
 } from "./queries.reader";
@@ -103,7 +102,6 @@ const overrides = {
 	deleteAndGetCleanup,
 	reassign,
 	findIdByFilePath,
-	ping,
 	findExistingIds,
 	findSizesByIds,
 	hasMediaFileInDirectory,

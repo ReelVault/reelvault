@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
-import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
+import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { sessionResolver } from "@/services/auth/sessions/session-resolver.service";
 import { healthService } from "@/services/server/health.service";
@@ -36,7 +36,11 @@ beforeEach(() => {
 const app = new Elysia({ prefix: "/v1" }).use(domainErrorsMiddleware).use(healthRoutes);
 
 test("live answers while the database is down, because it probes nothing", async () => {
-	stubs.push(stubMethod(mediaRepository, "ping", () => Promise.reject(new Error("db down"))));
+	stubs.push(
+		stubMethod(databaseFactory, "ping", () => {
+			throw new Error("db down");
+		}),
+	);
 
 	const res = await app.handle(new Request("http://localhost/v1/health/live"));
 
@@ -81,7 +85,11 @@ test("ready is 200 while the database answers", async () => {
 });
 
 test("ready is 503 when the database does not answer", async () => {
-	stubs.push(stubMethod(mediaRepository, "ping", () => Promise.reject(new Error("db down"))));
+	stubs.push(
+		stubMethod(databaseFactory, "ping", () => {
+			throw new Error("db down");
+		}),
+	);
 
 	const res = await app.handle(new Request("http://localhost/v1/health/ready"));
 	const body = (await res.json()) as { status: string; subsystems: Array<{ status: string }> };

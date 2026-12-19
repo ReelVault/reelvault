@@ -62,6 +62,17 @@ export function pageCacheKiBForMemoryKiB(totalKiB: number | undefined): number {
 	return clamp(Math.floor(totalKiB * 0.0125), 16 * KIB, 128 * KIB);
 }
 
+/**
+ * Lock wait of the health probe. Bun's SQLite is synchronous, so a probe
+ * busy-waiting on the event loop freezes every request and even its own
+ * deadline cannot fire; the health endpoint needs a short, bounded wait
+ * (the main connection keeps its 5 s for ordinary reads).
+ */
+const PROBE_BUSY_TIMEOUT_MS = 250;
+
+/** The probe reads one catalog row; a small page cache keeps the third connection cheap. */
+const PROBE_PAGE_CACHE_KIB = 2 * KIB;
+
 Database.MAX_QUERY_CACHE_SIZE = QUERY_CACHE_ENTRIES;
 
 /**
@@ -76,6 +87,7 @@ export class SqliteConnection {
 	private readonly memoryOverrideKiB: number | undefined;
 	private readonly databaseSizeOverrideBytes: number | undefined;
 	private txSqlite: Database | null = null;
+	private probeSqlite: Database | null = null;
 
 	constructor(path: string, options: SqliteConnectionOptions = {}) {
 		this.path = path;
@@ -115,14 +127,46 @@ export class SqliteConnection {
 	}
 
 	/**
-	 * Closes both connections; both are attempted even when the first close
+	 * Dedicated connection for the health probe, created on first use: query-only
+	 * and with a short busy timeout. A probe sharing the main connection would
+	 * busy-wait up to its 5 s on a locked database, freezing the whole event loop;
+	 * this one gives up after `PROBE_BUSY_TIMEOUT_MS` and reports the database
+	 * unavailable instead.
+	 */
+	getProbeConnection(): Database {
+		if (!this.probeSqlite) {
+			this.probeSqlite = new Database(this.path);
+			this.probeSqlite.run("PRAGMA query_only = ON");
+			this.probeSqlite.run(`PRAGMA busy_timeout = ${PROBE_BUSY_TIMEOUT_MS}`);
+			this.probeSqlite.run(`PRAGMA cache_size = -${PROBE_PAGE_CACHE_KIB}`);
+		}
+
+		return this.probeSqlite;
+	}
+
+	/**
+	 * One real read of the database file on the probe connection. It reads
+	 * SQLite's own catalog, so it depends on no application table and still
+	 * proves the file is readable; a lock held elsewhere surfaces as
+	 * `SQLITE_BUSY` after the short probe timeout.
+	 */
+	probe(): void {
+		this.getProbeConnection().query("SELECT 1 FROM sqlite_schema LIMIT 1").get();
+	}
+
+	/**
+	 * Closes every connection; each is attempted even when an earlier close
 	 * fails, so a failed shutdown can be retried instead of abandoning one.
 	 */
 	closeAll(): void {
 		try {
 			this.sqlite.close();
 		} finally {
-			this.txSqlite?.close();
+			try {
+				this.txSqlite?.close();
+			} finally {
+				this.probeSqlite?.close();
+			}
 		}
 	}
 

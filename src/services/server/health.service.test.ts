@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { systemSettingsStore } from "@/config/system-settings.store";
+import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
-import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import type { ResourceSnapshot } from "@/system/resource-allocator/resource-allocator.types";
 import { resourceAllocator } from "@/system/resource-allocator.service";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
@@ -20,10 +20,8 @@ test("two readiness probes inside the TTL share one database ping", async () => 
 	const start = Date.parse("2026-01-01T00:00:00.000Z");
 	setSystemTime(new Date(start));
 	let pings = 0;
-	const ping = stubMethod(mediaRepository, "ping", () => {
+	const ping = stubMethod(databaseFactory, "ping", () => {
 		pings++;
-
-		return Promise.resolve();
 	});
 
 	try {
@@ -42,11 +40,9 @@ test("a readiness probe after the TTL sees a changed database", async () => {
 	const start = Date.parse("2026-02-01T00:00:00.000Z");
 	setSystemTime(new Date(start));
 	let pings = 0;
-	const ping = stubMethod(mediaRepository, "ping", () => {
+	const ping = stubMethod(databaseFactory, "ping", () => {
 		pings++;
-		if (pings === 2) return Promise.reject(new Error("db down"));
-
-		return Promise.resolve();
+		if (pings === 2) throw new Error("db down");
 	});
 
 	try {
@@ -78,7 +74,9 @@ test("a missing FFmpeg binary is reported without the configured binary path", a
 
 test("a failing database probe returns a stable message and logs the raw error", async () => {
 	const raw = new Error("SQLITE_CANTOPEN: cannot open /home/operator/private/reelvault.sqlite");
-	const ping = stubMethod(mediaRepository, "ping", () => Promise.reject(raw));
+	const ping = stubMethod(databaseFactory, "ping", () => {
+		throw raw;
+	});
 	const warn = stubMethod(healthService.logger, "warn", () => undefined);
 
 	try {
@@ -95,7 +93,7 @@ test("a failing database probe returns a stable message and logs the raw error",
 
 test("a disk reading that never settles is reported unavailable instead of hanging the health check", async () => {
 	const snapshot = stubMethod(resourceAllocator, "getCurrentSnapshot", () => undefined);
-	const ping = stubMethod(mediaRepository, "ping", () => Promise.resolve());
+	const ping = stubMethod(databaseFactory, "ping", () => undefined);
 	const service = new HealthService(
 		() =>
 			new Promise<never>(() => {
@@ -126,7 +124,7 @@ test("a resource reading is graded by the configured thresholds, not a fixed ban
 		workers: {},
 	};
 	const current = stubMethod(resourceAllocator, "getCurrentSnapshot", () => snapshot);
-	const ping = stubMethod(mediaRepository, "ping", () => Promise.resolve());
+	const ping = stubMethod(databaseFactory, "ping", () => undefined);
 	const originalGet = systemSettingsStore.get.bind(systemSettingsStore);
 	const configured: Record<string, number> = {
 		"system.resources.memoryThresholdPercent": 10,
@@ -152,7 +150,7 @@ test("a resource reading is graded by the configured thresholds, not a fixed ban
 });
 
 test("the health check reports the oldest contract the server still answers, so a 1.6 page does not block itself", async () => {
-	const ping = stubMethod(mediaRepository, "ping", () => Promise.resolve());
+	const ping = stubMethod(databaseFactory, "ping", () => undefined);
 
 	try {
 		expect((await healthService.checkReady()).apiContractVersion).toBe("1.6.0");
