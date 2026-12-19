@@ -256,7 +256,12 @@ function inputToUrl(input: RequestInfo | URL): string {
  * capability. Same signature as `fetch`, but every hop is SSRF-guarded:
  * http(s)-only, allowlist/local-host policy, and pinned to a vetted public IP.
  */
-export function guardedPluginFetch(input: RequestInfo | URL, init?: RequestInit, declaredHosts?: readonly string[]): Promise<Response> {
+export function guardedPluginFetch(
+	input: RequestInfo | URL,
+	init?: RequestInit,
+	declaredHosts?: readonly string[],
+	onRedirect?: (url: URL) => void,
+): Promise<Response> {
 	const signal = timeoutSignal(PLUGIN_HTTP_TIMEOUT_MS, init?.signal ?? undefined);
 
 	return guardedFetch(inputToUrl(input), {
@@ -266,6 +271,7 @@ export function guardedPluginFetch(input: RequestInfo | URL, init?: RequestInit,
 		maxRedirects: MAX_REDIRECTS,
 		assertHostAllowed: (hostname, url) => assertPluginHostAllowed(hostname, url, declaredHosts),
 		dnsCache: sharedDnsCache(),
+		onRedirect,
 	});
 }
 
@@ -282,7 +288,9 @@ export interface PluginHttpGate {
  */
 export function fetchForPlugin(pluginId: string, gate: PluginHttpGate, input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
 	gate.useCapability("httpFetch");
-	assertPluginHttpQuota(pluginId, gate.getQuotas()?.httpRequestsPerMinute);
+	const requestsPerMinute = gate.getQuotas()?.httpRequestsPerMinute;
+	assertPluginHttpQuota(pluginId, requestsPerMinute);
 
-	return guardedPluginFetch(input, init, gate.getHttpHosts());
+	// Every followed redirect is a plugin HTTP request too, so the declared budget covers each hop.
+	return guardedPluginFetch(input, init, gate.getHttpHosts(), () => assertPluginHttpQuota(pluginId, requestsPerMinute));
 }

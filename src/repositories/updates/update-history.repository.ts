@@ -16,6 +16,8 @@ export interface UpdateHistoryStart {
 	fromVersion: string | null;
 	toVersion: string;
 	actorUserId: string | null;
+	/** Pre-update database backup linked to a server install or rollback. */
+	backupFileName?: string | null;
 	/** Both components of a combined install; omitted for a run of one component. */
 	components?: UpdateHistoryComponents | null;
 }
@@ -48,6 +50,10 @@ export class UpdateHistoryRepository {
 
 	async finish(id: string, outcome: UpdateHistoryOutcome): Promise<void> {
 		await this.database.getClient().update(this.table).set(outcome).where(eq(this.table.id, id));
+	}
+
+	async setBackupFileName(id: string, backupFileName: string): Promise<void> {
+		await this.database.getClient().update(this.table).set({ backupFileName }).where(eq(this.table.id, id));
 	}
 
 	async findRunning() {

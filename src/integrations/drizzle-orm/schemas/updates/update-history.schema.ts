@@ -28,6 +28,8 @@ export const updateHistory = sqliteTable(
 		fromVersion: text("from_version"),
 		toVersion: text("to_version").notNull(),
 		errorMessage: text("error_message"),
+		/** Pre-update database backup linked to this server install or rollback; null for web runs and older rows. */
+		backupFileName: text("backup_file_name"),
 		/** Both components of a combined install; null for a run of one component. */
 		components: text("components", { mode: "json" }).$type<UpdateHistoryComponents>(),
 

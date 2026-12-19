@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AdminUpdateRelease } from "@reelvault/sdk/common";
+import { serverConfig } from "@/config/server/server.config";
 import { SERVER_VERSION } from "@/config/version.constants";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { insertUsers } from "../../../../tests/helpers/rows.fixture";
@@ -42,11 +43,17 @@ const EXPECTED_ROLLBACK_PLAN: UpdateActionPlan = {
 	checksum: null,
 	force: false,
 	activeStreams: 0,
+	backupFileName: null,
+	previousApiContractVersion: "0.9.0",
+	previousSchemaVersion: null,
+	incompatiblePlugins: [],
 };
 const tempDirs: string[] = [];
 const stubs: MethodStub[] = [];
+const originalPluginsPath = serverConfig.paths.plugins;
 
 afterEach(() => {
+	serverConfig.paths.plugins = originalPluginsPath;
 	for (const stub of stubs.splice(0).toReversed()) stub.restore();
 	for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
@@ -141,6 +148,7 @@ describe("update install preview", () => {
 
 describe("update rollback preview", () => {
 	test("describes the previous version without swapping files or writing history", async () => {
+		serverConfig.paths.plugins = join(emptyRoot(), "plugins");
 		const root = emptyRoot();
 		mkdirSync(join(root, PREVIOUS_DIR, "server"), { recursive: true });
 		writeFileSync(join(root, PREVIOUS_DIR, "SERVER_VERSION"), RESTORED_VERSION);
@@ -154,6 +162,46 @@ describe("update rollback preview", () => {
 		expect(service.getJob()).toBeNull();
 		expect(await historyRows()).toEqual([]);
 		expect(restart.calls).toEqual([]);
+	});
+
+	test("reports the linked backup, recorded contract/schema and plugins that require a newer server", async () => {
+		const pluginsRoot = join(emptyRoot(), "plugins");
+		serverConfig.paths.plugins = pluginsRoot;
+		mkdirSync(join(pluginsRoot, "needs-new-host"), { recursive: true });
+		writeFileSync(
+			join(pluginsRoot, "needs-new-host", "plugin.json"),
+			JSON.stringify({
+				id: "org.example.needs-new-host",
+				name: "Needs new host",
+				version: "1.0.0",
+				entry: "./index.mjs",
+				capabilities: ["eventHandler"],
+				minServerVersion: "1.5.0",
+			}),
+		);
+		const root = emptyRoot();
+		mkdirSync(join(root, PREVIOUS_DIR, "server"), { recursive: true });
+		writeFileSync(join(root, PREVIOUS_DIR, "SERVER_VERSION"), "1.4.0");
+		writeFileSync(
+			join(root, PREVIOUS_DIR, "SERVER_META.json"),
+			JSON.stringify({
+				version: "1.4.0",
+				apiContractVersion: "1.4.0",
+				schemaVersion: "20261202042643_1.4.0_release",
+				backupFileName: "reelvault_backup_pre_update.sqlite",
+			}),
+		);
+		const service = new UpdateInstallService({ root, installType: "archive", restartScheduler: scheduler() });
+
+		const { plan } = await service.previewRollback("server");
+
+		expect(plan).toMatchObject({
+			targetVersion: "1.4.0",
+			backupFileName: "reelvault_backup_pre_update.sqlite",
+			previousApiContractVersion: "1.4.0",
+			previousSchemaVersion: "20261202042643_1.4.0_release",
+			incompatiblePlugins: [{ id: "org.example.needs-new-host", minServerVersion: "1.5.0" }],
+		});
 	});
 });
 

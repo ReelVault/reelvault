@@ -22,7 +22,7 @@ const consent: PluginConsent = {
 
 // sha256 of the canonical declarations: sorted capabilities, permissions and
 // scope, with each permission reduced to its name and reason.
-const PINNED_HASH = "6b482cdc759938ca299866f80a0acdd13eaf5fdb6f9bd1efabd7617e5a2b752b";
+const PINNED_HASH = "ef99594791718bfd699fa7f610a15740041b8385c0ae71b0889a09a71bf00b8d";
 
 test("the consent hash ignores declaration order and pins the canonical form", () => {
 	expect(pluginPermissionsHash(consent)).toBe(PINNED_HASH);
@@ -58,6 +58,34 @@ test("the consent hash pins the declared scope independently of declaration orde
 	expect(
 		pluginPermissionsHash({ ...scoped, scope: { ...scope, routes: [{ method: "GET", path: "/public", access: "public" }] } }),
 	).not.toBe(pinned);
+});
+
+test("the consent hash covers dependencies, conflicts, service contracts, the UI path and ui.json content", () => {
+	const scoped: PluginConsent = {
+		...consent,
+		scope: {
+			...scope,
+			dependencies: [{ id: "org.example.dep", version: "1.0.0", optional: false }],
+			conflictsWith: ["org.example.conflict"],
+			provides: [{ id: "example.service", version: "1.0.0" }],
+			requires: [{ id: "other.service", version: "2.0.0" }],
+			ui: { path: "./ui.json", contentHash: "hash-a" },
+		},
+	};
+	const pinned = pluginPermissionsHash(scoped);
+
+	expect(
+		pluginPermissionsHash({
+			...scoped,
+			scope: {
+				...scope,
+				provides: [{ id: "example.service", version: "2.0.0" }],
+			},
+		}),
+	).not.toBe(pinned);
+	expect(pluginPermissionsHash({ ...scoped, scope: { ...scope, conflictsWith: ["org.example.other"] } })).not.toBe(pinned);
+	expect(pluginPermissionsHash({ ...scoped, scope: { ...scope, ui: { path: "./ui.json", contentHash: "hash-b" } } })).not.toBe(pinned);
+	expect(pluginPermissionsHash({ ...scoped, scope: { ...scope, ui: { path: "./other.json", contentHash: "hash-a" } } })).not.toBe(pinned);
 });
 
 test("approving stores the granted capabilities, the hash and the approver in the database", async () => {

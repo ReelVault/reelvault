@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PluginManifest } from "@reelvault/sdk/plugin";
 import { write } from "bun";
-import { consentFromManifest, pluginGrantsService } from "@/services/plugins/plugin-grants.service";
+import { consentFromManifest, consentFromManifestForPlugin, pluginGrantsService } from "@/services/plugins/plugin-grants.service";
 import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { workerService } from "@/workers/worker.service";
@@ -697,7 +697,7 @@ async function createVersionedPluginFixture(
 	manifest: PluginManifest,
 	entrySource = "export default { setup: async () => undefined };\n",
 	extraFiles: Record<string, string> = {},
-): Promise<{ loader: PluginLoader; registry: PluginRegistry }> {
+): Promise<{ loader: PluginLoader; registry: PluginRegistry; pluginDirectory: string }> {
 	const pluginsDirectory = await mkdtemp(join(tmpdir(), "reelvault-plugins-"));
 	temporaryDirectories.push(pluginsDirectory);
 	const pluginDirectory = join(pluginsDirectory, directoryName);
@@ -708,7 +708,7 @@ async function createVersionedPluginFixture(
 	const registry = new PluginRegistry();
 	const config: Pick<PluginConfig, "load"> = { load: async () => ({}) };
 
-	return { loader: new PluginLoader(config as PluginConfig, registry, pluginsDirectory), registry };
+	return { loader: new PluginLoader(config as PluginConfig, registry, pluginsDirectory), registry, pluginDirectory };
 }
 
 async function createInvalidScheduleLoaderFixture(): Promise<{ loader: PluginLoader; registry: PluginRegistry }> {
@@ -1019,10 +1019,10 @@ describe("plugin loader manifest contributions", () => {
 			permissions: [{ name: "eventHandler", reason: "observe events" }],
 			contributes: { ui: "./ui-alt.json" },
 		} satisfies PluginManifest;
-		const { loader, registry } = await createVersionedPluginFixture("ui-path", manifest, undefined, {
+		const { loader, registry, pluginDirectory } = await createVersionedPluginFixture("ui-path", manifest, undefined, {
 			"ui-alt.json": JSON.stringify({ name: "Alternate UI", version: "1.0.0" }),
 		});
-		await pluginGrantsService.approve(consentFromManifest(manifest), "admin-1");
+		await pluginGrantsService.approve(await consentFromManifestForPlugin(manifest, pluginDirectory), "admin-1");
 
 		await loader.load("ui-path");
 
@@ -1057,6 +1057,74 @@ describe("plugin loader manifest contributions", () => {
 		expect(registry.getFailedStatuses()).toMatchObject([
 			{ id: "org.reelvault.contributions-mismatch", state: "failed", errorCode: "plugin.contributions_mismatch" },
 		]);
+	});
+});
+
+describe("plugin loader v1 field enforcement and UI consent", () => {
+	test("refuses a v2 plugin whose ui.json content changed after consent", async () => {
+		const manifest = {
+			id: "org.reelvault.ui-content",
+			name: "UI content fixture",
+			version: "1.0.0",
+			entry: "./index.mjs",
+			capabilities: ["eventHandler"],
+			apiVersion: 2,
+			permissions: [{ name: "eventHandler", reason: "observe events" }],
+		} satisfies PluginManifest;
+		const { loader, pluginDirectory } = await createVersionedPluginFixture("ui-content", manifest, undefined, {
+			"ui.json": JSON.stringify({ name: "UI", version: "1.0.0" }),
+		});
+		await pluginGrantsService.approve(await consentFromManifestForPlugin(manifest, pluginDirectory), "admin-1");
+		await write(join(pluginDirectory, "ui.json"), JSON.stringify({ name: "Changed UI", version: "1.0.0" }));
+
+		await expect(loader.load("ui-content")).rejects.toMatchObject({ code: "plugin.consent_required" });
+	});
+
+	test("declaring hosts on a v1 manifest enforces the declared host list", async () => {
+		const manifest = {
+			id: "org.reelvault.v1-hosts",
+			name: "V1 hosts fixture",
+			version: "1.0.0",
+			entry: "./index.mjs",
+			capabilities: ["httpFetch"],
+			hosts: ["https://api.example.com"],
+		} satisfies PluginManifest;
+		const source = `export default {
+  async setup(host) {
+    try {
+      await host.http.fetch("https://other.example.com/data");
+      globalThis.${manifestContractKey} = "allowed";
+    } catch (error) {
+      globalThis.${manifestContractKey} = error.code;
+    }
+  }
+};
+`;
+		const { loader } = await createVersionedPluginFixture("v1-hosts", manifest, source);
+
+		await loader.load("v1-hosts");
+
+		expect((globalThis as Record<string, unknown>)[manifestContractKey]).toBe("plugin.http.host_not_declared");
+	});
+
+	test("declaring quotas on a v1 manifest enforces the declared storage limit", async () => {
+		const manifest = {
+			id: "org.reelvault.v1-quota",
+			name: "V1 quota fixture",
+			version: "1.0.0",
+			entry: "./index.mjs",
+			capabilities: ["storage"],
+			quotas: { storageBytes: 4 },
+		} satisfies PluginManifest;
+		const source = `export default {
+  async setup(host) {
+    await host.storage.set("settings", "123456789");
+  }
+};
+`;
+		const { loader } = await createVersionedPluginFixture("v1-quota", manifest, source);
+
+		await expect(loader.load("v1-quota")).rejects.toMatchObject({ code: "plugin.storage_quota_exceeded" });
 	});
 });
 

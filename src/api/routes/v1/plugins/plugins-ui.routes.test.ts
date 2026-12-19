@@ -7,6 +7,7 @@ import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.mi
 import { serverConfig } from "@/config/server/server.config";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
+import { pluginUiSettingsService } from "@/plugins/lifecycle/plugin-ui-settings.service";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { getFileStats } from "@/utils/filesystem/file.utils";
 import { stubMethod } from "../../../../../tests/helpers/method-stub.helper";
@@ -32,6 +33,7 @@ let root: string;
 let pluginDir: string;
 let originalPluginsPath: string;
 let pluginState: "enabled" | "disabled" | undefined;
+let hiddenByPlugin: Map<string, ReadonlySet<string>>;
 const stubs: Array<{ restore(): void }> = [];
 
 beforeEach(() => {
@@ -39,6 +41,7 @@ beforeEach(() => {
 	pluginDir = join(root, DIRECTORY);
 	mkdirSync(pluginDir);
 	pluginState = "enabled";
+	hiddenByPlugin = new Map();
 	fileStatsCalls = 0;
 
 	originalPluginsPath = serverConfig.paths.plugins;
@@ -46,6 +49,7 @@ beforeEach(() => {
 	stubs.push(
 		stubMethod(pluginManager, "getPluginDirectoryName", () => Promise.resolve(DIRECTORY)),
 		stubMethod(pluginRegistry, "get", () => (pluginState ? { state: pluginState, manifest: { entry: "./dist/index.js" } } : undefined)),
+		stubMethod(pluginUiSettingsService, "getHiddenByPlugin", () => Promise.resolve(hiddenByPlugin)),
 	);
 });
 
@@ -215,23 +219,18 @@ test("requires a session for the role-filtered UI manifest", async () => {
 	expect(payload.code).toBe("auth.session_invalid");
 });
 
-test("serves the nearest index.html for an extension-less deep link", async () => {
+test("refuses HTML files and extension-less SPA fallbacks", async () => {
 	writeAsset("dist/ui/index.html", "<html>nearest-entry</html>");
-
-	const response = await get("dist/ui/report/42");
-
-	expect(response.status).toBe(200);
-	expect(await response.text()).toBe("<html>nearest-entry</html>");
-});
-
-test("walks up to the plugin root for a deeply nested SPA entry", async () => {
 	writeAsset("index.html", "<html>root-entry</html>");
 	mkdirSync(join(pluginDir, "d1", "d2", "d3", "d4", "d5", "d6", "d7"), { recursive: true });
 
-	const response = await get("d1/d2/d3/d4/d5/d6/d7/page");
+	for (const path of ["dist/ui/index.html", "index.html", "dist/ui/report/42", "d1/d2/d3/d4/d5/d6/d7/page"]) {
+		const response = await get(path);
+		const payload = (await response.json()) as { code: string };
 
-	expect(response.status).toBe(200);
-	expect(await response.text()).toBe("<html>root-entry</html>");
+		expect(response.status).toBe(path.endsWith(".html") ? 403 : 404);
+		expect(payload.code).toBe(path.endsWith(".html") ? "plugin_ui.forbidden" : "plugin_ui.asset_not_found");
+	}
 });
 
 test("answers asset_not_found for a missing file with an extension", async () => {
@@ -400,9 +399,21 @@ test("does not leave the plugin directory for an encoded absolute path", async (
 	writeAsset("index.html", "<html>root-entry</html>");
 
 	const response = await get("%2fetc%2fpasswd");
+	const payload = (await response.json()) as { code: string };
 
-	expect(response.status).toBe(200);
-	expect(await response.text()).toBe("<html>root-entry</html>");
+	expect(response.status).toBe(404);
+	expect(payload.code).toBe("plugin_ui.asset_not_found");
+});
+
+test("stops serving a plugin's UI assets when the administrator hides its whole interface", async () => {
+	writeAsset("dist/ui/app.js", 'console.log("hidden");');
+	hiddenByPlugin = new Map([[PLUGIN_ID, new Set(["*"])]]);
+
+	const response = await get("dist/ui/app.js");
+	const payload = (await response.json()) as { code: string };
+
+	expect(response.status).toBe(404);
+	expect(payload.code).toBe("plugin.not_found");
 });
 
 test("refuses an empty asset path", async () => {
@@ -433,16 +444,17 @@ test("serves assets from a directory whose name contains node_modules", async ()
 	expect(await response.text()).toBe("export default 'backup';");
 });
 
-test("serves the index.html of the requested directory itself for a directory request", async () => {
+test("does not serve a directory's index.html for an extension-less directory request", async () => {
 	writeAsset("dist/ui/report/index.html", "<html>report-entry</html>");
 
 	const response = await get("dist/ui/report");
+	const payload = (await response.json()) as { code: string };
 
-	expect(response.status).toBe(200);
-	expect(await response.text()).toBe("<html>report-entry</html>");
+	expect(response.status).toBe(404);
+	expect(payload.code).toBe("plugin_ui.asset_not_found");
 });
 
-test("answers asset_not_found beyond the SPA fallback depth even when a root entry exists", async () => {
+test("refuses an extension-less nested path even when a root index.html exists", async () => {
 	writeAsset("index.html", "<html>root-entry</html>");
 	mkdirSync(join(pluginDir, "d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8"), { recursive: true });
 

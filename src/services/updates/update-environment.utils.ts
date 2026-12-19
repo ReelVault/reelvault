@@ -20,6 +20,12 @@ export const PREVIOUS_DIR = ".previous";
 /** Per-component marker files inside PREVIOUS_DIR carrying the replaced versions. */
 export const SERVER_VERSION_MARKER = "SERVER_VERSION";
 export const WEB_VERSION_MARKER = "WEB_VERSION";
+/** Per-component metadata written beside the version marker (contract, schema and linked backup). */
+export const SERVER_META_MARKER = "SERVER_META.json";
+export const WEB_META_MARKER = "WEB_META.json";
+/** Present only while a POSIX swap is moving trees; a leftover at boot means the swap was interrupted. */
+export const SERVER_SWAP_MARKER = "SERVER_SWAP";
+export const WEB_SWAP_MARKER = "WEB_SWAP";
 /** Scratch directory a downloaded release is extracted into before the swap. */
 export const STAGING_DIR = ".update-staging";
 /** Windows keeps the extracted release here until the post-exit swap script runs. */
@@ -100,6 +106,11 @@ export function detectFlavor(root = resolveInstallRoot()): UpdateFlavor {
  * actually replaces (the served APP_WEB_DIST may point elsewhere).
  */
 export function readInstalledWebVersion(root: string): string | null {
+	return readInstalledWebVersionRecord(root)?.version ?? null;
+}
+
+/** The installed web build's version and declared API contract, read from `<root>/web/version.json`. */
+export function readInstalledWebVersionRecord(root: string): { version: string | null; apiContractVersion: string | null } | null {
 	const marker = join(root, "web", "version.json");
 	if (!existsSync(marker)) return null;
 
@@ -107,12 +118,25 @@ export function readInstalledWebVersion(root: string): string | null {
 		const parsed = safeParseJson(readFileSync(marker, "utf8"));
 		if (!isRecord(parsed)) return null;
 
-		const { version } = parsed;
-
-		return typeof version === "string" ? version : null;
+		return {
+			version: typeof parsed.version === "string" ? parsed.version : null,
+			apiContractVersion: typeof parsed.apiContractVersion === "string" ? parsed.apiContractVersion : null,
+		};
 	} catch {
 		return null;
 	}
+}
+
+/** Release version of the server layout at `<root>/server/package.json`; null when the layout is missing or unreadable. */
+export function readInstalledServerVersion(root: string): string | null {
+	try {
+		const manifest = safeParseJson(readFileSync(join(root, "server", "package.json"), "utf8"));
+		if (isRecord(manifest) && typeof manifest.version === "string" && manifest.version.length > 0) return manifest.version;
+	} catch {
+		// Missing layout — the caller decides its fallback.
+	}
+
+	return null;
 }
 
 /**
@@ -137,6 +161,14 @@ export function isPreviousVersionPresent(component: UpdateComponent, root = reso
 
 export function componentMarkerName(component: UpdateComponent) {
 	return component === "server" ? SERVER_VERSION_MARKER : WEB_VERSION_MARKER;
+}
+
+export function componentMetaMarkerName(component: UpdateComponent) {
+	return component === "server" ? SERVER_META_MARKER : WEB_META_MARKER;
+}
+
+export function componentSwapMarkerName(component: UpdateComponent) {
+	return component === "server" ? SERVER_SWAP_MARKER : WEB_SWAP_MARKER;
 }
 
 export function describeUpdateEnvironment(): UpdateEnvironment {

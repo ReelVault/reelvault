@@ -80,15 +80,17 @@ test("error responses carry the same security headers as a successful response",
 	expect(serverError.headers.get("Cache-Control")).toBe("no-store");
 });
 
-test("securityHeadersMiddleware lets the host website frame plugin UI assets", async () => {
+test("securityHeadersMiddleware keeps plugin UI assets non-frameable and non-scriptable as documents", async () => {
 	const app = new Elysia().use(securityHeadersMiddleware).get("/v1/plugins/ui/:pluginId/*", () => "asset");
 
-	const res = await app.handle(new Request("http://localhost/v1/plugins/ui/org.example.plugin/dist/ui/index.html"));
+	const res = await app.handle(new Request("http://localhost/v1/plugins/ui/org.example.plugin/dist/ui/app.svg"));
 
-	expect(res.headers.get("X-Frame-Options")).toBeNull();
+	expect(res.headers.get("X-Frame-Options")).toBe("DENY");
 	const csp = res.headers.get("Content-Security-Policy") ?? "";
-	expect(csp).toContain("frame-ancestors *");
-	expect(csp).not.toContain("frame-ancestors 'none'");
+	expect(csp).toContain("script-src 'none'");
+	expect(csp).toContain("frame-ancestors 'none'");
+	expect(csp).toContain("sandbox");
+	expect(csp).not.toContain("frame-ancestors *");
 });
 
 test("securityHeadersMiddleware does not overwrite Cache-Control from responseCacheMiddleware", async () => {

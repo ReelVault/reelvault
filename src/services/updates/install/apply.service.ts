@@ -1,15 +1,19 @@
 // blocks: ok-file — reads one package.json during an update; staging deletes use the async removeTree
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { SERVER_VERSION } from "@/config/version.constants";
 import { extractArchiveInWorker } from "@/plugins/catalog/plugin-package/plugin-package-extract.runner";
-import { PENDING_DIR, readInstalledWebVersion, STAGING_DIR } from "@/services/updates/update-environment.utils";
+import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
+import {
+	PENDING_DIR,
+	readInstalledServerVersion,
+	readInstalledWebVersionRecord,
+	STAGING_DIR,
+} from "@/services/updates/update-environment.utils";
 import { swapIntoPlace, swapWebDirectory } from "@/services/updates/update-swap.utils";
 import { GIB } from "@/utils/bytes/bytes.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { removeTree } from "@/utils/filesystem/directory.utils";
-import { safeParseJson } from "@/utils/text/json.utils";
-import { isRecord } from "@/utils/types/type.utils";
 import type { UpdateInstallState } from "./update-install.types";
 import { assertNotCancelled, publishJobProgress, setJob } from "./update-install.utils";
 
@@ -50,14 +54,23 @@ export async function stageWebRelease(state: UpdateInstallState, archivePath: st
 }
 
 /** Swaps a staged web release in, live without a restart. Returns the version it replaced. */
-export function swapStagedWebRelease(state: UpdateInstallState, stagedDir: string): string {
-	const replacedWebVersion = readInstalledWebVersion(state.root) ?? "";
-	swapWebDirectory(state.root, stagedDir, replacedWebVersion);
+export function swapStagedWebRelease(state: UpdateInstallState, stagedDir: string, backupFileName: string | null = null): string {
+	const previous = readInstalledWebVersionRecord(state.root);
+	const replacedWebVersion = previous?.version ?? "";
+	swapWebDirectory(state.root, stagedDir, replacedWebVersion, {
+		apiContractVersion: previous?.apiContractVersion ?? null,
+		backupFileName,
+	});
 
 	return replacedWebVersion;
 }
 
-export async function applyServerUpdate(state: UpdateInstallState, archivePath: string, version: string): Promise<void> {
+export async function applyServerUpdate(
+	state: UpdateInstallState,
+	archivePath: string,
+	version: string,
+	backupFileName: string | null = null,
+): Promise<void> {
 	// Read before any swap: on Windows the post-exit script records this version as the rollback
 	// marker when it performs the swap, so the marker is born together with the backed-up trees.
 	const replacedVersion = installedServerVersion(state);
@@ -67,7 +80,7 @@ export async function applyServerUpdate(state: UpdateInstallState, archivePath: 
 		setJob(state, "swapping", 85, null);
 		const stagedApp = await stageServerRelease(state, archivePath);
 		// Swaps nothing itself on Windows; the post-exit script performs the swap and its marker.
-		await swapStagedServerRelease(state, stagedApp);
+		await swapStagedServerRelease(state, stagedApp, backupFileName);
 
 		setJob(state, "restarting", 97, null);
 		state.restartScheduler.scheduleRestart(state.root, replacedVersion);
@@ -77,7 +90,7 @@ export async function applyServerUpdate(state: UpdateInstallState, archivePath: 
 
 		assertNotCancelled(state);
 		setJob(state, "swapping", 90, null);
-		await swapStagedServerRelease(state, stagedApp);
+		await swapStagedServerRelease(state, stagedApp, backupFileName);
 
 		setJob(state, "restarting", 97, null);
 		state.restartScheduler.scheduleRestart(state.root, replacedVersion);
@@ -105,10 +118,19 @@ export async function stageServerRelease(state: UpdateInstallState, archivePath:
  * removal is awaited asynchronously after the swap, so the event loop stays free while the tree is deleted and
  * the restart is only scheduled once the scratch directory is gone.
  */
-export async function swapStagedServerRelease(state: UpdateInstallState, stagedApp: string): Promise<boolean> {
+export async function swapStagedServerRelease(
+	state: UpdateInstallState,
+	stagedApp: string,
+	backupFileName: string | null = null,
+): Promise<boolean> {
 	if (process.platform === "win32") return false;
 
-	swapIntoPlace(state.root, stagedApp, "server", installedServerVersion(state));
+	swapIntoPlace(state.root, stagedApp, "server", installedServerVersion(state), {
+		metadata: {
+			schemaVersion: currentSchemaVersion(),
+			backupFileName,
+		},
+	});
 	// The swap is the commit point. A staging directory that cannot be removed is left for the next start, and
 	// must not roll back a server that already runs the new files.
 	try {
@@ -118,6 +140,16 @@ export async function swapStagedServerRelease(state: UpdateInstallState, stagedA
 	}
 
 	return true;
+}
+
+/** Latest applied migration tag at swap time, or null when the database is not open (unit fixtures). */
+function currentSchemaVersion(): string | null {
+	try {
+		return databaseMaintenanceRepository.getAppliedMigrationTags().at(-1) ?? null;
+	} catch {
+		// Database unavailable (test fixture before boot) — schema stays unrecorded.
+		return null;
+	}
 }
 
 /** Server archives keep the classic `ReelVault/` layout minus `web/`. */
@@ -133,14 +165,7 @@ export function assertServerStagedLayout(stagedApp: string): void {
  * process (which normally matches, but the layout is the source of truth).
  */
 export function installedServerVersion(state: UpdateInstallState): string {
-	try {
-		const manifest = safeParseJson(readFileSync(join(state.root, "server", "package.json"), "utf8"));
-		if (isRecord(manifest) && typeof manifest.version === "string" && manifest.version.length > 0) return manifest.version;
-	} catch {
-		// Missing/unreadable layout — fall back to the running version below.
-	}
-
-	return SERVER_VERSION;
+	return readInstalledServerVersion(state.root) ?? SERVER_VERSION;
 }
 
 /** Extracts a server release into `destination` and checks its layout. Returns the extracted application directory. */

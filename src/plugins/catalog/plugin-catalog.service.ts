@@ -12,6 +12,7 @@ import {
 } from "@reelvault/sdk/common";
 import { env } from "@/config/env.config";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
+import { loadPluginManifest } from "@/plugins/lifecycle/plugin.manifest";
 import { pluginCatalogRepositoryData } from "@/services/plugins/plugin-data.service";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { assertChecksumMatches } from "@/utils/crypto/crypto.utils";
@@ -267,6 +268,27 @@ class PluginCatalogService {
 			});
 
 			return await withExtractedPackageFile(download.filePath, async (pluginRoot) => {
+				// The catalog entry is advisory until the package proves it is the selected plugin and version.
+				const packageManifest = await loadPluginManifest(pluginRoot, { fresh: true });
+				if (packageManifest.id !== candidate.id || packageManifest.version !== candidate.version) {
+					throw new DomainError("validation", "Downloaded plugin package does not match the catalog entry", {
+						code: "plugin.manifest_changed",
+						params: {
+							pluginId: candidate.id,
+							expectedVersion: candidate.version,
+							actualId: packageManifest.id,
+							actualVersion: packageManifest.version,
+						},
+					});
+				}
+
+				if (packageManifest.checksum !== undefined && packageManifest.checksum !== candidate.checksum) {
+					throw new DomainError("validation", "Plugin package manifest checksum does not match the catalog manifest", {
+						code: "plugin.checksum_mismatch",
+						params: { pluginId: candidate.id },
+					});
+				}
+
 				const result = await pluginManager.installFromDirectory(pluginRoot, {
 					source: catalogSource(row.id, candidate.id, candidate.version),
 				});

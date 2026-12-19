@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, readdirSync } from "node:fs";
-import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
+import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import { existsSync, readdirSync, statSync } from "node:fs";
+import { chmod, copyFile, link, mkdir, mkdtemp, readdir, realpath, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { removeTree } from "@/utils/filesystem/directory.utils";
@@ -104,5 +104,51 @@ describe("plugin runtime copy", () => {
 		await expect(Bun.file(join(runtimeDir, "index.mjs")).exists()).resolves.toBeFalse();
 		await expect(removePluginRuntime(undefined)).resolves.toBeUndefined();
 		await expect(removePluginRuntime(join(pluginsDirectory, "never-created"))).resolves.toBeUndefined();
+	});
+});
+
+describe("plugin runtime copy safeguards", () => {
+	let pluginsDirectory: string;
+
+	beforeEach(async () => {
+		pluginsDirectory = await mkdtemp(join(tmpdir(), "reelvault-runtime-"));
+		temporaryDirectories.push(pluginsDirectory);
+	});
+
+	afterEach(async () => {
+		await Promise.all(temporaryDirectories.splice(0).map(async (directory) => await removeTree(directory)));
+	});
+
+	test("omits the root config.json secret file while keeping nested package files", async () => {
+		const pluginDir = join(pluginsDirectory, "pkg");
+		await writeTree(pluginDir, {
+			"index.mjs": "export default {};\n",
+			"config.json": '{"apiKey":"top-secret"}\n',
+			"assets/config.json": '{"public":true}\n',
+		});
+		await chmod(join(pluginDir, "config.json"), 0o600);
+
+		const runtimeDir = await materializePluginRuntime(pluginDir, pluginRuntimeRoot(pluginsDirectory));
+
+		expect(existsSync(join(runtimeDir, "config.json"))).toBeFalse();
+		await expect(Bun.file(join(runtimeDir, "assets", "config.json")).text()).resolves.toBe('{"public":true}\n');
+	});
+
+	test("the copy fallback preserves owner-only source permissions", async () => {
+		const pluginDir = join(pluginsDirectory, "pkg");
+		await writeTree(pluginDir, { "index.mjs": "export default {};\n" });
+		await chmod(join(pluginDir, "index.mjs"), 0o600);
+		const realFs = { chmod, copyFile, link, mkdir, readdir, realpath, stat };
+		await mock.module("node:fs/promises", () => ({
+			...realFs,
+			link: () => Promise.reject(new Error("EXDEV: cross-device link not permitted")),
+		}));
+		try {
+			const runtimeDir = await materializePluginRuntime(pluginDir, pluginRuntimeRoot(pluginsDirectory));
+
+			expect(statSync(join(runtimeDir, "index.mjs")).mode & 0o777).toBe(0o600);
+		} finally {
+			await mock.module("node:fs/promises", () => realFs);
+		}
 	});
 });

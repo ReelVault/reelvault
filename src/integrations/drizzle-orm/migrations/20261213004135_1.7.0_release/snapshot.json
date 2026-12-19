@@ -1,7 +1,7 @@
 {
 	"version": "7",
 	"dialect": "sqlite",
-	"id": "474d4438-cf27-41f0-8f18-808907751e47",
+	"id": "12c4935b-bc0c-42c5-a3bc-c179e1131ee4",
 	"prevIds": ["8ad3a8bb-6140-4a01-8136-049064c0e48b"],
 	"ddl": [
 		{
@@ -6535,6 +6535,16 @@
 		{
 			"table": "update_history",
 			"name": "error_message",
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"entityType": "columns"
+		},
+		{
+			"table": "update_history",
+			"name": "backup_file_name",
 			"type": "text",
 			"notNull": false,
 			"autoincrement": false,

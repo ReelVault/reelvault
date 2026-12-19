@@ -50,9 +50,8 @@ export async function runInstall(
 				await applyWebUpdate(state, download.filePath, release.version);
 				await updateHistoryService.succeed(historyId);
 			} else {
-				// awaits: sequential — the pre-update check runs before the update is applied
-				const note = await preUpdateCheck(state);
-				await applyServerUpdate(state, download.filePath, release.version);
+				const { note, backupFileName } = await preUpdateCheck(state, historyId);
+				await applyServerUpdate(state, download.filePath, release.version, backupFileName);
 				// The swap has set the restart state; the note stays on the job until the restarted server takes over.
 				setJob(state, "restarting", 97, note);
 				// The install work is done; the restarted server takes over the still-running job state.
@@ -162,15 +161,23 @@ export async function finishCancelledInstall(state: UpdateInstallState, descript
 	await updateHistoryService.cancel(historyId);
 }
 
+/** The pre-update check's outcome: the job note and the backup file now linked to the run and rollback point. */
+export interface PreUpdateCheckResult {
+	note: string;
+	backupFileName: string;
+}
+
 /**
  * Copies the database and runs SQLite's quick check on the copy before any file is replaced.
- * A failed check stops the update here, so a damaged database is never upgraded. The returned
- * note names the copy and stays on the job until the restarted server takes over.
+ * A failed check stops the update here, so a damaged database is never upgraded. The backup is
+ * linked to the history run as soon as it exists; the note names the copy on the job until the
+ * restarted server takes over.
  */
-export async function preUpdateCheck(state: UpdateInstallState): Promise<string> {
+export async function preUpdateCheck(state: UpdateInstallState, historyId: string | null = null): Promise<PreUpdateCheckResult> {
 	setJob(state, "verifying", 70, "database backup");
-	// awaits: sequential — the backup is taken before the integrity check
+	// awaits: sequential — the backup exists before it is linked and the integrity check runs
 	const backup = await databaseBackupService.createBackup();
+	await updateHistoryService.recordBackup(historyId, backup.fileName);
 	const integrity = await databaseMaintenanceService.checkIntegrity();
 	if (!integrity.ok) {
 		throw new DomainError("validation", "The database failed its integrity check, so the update was not installed", {
@@ -179,7 +186,7 @@ export async function preUpdateCheck(state: UpdateInstallState): Promise<string>
 		});
 	}
 
-	return `database backup ${backup.fileName}, integrity check passed`;
+	return { note: `database backup ${backup.fileName}, integrity check passed`, backupFileName: backup.fileName };
 }
 
 async function fetchText(state: UpdateInstallState, url: string): Promise<string> {

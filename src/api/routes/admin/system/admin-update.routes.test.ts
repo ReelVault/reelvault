@@ -6,6 +6,7 @@ import { auth } from "@/integrations/better-auth/better-auth.config";
 import type { AdminAuditRecord } from "@/services/admin/audit/audit-context.types";
 import { clearConfirmations } from "@/services/admin/database/maintenance-confirmation.service";
 import type { UpdateActionPlan } from "@/services/updates/install/update-preview.service";
+import { updateHistoryService } from "@/services/updates/update-history.service";
 import { updateInstallService } from "@/services/updates/update-install.service";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { stubNoProfileSessionLocks } from "../../../../../tests/helpers/better-auth-session.helper";
@@ -205,6 +206,42 @@ test("a confirmed rollback audits its restore version and forced flag", async ()
 			after: { version: "0.9.0", force: true, operationId: token.operationId },
 		}),
 	]);
+});
+
+test("the rollback history response carries the linked pre-update backup name", async () => {
+	stubs.push(
+		stubMethod(updateHistoryService, "list", () =>
+			Promise.resolve({
+				page: 1,
+				limit: 20,
+				total: 1,
+				totalPages: 1,
+				hasMore: false,
+				data: [
+					{
+						id: "run-1",
+						action: "install",
+						target: "server",
+						status: "succeeded",
+						fromVersion: "1.0.0",
+						toVersion: "1.1.0",
+						errorMessage: null,
+						actorUserId: "update-admin",
+						backupFileName: "reelvault_backup_pre_update.sqlite",
+						startedAt: "2026-01-02T03:04:05.000Z",
+						finishedAt: "2026-01-02T03:05:05.000Z",
+					},
+				],
+			}),
+		),
+	);
+
+	const response = await app.handle(new Request("http://localhost/admin/update/history", { headers: ADMIN_HEADERS }));
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toMatchObject({
+		data: [{ id: "run-1", backupFileName: "reelvault_backup_pre_update.sqlite" }],
+	});
 });
 
 test("a combined install token starts the install once and is refused on replay", async () => {

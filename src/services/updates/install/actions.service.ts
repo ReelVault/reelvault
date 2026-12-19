@@ -1,6 +1,6 @@
 import { DISCARD_DIR, PENDING_DIR, STAGING_DIR, type UpdateComponent } from "@/services/updates/update-environment.utils";
 import { updateHistoryService } from "@/services/updates/update-history.service";
-import { readPreviousVersion } from "@/services/updates/update-swap.utils";
+import { readPreviousMetadata } from "@/services/updates/update-swap.utils";
 import { detach, detachCatching } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { runInstall } from "./install.runner";
@@ -132,7 +132,8 @@ export function startRollback(
 	assertRollbackPreconditions(state, target);
 	assertNoInstallStarting(state);
 	assertNoActiveStreams(state, target, options.force === true);
-	const restoredVersion = readPreviousVersion(state.root, target);
+	const previous = readPreviousMetadata(state.root, target);
+	const restoredVersion = previous.version;
 	const fromVersion = installedVersion(state, target);
 
 	beginJob(
@@ -152,8 +153,9 @@ export function startRollback(
 
 	const failure = runRollback(state, target);
 	// The swap already happened; a history write that fails is logged, never left as an unhandled rejection.
-	detachCatching(recordRollback(state, { target, fromVersion, restoredVersion, actorUserId }, failure), (error) =>
-		state.logger.error("Failed to record the update rollback", error, { target }),
+	detachCatching(
+		recordRollback(state, { target, fromVersion, restoredVersion, actorUserId, backupFileName: previous.backupFileName }, failure),
+		(error) => state.logger.error("Failed to record the update rollback", error, { target }),
 	);
 	// A failed swap is reported to the caller as the failure, not as a started rollback.
 	if (failure) throw new DomainError("internal", `Rolling back the ${target} update failed`, { code: failure });
@@ -186,6 +188,7 @@ export function cancelInstall(state: UpdateInstallState, target: UpdateComponent
 /**
  * Removes scratch directories left behind by an interrupted update, including discard trees whose detached
  * delete never finished. Awaited at boot so no update can start into a half-cleaned staging or discard area.
+ * Interrupted POSIX swaps are recovered by the launcher before the process starts.
  */
 export async function cleanupStaleArtifacts(state: UpdateInstallState): Promise<void> {
 	if (state.job) return;

@@ -1,7 +1,14 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
-import { assertPluginHttpQuota, getPluginHttpQuotaUsage, guardedPluginFetch, isDeclaredHostAllowed, isHostAllowed } from "./plugin.http";
+import {
+	assertPluginHttpQuota,
+	fetchForPlugin,
+	getPluginHttpQuotaUsage,
+	guardedPluginFetch,
+	isDeclaredHostAllowed,
+	isHostAllowed,
+} from "./plugin.http";
 
 describe("isHostAllowed", () => {
 	it("allows everything when the allowlist is empty", () => {
@@ -304,6 +311,34 @@ describe("guardedPluginFetch declared host grants", () => {
 				category: "forbidden",
 				code: "plugin.http.host_not_declared",
 			});
+		} finally {
+			fetchStub.restore();
+		}
+	});
+});
+
+describe("fetchForPlugin redirect quota", () => {
+	it("charges every followed redirect against the manifest request budget", async () => {
+		const pluginId = "org.reelvault.http-redirect-quota";
+		let calls = 0;
+		const fetchStub = stubMethod(globalThis, "fetch", () => {
+			calls++;
+
+			return Promise.resolve(new Response(null, { status: 302, headers: { location: "/next" } }));
+		});
+		const gate = {
+			useCapability: () => undefined,
+			getQuotas: () => ({ httpRequestsPerMinute: 2 }),
+			getHttpHosts: () => ["1.1.1.1"] as const,
+		};
+		try {
+			await expect(fetchForPlugin(pluginId, gate, "http://1.1.1.1/start")).rejects.toMatchObject({
+				category: "too_many_requests",
+				code: "plugin.http.rate_limited",
+				params: { plugin: pluginId, max: 2, retryAfterSeconds: 60 },
+			});
+			expect(calls).toBe(2);
+			expect(getPluginHttpQuotaUsage(pluginId, 2)).toEqual({ requests: 2, resetSeconds: 60 });
 		} finally {
 			fetchStub.restore();
 		}

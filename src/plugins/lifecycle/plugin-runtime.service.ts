@@ -1,4 +1,4 @@
-import { copyFile, link, mkdir, readdir, realpath } from "node:fs/promises";
+import { chmod, copyFile, link, mkdir, readdir, realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { mapConcurrent } from "@/utils/async/promise.utils";
@@ -18,6 +18,8 @@ import { getFileStats } from "@/utils/filesystem/file.utils";
  */
 const RUNTIME_DIRECTORY_NAME = ".runtime";
 const SKIPPED_DIRECTORY_NAMES = new Set([".git"]);
+/** Admin-owned runtime config (may hold secrets) is read by the host from the package dir, never imported from the mirror. */
+const ROOT_CONFIG_FILENAME = "config.json";
 
 interface MirrorPlan {
 	directories: string[];
@@ -37,7 +39,7 @@ export async function clearPluginRuntimes(runtimeRoot: string): Promise<void> {
 export async function materializePluginRuntime(pluginDir: string, runtimeRoot: string): Promise<string> {
 	const runtimeDir = join(runtimeRoot, crypto.randomUUID());
 	const plan: MirrorPlan = { directories: [], files: [] };
-	await collectMirrorPlan(pluginDir, runtimeDir, new Set(), plan);
+	await collectMirrorPlan(pluginDir, runtimeDir, pluginDir, new Set(), plan);
 
 	// Two phases so the (potentially thousands of) filesystem mutations run
 	// bounded-parallel instead of one await per file.
@@ -57,18 +59,25 @@ export async function removePluginRuntime(runtimeDir: string | undefined): Promi
 	await removeTree(runtimeDir);
 }
 
-async function collectMirrorPlan(source: string, destination: string, visitedRealPaths: Set<string>, plan: MirrorPlan): Promise<void> {
+async function collectMirrorPlan(
+	source: string,
+	destination: string,
+	rootDirectory: string,
+	visitedRealPaths: Set<string>,
+	plan: MirrorPlan,
+): Promise<void> {
 	plan.directories.push(destination);
 	const entries = await readdir(source, { withFileTypes: true });
 
 	for (const entry of entries) {
 		if (SKIPPED_DIRECTORY_NAMES.has(entry.name)) continue;
+		if (source === rootDirectory && entry.name === ROOT_CONFIG_FILENAME) continue;
 
 		const from = join(source, entry.name);
 		const to = join(destination, entry.name);
 
 		if (entry.isDirectory()) {
-			await collectMirrorPlan(from, to, visitedRealPaths, plan);
+			await collectMirrorPlan(from, to, rootDirectory, visitedRealPaths, plan);
 			continue;
 		}
 
@@ -87,7 +96,7 @@ async function collectMirrorPlan(source: string, destination: string, visitedRea
 		const info = await getFileStats(real);
 		if (info?.isDirectory()) {
 			visitedRealPaths.add(real);
-			await collectMirrorPlan(real, to, visitedRealPaths, plan);
+			await collectMirrorPlan(real, to, rootDirectory, visitedRealPaths, plan);
 			continue;
 		}
 
@@ -99,6 +108,10 @@ async function linkOrCopy(from: string, to: string): Promise<void> {
 	try {
 		await link(from, to);
 	} catch {
+		// awaits: sequential — the copy exists before its mode is restored
 		await copyFile(from, to);
+		// copyFile creates the destination with the default mode; keep the source's owner-only bits.
+		const info = await stat(from);
+		await chmod(to, info.mode);
 	}
 }

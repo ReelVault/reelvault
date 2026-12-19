@@ -21,7 +21,7 @@ const manifest: PluginManifest = {
 		{ name: "storage", reason: "keep plugin state" },
 	],
 };
-const PINNED_HASH = "0db25cc92b6a0bbd334a4c7931db76f0ade2d1ea9700f15d8b30ac99b53f0999";
+const PINNED_HASH = "bcdd89474564284b0a8df5aee2e9f369d852c53fa1f67e3c7c3d85ac1fde75c9";
 
 const stubs: Array<{ restore(): void }> = [];
 afterEach(() => {

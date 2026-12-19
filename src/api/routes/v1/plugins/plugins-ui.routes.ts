@@ -1,5 +1,5 @@
 import { realpath } from "node:fs/promises";
-import { dirname, join, resolve, sep } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { file } from "bun";
 import Elysia, { t } from "elysia";
 import { authMiddleware, isUnlockedAdminProfile } from "@/api/middleware/auth/auth.middleware";
@@ -9,6 +9,7 @@ import { headersFromRecord } from "@/api/utils/http-response.utils";
 import { serverConfig } from "@/config/server/server.config";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
+import { PLUGIN_UI_MASTER_KEY } from "@/plugins/lifecycle/plugin-ui-contributions.utils";
 import { pluginUiSettingsService } from "@/plugins/lifecycle/plugin-ui-settings.service";
 import { isValidPluginRouteId } from "@/plugins/runtime/plugin.routes";
 import { MemoryCache } from "@/utils/cache/memory.cache";
@@ -23,11 +24,8 @@ import { contentTypeForPath, MIME_TYPES } from "@/utils/http/mime.utils";
  * types (JSON, source maps, plain text) and formats the UI bundle contract does
  * not ship; everything else in that table is a servable static asset.
  */
-const NON_SERVABLE_EXTENSIONS = new Set([".avif", ".htm", ".json", ".map", ".txt", ".webmanifest"]);
+const NON_SERVABLE_EXTENSIONS = new Set([".avif", ".htm", ".html", ".json", ".map", ".txt", ".webmanifest"]);
 const SERVABLE_EXTENSIONS = new Set(Object.keys(MIME_TYPES).filter((ext) => !NON_SERVABLE_EXTENSIONS.has(ext)));
-
-/** Bound the upward search for a plugin SPA entry so a bad request cannot walk the filesystem. */
-const MAX_SPA_FALLBACK_DEPTH = 8;
 
 /**
  * Plugin bundles are public and exempt from the global rate limit, so a
@@ -211,32 +209,6 @@ function safePath(base: string, relative: string): string | null {
 	return resolved;
 }
 
-/**
- * Resolves an extension-less SPA route to the nearest `index.html` inside the
- * plugin directory (e.g. `dist/ui/report/42` → `dist/ui/report/index.html`),
- * so history-routed bundles work regardless of their entry depth. `resolved`
- * came from `safePath`, so every ancestor down to `root` is inside it and the
- * walk needs no per-depth subpath re-check.
- */
-async function resolveSpaFallback(root: string, resolved: string): Promise<ServablePluginAsset | null> {
-	let current = resolved;
-
-	for (let depth = 0; depth <= MAX_SPA_FALLBACK_DEPTH; depth++) {
-		const candidate = join(current, "index.html");
-		const stats = await statServablePluginFile(candidate);
-		if (stats) return { path: candidate, stats };
-
-		if (current === root) return null;
-
-		const parent = dirname(current);
-		if (parent === current) return null;
-
-		current = parent;
-	}
-
-	return null;
-}
-
 export const pluginsUiRoutes = new Elysia({ prefix: "/plugins/ui", tags: ["Plugin UI"] })
 	.use(authMiddleware)
 	.get(
@@ -286,6 +258,12 @@ export const pluginsUiRoutes = new Elysia({ prefix: "/plugins/ui", tags: ["Plugi
 				throw new DomainError("not_found", `Plugin not found: ${pluginId}`, { code: "plugin.not_found", params: { pluginId } });
 			}
 
+			// The admin master switch hides the whole interface; its static bundle stops being served too.
+			const hidden = (await pluginUiSettingsService.getHiddenByPlugin()).get(pluginId);
+			if (hidden?.has(PLUGIN_UI_MASTER_KEY)) {
+				throw new DomainError("not_found", `Plugin not found: ${pluginId}`, { code: "plugin.not_found", params: { pluginId } });
+			}
+
 			const pluginDir = join(serverConfig.paths.plugins, directoryName);
 			const resolvedDir = resolvePluginDir(pluginDir, runtime.manifest.entry);
 
@@ -312,9 +290,9 @@ export const pluginsUiRoutes = new Elysia({ prefix: "/plugins/ui", tags: ["Plugi
 			if (extension && !SERVABLE_EXTENSIONS.has(extension)) throw forbiddenUiAsset(pluginId);
 
 			// A directory is not a file: Bun.file(dir) would answer 200 and abort
-			// the body, so only a regular file counts as a direct hit. An
-			// extension-less direct hit is a file the allowlist cannot vet, never
-			// an SPA route — only a miss falls back to the nearest index.html.
+			// the body, so only a regular file counts as a direct hit. There is no
+			// HTML SPA fallback: plugin UI is ESM/schema assets, and serving
+			// plugin-authored HTML on the app origin would run it same-origin.
 			let asset: ServablePluginAsset | null = null;
 			const directStats = await statServablePluginFile(resolved);
 			if (directStats) {
@@ -322,8 +300,6 @@ export const pluginsUiRoutes = new Elysia({ prefix: "/plugins/ui", tags: ["Plugi
 
 				asset = { path: resolved, stats: directStats };
 			}
-			// Extension-less request → SPA deep link, serve the nearest index.html.
-			else if (!extension) asset = await resolveSpaFallback(resolvedDir.root, resolved);
 
 			if (!asset) {
 				throw new DomainError("not_found", `Plugin UI asset not found: ${filePath}`, {
@@ -360,8 +336,8 @@ export const pluginsUiRoutes = new Elysia({ prefix: "/plugins/ui", tags: ["Plugi
 			response: BinaryResponseSchema,
 			detail: {
 				operationId: "getPluginsUi",
-				summary: "Serves static UI files (with SPA fallback) from a plugin's directory",
-				description: "Serves static UI files (with SPA fallback) from a plugin's directory.",
+				summary: "Serves static UI files from a plugin's directory",
+				description: "Serves static UI files from a plugin's directory.",
 			},
 		},
 	);

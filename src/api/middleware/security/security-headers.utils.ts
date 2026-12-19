@@ -59,8 +59,7 @@ export function applySecurityHeaders(request: Request, set: SecurityHeaderSet): 
 
 	const path = getNormalizedPathname(request);
 	const isOpenApiUi = path === serverConfig.api.openapi.path;
-	// Plugin UI bundles are embedded cross-origin by the host website; the
-	// default `frame-ancestors 'none'` / `X-Frame-Options: DENY` would block them.
+	// Plugin UI assets are imported as ESM modules/images by the host website, never framed.
 	const isPluginUi = isPluginUiPath(path);
 	// The server-hosted SPA needs a policy that actually lets its own assets
 	// load; every non-web path keeps the locked-down default.
@@ -69,7 +68,7 @@ export function applySecurityHeaders(request: Request, set: SecurityHeaderSet): 
 	const isWebUi = !(isPluginUi || isOpenApiUi || isWebApiPath(path)) && resolveWebDistRoot() !== null;
 
 	set.headers["X-Content-Type-Options"] = serverConfig.security.contentTypeOptions;
-	if (!isPluginUi) set.headers["X-Frame-Options"] = serverConfig.security.frameOptions;
+	set.headers["X-Frame-Options"] = serverConfig.security.frameOptions;
 
 	set.headers["Referrer-Policy"] = serverConfig.security.referrerPolicy;
 	let contentSecurityPolicy = serverConfig.security.defaultContentSecurityPolicy;

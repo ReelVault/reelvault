@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { waitFor } from "../../../tests/helpers/wait.helper";
-import { readPreviousVersion, swapBackFromPrevious, swapIntoPlace, swapWebDirectory } from "./update-swap.utils";
+import { readPreviousMetadata, readPreviousVersion, swapBackFromPrevious, swapIntoPlace, swapWebDirectory } from "./update-swap.utils";
 
 const tempDirs: string[] = [];
 
@@ -113,7 +113,7 @@ describe("server component swap", () => {
 
 		let thrown: unknown;
 		try {
-			swapIntoPlace(root, join(staged, "ReelVault"), "server", "1.0.0", rename);
+			swapIntoPlace(root, join(staged, "ReelVault"), "server", "1.0.0", { rename });
 		} catch (error) {
 			thrown = error;
 		}
@@ -136,7 +136,7 @@ describe("server component swap", () => {
 
 		let thrown: unknown;
 		try {
-			swapIntoPlace(root, app, "server", "1.0.0", rename);
+			swapIntoPlace(root, app, "server", "1.0.0", { rename });
 		} catch (error) {
 			thrown = error;
 		}
@@ -159,6 +159,57 @@ describe("server component swap", () => {
 
 		expect(readFileSync(join(root, "bin", "ffmpeg"), "utf8")).toBe("ffmpeg-binary");
 		expect(existsSync(join(root, ".previous", "bin"))).toBe(false);
+	});
+
+	test("records contract, schema and linked backup metadata beside the version marker", () => {
+		const root = makeInstalledRoot("1.4.0", "0.1.0");
+		const staged = tempDir("rv-update-staged-");
+		makeAppLayout(staged, "1.5.0");
+
+		swapIntoPlace(root, join(staged, "ReelVault"), "server", "1.4.0", {
+			metadata: {
+				schemaVersion: "20261202042643_1.4.0_release",
+				backupFileName: "reelvault_backup_pre.sqlite",
+			},
+		});
+
+		expect(readPreviousMetadata(root, "server")).toEqual({
+			version: "1.4.0",
+			apiContractVersion: "1.4.0",
+			schemaVersion: "20261202042643_1.4.0_release",
+			backupFileName: "reelvault_backup_pre.sqlite",
+		});
+		expect(existsSync(join(root, ".previous", "SERVER_SWAP"))).toBe(false);
+	});
+});
+
+describe("server component swap rollback slot safety", () => {
+	test("a stale earlier rollback point is discarded before markers, so a failed swap keeps the live set", async () => {
+		const root = makeInstalledRoot("2.0.0", "0.1.0");
+		mkdirSync(join(root, ".previous", "server"), { recursive: true });
+		writeFileSync(join(root, ".previous", "server", "package.json"), JSON.stringify({ version: "1.9.0" }));
+		writeFileSync(join(root, ".previous", "SERVER_VERSION"), "1.9.0");
+		const staged = tempDir("rv-update-staged-");
+		makeAppLayout(staged, "2.1.0");
+		const failure = new Error("EIO: interrupted before first move");
+		const rename = (oldPath: string, newPath: string) => {
+			if (oldPath === join(root, "server")) throw failure;
+			renameSync(oldPath, newPath);
+		};
+
+		let thrown: unknown;
+		try {
+			swapIntoPlace(root, join(staged, "ReelVault"), "server", "2.0.0", { rename });
+		} catch (error) {
+			thrown = error;
+		}
+
+		expect(thrown).toBe(failure);
+		expect(JSON.parse(readFileSync(join(root, "server", "package.json"), "utf8")).version).toBe("2.0.0");
+		expect(existsSync(join(root, ".previous", "server"))).toBe(false);
+		expect(existsSync(join(root, ".previous", "SERVER_SWAP"))).toBe(false);
+		expect(existsSync(join(root, ".previous", "SERVER_VERSION"))).toBe(false);
+		await expectDiscardEmpty(root);
 	});
 });
 

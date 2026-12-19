@@ -36,7 +36,7 @@ export async function runInstallAll(state: UpdateInstallState, releases: Install
 		downloads.push({ target: "web", download: web });
 
 		current = "server";
-		const note = await preUpdateCheck(state);
+		const { note, backupFileName } = await preUpdateCheck(state, historyId);
 		current = "web";
 		const stagedWeb = await stageWebRelease(state, web.filePath);
 		current = "server";
@@ -45,14 +45,14 @@ export async function runInstallAll(state: UpdateInstallState, releases: Install
 
 		current = "web";
 		setJob(state, "swapping", 90, null, "web");
-		swapStagedWebRelease(state, stagedWeb);
+		swapStagedWebRelease(state, stagedWeb, backupFileName);
 		replaced.push("web");
 
 		current = "server";
 		setJob(state, "swapping", 92, null, "server");
 		// Read before the swap replaces the live layout; the Windows post-exit script records it as the marker.
 		const replacedServerVersion = installedServerVersion(state);
-		if (await swapStagedServerRelease(state, stagedServer)) replaced.push("server");
+		if (await swapStagedServerRelease(state, stagedServer, backupFileName)) replaced.push("server");
 
 		// The commit point: the restart ends this process, and the restarted server takes over the job state.
 		setJob(state, "restarting", 97, note, "server");

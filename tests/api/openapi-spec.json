@@ -286,6 +286,7 @@
           },
           "password": {
             "minLength": 8,
+            "maxLength": 128,
             "type": "string"
           }
         }
@@ -673,6 +674,7 @@
           },
           "password": {
             "minLength": 8,
+            "maxLength": 128,
             "type": "string"
           },
           "username": {
@@ -865,6 +867,7 @@
           },
           "newPassword": {
             "minLength": 8,
+            "maxLength": 128,
             "type": "string"
           }
         }
@@ -1351,6 +1354,7 @@
           },
           "newPassword": {
             "minLength": 8,
+            "maxLength": 128,
             "type": "string"
           }
         }
@@ -38080,7 +38084,8 @@
                 "errorMessage",
                 "actorUserId",
                 "startedAt",
-                "finishedAt"
+                "finishedAt",
+                "backupFileName"
               ],
               "properties": {
                 "id": {
@@ -38136,6 +38141,13 @@
                 },
                 "finishedAt": {
                   "format": "date-time",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "backupFileName": {
+                  "nullable": true,
                   "type": [
                     "string",
                     "null"
@@ -39903,6 +39915,7 @@
                 "properties": {
                   "password": {
                     "minLength": 1,
+                    "maxLength": 128,
                     "description": "The account password.",
                     "type": "string"
                   }
@@ -39918,6 +39931,7 @@
                 "properties": {
                   "password": {
                     "minLength": 1,
+                    "maxLength": 128,
                     "description": "The account password.",
                     "type": "string"
                   }
@@ -39933,6 +39947,7 @@
                 "properties": {
                   "password": {
                     "minLength": 1,
+                    "maxLength": 128,
                     "description": "The account password.",
                     "type": "string"
                   }
@@ -40173,6 +40188,7 @@
                 "properties": {
                   "password": {
                     "minLength": 1,
+                    "maxLength": 128,
                     "description": "The account password.",
                     "type": "string"
                   }
@@ -40188,6 +40204,7 @@
                 "properties": {
                   "password": {
                     "minLength": 1,
+                    "maxLength": 128,
                     "description": "The account password.",
                     "type": "string"
                   }
@@ -40203,6 +40220,7 @@
                 "properties": {
                   "password": {
                     "minLength": 1,
+                    "maxLength": 128,
                     "description": "The account password.",
                     "type": "string"
                   }
@@ -40275,6 +40293,7 @@
                 "properties": {
                   "password": {
                     "minLength": 1,
+                    "maxLength": 128,
                     "description": "The account password.",
                     "type": "string"
                   }
@@ -40290,6 +40309,7 @@
                 "properties": {
                   "password": {
                     "minLength": 1,
+                    "maxLength": 128,
                     "description": "The account password.",
                     "type": "string"
                   }
@@ -40305,6 +40325,7 @@
                 "properties": {
                   "password": {
                     "minLength": 1,
+                    "maxLength": 128,
                     "description": "The account password.",
                     "type": "string"
                   }
@@ -79616,8 +79637,8 @@
           "Plugin UI"
         ],
         "operationId": "getPluginsUi",
-        "summary": "Serves static UI files (with SPA fallback) from a plugin's directory",
-        "description": "Serves static UI files (with SPA fallback) from a plugin's directory.",
+        "summary": "Serves static UI files from a plugin's directory",
+        "description": "Serves static UI files from a plugin's directory.",
         "parameters": [
           {
             "name": "pluginId",

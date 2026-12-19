@@ -35,7 +35,7 @@ const HOST_PROTOCOLS: ReadonlySet<string> = new Set(["http:", "https:"]);
 export function validateManifestV2(value: Record<string, unknown>): void {
 	validateApiVersion(value.apiVersion);
 	validateIsolation(value.isolation);
-	validatePermissions(value.permissions);
+	validatePermissions(value.permissions, value.apiVersion);
 	validatePermissionCoverage(value);
 	validateContributions(value.contributes);
 	validateDependencies(value.dependencies, value.conflictsWith);
@@ -75,8 +75,14 @@ function validateIsolation(value: unknown): void {
 	});
 }
 
-function validatePermissions(value: unknown): void {
+function validatePermissions(value: unknown, apiVersion: unknown): void {
 	if (value === undefined) return;
+	if (apiVersion !== 2) {
+		throw validationError("plugin.api_version_unsupported", "Plugin manifest permissions require apiVersion 2", {
+			field: "permissions",
+			required: 2,
+		});
+	}
 	if (!Array.isArray(value)) throw validationError("plugin.permissions_not_array", "Plugin manifest permissions must be an array");
 	if (value.length > PLUGIN_MANIFEST_MAX_PERMISSIONS)
 		throw validationError(

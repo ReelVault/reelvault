@@ -4,7 +4,6 @@ import {
 	type ConfigDefinition,
 	isConfigDefinition,
 	PLUGIN_ID_PATTERN,
-	type PluginCapabilityName,
 	type PluginLoadPhase,
 	type PluginManifest,
 	type ReelVaultPlugin,
@@ -17,7 +16,7 @@ import { pluginStorageService } from "@/plugins/capabilities/plugin.storage";
 import { resolvePluginDirectoryName } from "@/plugins/lifecycle/host/plugin-directory.resolver";
 import { assertInstalledPluginDirectory, assertRecordedIntegrity } from "@/plugins/lifecycle/installer/checks.guard";
 import { PluginLockfileStore } from "@/plugins/lifecycle/installer/lockfile.store";
-import { consentFromManifest, pluginGrantsService, pluginPermissionsHash } from "@/services/plugins/plugin-grants.service";
+import { pluginGrantsService, resolvePluginGrant } from "@/services/plugins/plugin-grants.service";
 import { pluginAccessBus } from "@/system/extensions/plugin.access";
 import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
@@ -325,7 +324,7 @@ export class PluginLoader {
 
 			// Consent is checked before any module is imported or the registry is
 			// begun; a refusal is recorded as a failed plugin with its own code.
-			const grant = await this.resolveGrant(loadedManifest);
+			const grant = await resolvePluginGrant(loadedManifest, pluginDir);
 			scope.setGrant(grant.capabilities, grant.legacy);
 
 			// A live runtime means this plugin is already loaded. A failed record is
@@ -363,35 +362,6 @@ export class PluginLoader {
 		}
 	}
 
-	/**
-	 * Resolves the capabilities a plugin may use. v1 predates consent and is
-	 * auto-granted on every load; v2 needs an unrevoked grant whose hash matches
-	 * the manifest. A mismatched grant is revoked before the plugin is refused,
-	 * so an approval for an older manifest can never be reused.
-	 */
-	private async resolveGrant(manifest: LoadedPluginManifest): Promise<{
-		capabilities: readonly PluginCapabilityName[];
-		legacy: boolean;
-	}> {
-		const consent = consentFromManifest(manifest);
-		if (manifest.apiVersion !== 2) {
-			await pluginGrantsService.grantLegacy(consent);
-
-			return { capabilities: consent.capabilities, legacy: true };
-		}
-
-		const grant = await pluginGrantsService.findByPluginId(manifest.id);
-		if (grant?.revokedAt === null && grant.permissionsHash === pluginPermissionsHash(consent)) {
-			return { capabilities: grant.capabilities, legacy: false };
-		}
-
-		if (grant?.revokedAt === null) await pluginGrantsService.revoke(manifest.id);
-		throw new DomainError("validation", `Plugin ${manifest.id} needs administrator consent before it can load`, {
-			code: "plugin.consent_required",
-			params: { plugin: manifest.id },
-		});
-	}
-
 	/** Runs the plugin's setup, provider initialization and activation under the load deadline. */
 	private async activateLoadedPlugin(params: {
 		manifest: Awaited<ReturnType<typeof loadPluginManifest>>;
@@ -411,9 +381,9 @@ export class PluginLoader {
 		this.registry.markPhase(manifest.id, "setup");
 		const pluginLogger = createLogger(`Plugin:${manifest.id}`);
 		scope.setDeclaredCapabilities(manifest.capabilities);
-		// A v2 manifest's hosts and quotas are consent-bound; v1 manifests have neither.
-		scope.setHttpHosts(manifest.apiVersion === 2 ? (manifest.hosts ?? []) : undefined);
-		scope.setQuotas(manifest.apiVersion === 2 ? manifest.quotas : undefined);
+		// Declared hosts/quotas are enforced even on v1 manifests; a v2 manifest without hosts grants none.
+		scope.setHttpHosts(manifest.apiVersion === 2 ? (manifest.hosts ?? []) : manifest.hosts);
+		scope.setQuotas(manifest.quotas);
 		// Bind the id before setup(): host capabilities usable during setup
 		// (notification channels) need the namespace, not just lifecycle hooks.
 		scope.bindPluginId(manifest.id);

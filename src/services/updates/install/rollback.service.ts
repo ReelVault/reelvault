@@ -47,7 +47,13 @@ export function runRollback(state: UpdateInstallState, target: UpdateComponent):
  */
 export async function recordRollback(
 	state: UpdateInstallState,
-	run: { target: UpdateComponent; fromVersion: string | null; restoredVersion: string; actorUserId: string | null },
+	run: {
+		target: UpdateComponent;
+		fromVersion: string | null;
+		restoredVersion: string;
+		actorUserId: string | null;
+		backupFileName: string | null;
+	},
 	failure: string | null,
 ): Promise<void> {
 	const historyId = await updateHistoryService.begin({
@@ -56,6 +62,7 @@ export async function recordRollback(
 		fromVersion: run.fromVersion,
 		toVersion: run.restoredVersion,
 		actorUserId: run.actorUserId,
+		backupFileName: run.backupFileName,
 	});
 	if (failure) {
 		await updateHistoryService.fail(historyId, failure);

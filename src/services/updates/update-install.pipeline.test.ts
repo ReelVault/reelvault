@@ -249,6 +249,20 @@ describe("server update pipeline (local HTTP archive)", () => {
 		expect(new Set(progressEvents.map((event) => event.operationId)).size).toBe(1);
 		expect(progressEvents[0]?.action).toBe("update-install");
 		expect(progressEvents.at(-1)).toMatchObject({ stage: "completed", completed: true, failed: false });
+		expect(await historyRows()).toEqual([
+			expect.objectContaining({
+				action: "install",
+				target: "server",
+				fromVersion: OLD_SERVER,
+				toVersion: NEW_SERVER,
+				backupFileName: "reelvault_backup_test.sqlite",
+			}),
+		]);
+		expect(JSON.parse(readFileSync(join(root, ".previous", "SERVER_META.json"), "utf8"))).toMatchObject({
+			version: OLD_SERVER,
+			apiContractVersion: "1.0.0",
+			backupFileName: "reelvault_backup_test.sqlite",
+		});
 
 		// New server is live, web was NOT touched
 		expect(JSON.parse(readFileSync(join(root, "server", "package.json"), "utf8")).version).toBe(NEW_SERVER);
@@ -871,10 +885,11 @@ describe("combined update install history", () => {
 				action: "install",
 				target: "server",
 				status: "running",
-				fromVersion: SERVER_VERSION,
+				fromVersion: OLD_SERVER,
 				toVersion: NEW_SERVER,
+				backupFileName: "reelvault_backup_test.sqlite",
 				components: {
-					server: { fromVersion: SERVER_VERSION, toVersion: NEW_SERVER },
+					server: { fromVersion: OLD_SERVER, toVersion: NEW_SERVER },
 					web: { fromVersion: OLD_WEB, toVersion: NEW_WEB },
 				},
 			}),

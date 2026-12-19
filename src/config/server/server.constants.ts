@@ -122,14 +122,14 @@ export const serverConstants = {
 		webUiContentSecurityPolicy:
 			"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://api.dicebear.com; media-src 'self' blob:; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'",
 		/**
-		 * Plugin UI assets (ESM modules defining custom elements) are imported
-		 * cross-origin by the host website. A permissive policy keeps any plugin-owned
-		 * document/CSS working; the trust boundary is admin installation (plugin
-		 * backend already runs in-process).
+		 * Plugin UI assets are static ESM modules, styles and images imported by the
+		 * host website; the response CSP only governs a document opened directly on the
+		 * asset URL (for example an SVG), so it denies scripting, framing and forms
+		 * while keeping the asset renderable as an image. CORS stays separate.
 		 */
 		pluginUiRoutePrefix: "/v1/plugins/ui/",
 		pluginUiContentSecurityPolicy:
-			"default-src 'self' data: blob: https: http:; script-src 'self' 'unsafe-inline' https: http:; style-src 'self' 'unsafe-inline' https: http:; img-src 'self' data: blob: https: http:; media-src 'self' data: blob: https: http:; font-src 'self' data: https: http:; connect-src 'self' https: http:; frame-src 'self' https: http:; frame-ancestors *; base-uri 'none'; form-action 'self' https: http:",
+			"default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; worker-src 'none'; sandbox; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
 		permissionsPolicy: "camera=(), microphone=(), geolocation=()",
 		imageRoutePrefix: "/v1/images/",
 		/**

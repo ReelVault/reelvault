@@ -8,6 +8,7 @@
 #
 # Usage, from the folder that holds start.sh:
 #   ./rollback.sh
+#   ./rollback.sh --recover server|web   (start.sh, before launching Bun)
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -25,7 +26,91 @@ die() {
 	exit 1
 }
 
+MODE="full"
+COMPONENT=""
+if [ "${1:-}" = "--recover" ]; then
+	MODE="recover"
+	COMPONENT="${2:-}"
+	case "$COMPONENT" in
+		server | web) ;;
+		*) die "usage: rollback.sh --recover server|web" ;;
+	esac
+elif [ $# -gt 0 ]; then
+	die "unknown argument: $1"
+fi
+
 [ -d "$PREVIOUS_DIR" ] || die "no .previous/ directory in $HERE - there is no previous version to roll back to"
+
+read_json_version() {
+	local file="$1"
+	[ -f "$file" ] || return 0
+	sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$file" | sed -n '1p'
+}
+
+print_linked_backup() {
+	if [ -f "$PREVIOUS_DIR/SERVER_META.json" ]; then
+		linked_backup="$(sed -n 's/.*"backupFileName":"\([^"]*\)".*/\1/p' "$PREVIOUS_DIR/SERVER_META.json" 2>/dev/null || true)"
+		if [ -n "$linked_backup" ]; then
+			echo "    pre-update database backup linked to this rollback: $linked_backup"
+		fi
+	fi
+}
+
+# Pre-launch recovery of one interrupted POSIX swap. Only the component whose
+# swap marker is present is restored; a stale backup whose version does not
+# match the marker is discarded while the intact live tree stays in place.
+if [ "$MODE" = "recover" ]; then
+	case "$COMPONENT" in
+		server)
+			version_marker=SERVER_VERSION
+			meta_marker=SERVER_META.json
+			swap_marker=SERVER_SWAP
+			names="server bun bin start.sh start.bat"
+			backup_version_file="$PREVIOUS_DIR/server/package.json"
+			;;
+		web)
+			version_marker=WEB_VERSION
+			meta_marker=WEB_META.json
+			swap_marker=WEB_SWAP
+			names="web"
+			backup_version_file="$PREVIOUS_DIR/web/version.json"
+			;;
+	esac
+
+	[ -f "$PREVIOUS_DIR/$swap_marker" ] || exit 0
+	marker_version="$(cat "$PREVIOUS_DIR/$version_marker" 2>/dev/null || true)"
+	backup_version="$(read_json_version "$backup_version_file")"
+	if [ -z "$marker_version" ] || [ -z "$backup_version" ] || [ "$backup_version" != "$marker_version" ]; then
+		echo "rollback: discarding stale ${COMPONENT} swap marker (live files kept)" >&2
+		mkdir -p "$DISCARD_DIR"
+		for name in $names; do
+			[ -e "$PREVIOUS_DIR/$name" ] || continue
+			mv "$PREVIOUS_DIR/$name" "$DISCARD_DIR/$name-stale-$(date +%Y%m%d%H%M%S)-$$"
+		done
+		rm -f "$PREVIOUS_DIR/$version_marker" "$PREVIOUS_DIR/$meta_marker" "$PREVIOUS_DIR/$swap_marker"
+		exit 0
+	fi
+
+	if [ "$COMPONENT" = "server" ]; then
+		print_linked_backup
+	fi
+	mkdir -p "$DISCARD_DIR"
+	restored=0
+	for name in $names; do
+		[ -e "$PREVIOUS_DIR/$name" ] || continue
+		if [ -e "$HERE/$name" ]; then
+			mv "$HERE/$name" "$DISCARD_DIR/$name-$(date +%Y%m%d%H%M%S)-$$-$restored"
+		fi
+		mv "$PREVIOUS_DIR/$name" "$HERE/$name"
+		restored=$((restored + 1))
+	done
+	rm -f "$PREVIOUS_DIR/$version_marker" "$PREVIOUS_DIR/$meta_marker" "$PREVIOUS_DIR/$swap_marker"
+	if [ "$restored" -eq 0 ]; then
+		exit 0
+	fi
+	echo "==> Recovered interrupted ${COMPONENT} update ($restored item(s))"
+	exit 0
+fi
 
 # The running server keeps using the files this script moves, and its pid file
 # is the one thing that survives a broken boot loop. `ps` is used instead of
@@ -44,6 +129,7 @@ for marker in SERVER_VERSION WEB_VERSION; do
 		echo "    previous ${marker%_VERSION} version: $(cat "$PREVIOUS_DIR/$marker")"
 	fi
 done
+print_linked_backup
 
 mkdir -p "$DISCARD_DIR"
 restored=0
@@ -60,6 +146,12 @@ for name in server web bun bin start.sh start.bat; do
 	restored=$((restored + 1))
 done
 [ "$restored" -gt 0 ] || die "nothing to restore in $PREVIOUS_DIR"
+
+# Clear the rollback markers of every component whose trees were restored; a
+# leftover swap marker would make the next boot think a swap was interrupted.
+for marker in SERVER_VERSION WEB_VERSION SERVER_META.json WEB_META.json SERVER_SWAP WEB_SWAP; do
+	rm -f "$PREVIOUS_DIR/$marker"
+done
 
 echo "==> Restored $restored item(s); start the server again with ./start.sh"
 

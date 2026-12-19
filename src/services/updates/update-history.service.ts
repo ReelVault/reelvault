@@ -11,9 +11,14 @@ import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 
 type UpdateHistoryRow = Awaited<ReturnType<UpdateHistoryRepository["findPage"]>>["data"][number];
 
+/** The shared entry plus the server's additive backup link (the SDK type gains the field in the next contract bump). */
+export type UpdateHistoryEntry = AdminUpdateHistoryEntry & { backupFileName: string | null };
+
+type UpdateHistoryPage = Omit<AdminUpdateHistoryPage, "data"> & { data: UpdateHistoryEntry[] };
+
 const INTERRUPTED_MESSAGE = "Interrupted before it finished";
 
-function toHistoryEntry(row: UpdateHistoryRow): AdminUpdateHistoryEntry {
+function toHistoryEntry(row: UpdateHistoryRow): UpdateHistoryEntry {
 	return {
 		id: row.id,
 		action: row.action,
@@ -23,6 +28,7 @@ function toHistoryEntry(row: UpdateHistoryRow): AdminUpdateHistoryEntry {
 		toVersion: row.toVersion,
 		errorMessage: row.errorMessage,
 		actorUserId: row.actorUserId,
+		backupFileName: row.backupFileName ?? null,
 		startedAt: row.startedAt.toISOString(),
 		finishedAt: row.finishedAt?.toISOString() ?? null,
 	};
@@ -55,6 +61,17 @@ export class UpdateHistoryService {
 		await this.finish(id, { status: "failed", errorMessage, finishedAt: new Date() });
 	}
 
+	/** Links the pre-update database backup to the run; best-effort like every history write. */
+	async recordBackup(id: string | null, backupFileName: string): Promise<void> {
+		if (!id) return;
+
+		try {
+			await updateHistoryRepository.setBackupFileName(id, backupFileName);
+		} catch (error) {
+			this.logger.warn("Could not link the pre-update backup to the update run", { error });
+		}
+	}
+
 	/** An install stopped before it replaced any file. It is not a failure, so no failure is recorded. */
 	async cancel(id: string | null): Promise<void> {
 		await this.finish(id, { status: "cancelled", errorMessage: null, finishedAt: new Date() });
@@ -69,8 +86,17 @@ export class UpdateHistoryService {
 	async settleRunsAfterStart(runningServerVersion: string): Promise<void> {
 		try {
 			const finishedAt = new Date();
-			for (const run of await updateHistoryRepository.findRunning()) {
-				const succeeded = run.target === "server" && run.toVersion === runningServerVersion;
+			const running = await updateHistoryRepository.findRunning();
+			// A rollback that brought the running version back means an earlier install of the
+			// version rolled away from had in fact succeeded, even if its restart never settled.
+			const rolledBackFrom = new Set(
+				running
+					.filter((run) => run.action === "rollback" && run.target === "server" && run.toVersion === runningServerVersion)
+					.map((run) => run.fromVersion)
+					.filter((version): version is string => version !== null),
+			);
+			for (const run of running) {
+				const succeeded = run.target === "server" && (run.toVersion === runningServerVersion || rolledBackFrom.has(run.toVersion));
 				// Each run is closed on its own: one failed write must not leave the runs after it open.
 				await this.finish(run.id, {
 					status: succeeded ? "succeeded" : "failed",
@@ -83,7 +109,7 @@ export class UpdateHistoryService {
 		}
 	}
 
-	async list(query: { page?: number | undefined; limit?: number | undefined }): Promise<AdminUpdateHistoryPage> {
+	async list(query: { page?: number | undefined; limit?: number | undefined }): Promise<UpdateHistoryPage> {
 		return await runSafely(this, "list", async () => {
 			const pagination = resolvePageParams(query, { defaultLimit: 20 });
 			const result = await updateHistoryRepository.findPage({ limit: pagination.limit, offset: pagination.offset });

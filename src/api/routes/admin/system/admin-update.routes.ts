@@ -1,5 +1,6 @@
 import {
 	AdminUpdateCancelResponseSchema,
+	AdminUpdateHistoryEntrySchema,
 	AdminUpdateHistoryPageSchema,
 	AdminUpdateInstallAllResponseSchema,
 	AdminUpdateInstallResponseSchema,
@@ -43,6 +44,22 @@ const RollbackBody = t.Object({
 
 type UpdateAction = "update-install" | "update-rollback";
 type UpdateTarget = "server" | "web";
+
+/** Additive history field (pre-update backup link) until the SDK contract carries it. */
+const UpdateHistoryEntryWithBackupSchema = t.Object(
+	{
+		...AdminUpdateHistoryEntrySchema.properties,
+		backupFileName: t.Nullable(t.String()),
+	},
+	{ $id: "AdminUpdateHistoryEntry" },
+);
+const UpdateHistoryPageWithBackupSchema = t.Object(
+	{
+		...AdminUpdateHistoryPageSchema.properties,
+		data: t.Array(UpdateHistoryEntryWithBackupSchema),
+	},
+	{ $id: "AdminUpdateHistoryPage" },
+);
 
 /** The 1.7 contract previews unless `dryRun: false`; a 1.6 apply sends its `confirmToken` with no `dryRun`. */
 function isPreviewAction(dryRun: boolean | undefined, confirmToken: string | undefined): boolean {
@@ -138,7 +155,7 @@ export const adminUpdateRoutes = adminShell({ prefix: "/update" })
 	.model({
 		"admin.updateStatus": AdminUpdateStatusSchema,
 		"admin.updateCancel": AdminUpdateCancelResponseSchema,
-		"admin.updateHistory": AdminUpdateHistoryPageSchema,
+		"admin.updateHistory": UpdateHistoryPageWithBackupSchema,
 	})
 	.get("/", async ({ user }) => await buildUpdateStatus(false, getPermissions(user)), {
 		rateLimit: routeLimit("admin-update-status", 120),

@@ -96,4 +96,44 @@ describe("UpdateHistoryService.settleRunsAfterStart", () => {
 
 		await expect(updateHistoryService.settleRunsAfterStart("1.3.0")).resolves.toBeUndefined();
 	});
+
+	test("an install rolled back before its restart settled is recorded as succeeded", async () => {
+		const installed = await updateHistoryService.begin({
+			action: "install",
+			target: "server",
+			fromVersion: "1.2.0",
+			toVersion: "1.3.0",
+			actorUserId: null,
+		});
+		const rolledBack = await updateHistoryService.begin({
+			action: "rollback",
+			target: "server",
+			fromVersion: "1.3.0",
+			toVersion: "1.2.0",
+			actorUserId: null,
+		});
+
+		await updateHistoryService.settleRunsAfterStart("1.2.0");
+
+		const byId = new Map((await selectUpdateHistory(db.client())).map((row) => [row.id, row]));
+		expect(byId.get(installed ?? "")).toMatchObject({ status: "succeeded", errorMessage: null });
+		expect(byId.get(rolledBack ?? "")).toMatchObject({ status: "succeeded", errorMessage: null });
+	});
+});
+
+describe("UpdateHistoryService.recordBackup", () => {
+	test("links the pre-update backup to the run", async () => {
+		const id = await updateHistoryService.begin({
+			action: "install",
+			target: "server",
+			fromVersion: "1.2.0",
+			toVersion: "1.3.0",
+			actorUserId: null,
+		});
+
+		await updateHistoryService.recordBackup(id, "reelvault_backup_link.sqlite");
+
+		const row = (await selectUpdateHistory(db.client())).find((entry) => entry.id === id);
+		expect(row).toMatchObject({ backupFileName: "reelvault_backup_link.sqlite" });
+	});
 });

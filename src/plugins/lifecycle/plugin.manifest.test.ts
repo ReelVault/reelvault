@@ -158,6 +158,7 @@ describe("plugin manifest v2 fields", () => {
 		expect(() =>
 			validatePluginManifest({
 				...validManifest,
+				apiVersion: 2,
 				permissions: [{ name: "rawDatabase", reason: "read the media database" }],
 			}),
 		).toThrow(expect.objectContaining({ category: "validation", code: "plugin.permission_unsupported" }));
@@ -167,6 +168,7 @@ describe("plugin manifest v2 fields", () => {
 		expect(() =>
 			validatePluginManifest({
 				...validManifest,
+				apiVersion: 2,
 				permissions: [{ name: "httpFetch", reason: "   " }],
 			}),
 		).toThrow(expect.objectContaining({ category: "validation", code: "plugin.permission_reason_empty" }));
@@ -174,7 +176,7 @@ describe("plugin manifest v2 fields", () => {
 
 	it("rejects more permissions than the cap", () => {
 		const permissions = Array.from({ length: 33 }, (_, index) => ({ name: "storage", reason: `cache ${index}` }));
-		expect(() => validatePluginManifest({ ...validManifest, permissions })).toThrow(
+		expect(() => validatePluginManifest({ ...validManifest, apiVersion: 2, permissions })).toThrow(
 			expect.objectContaining({ category: "validation", code: "plugin.permissions_too_many" }),
 		);
 	});
@@ -183,12 +185,25 @@ describe("plugin manifest v2 fields", () => {
 		expect(() =>
 			validatePluginManifest({
 				...validManifest,
+				apiVersion: 2,
 				permissions: [
 					{ name: "storage", reason: "store caches" },
 					{ name: "storage", reason: "store more caches" },
 				],
 			}),
 		).toThrow(expect.objectContaining({ category: "validation", code: "plugin.permission_duplicate" }));
+	});
+
+	it("rejects permissions on a manifest with omitted or v1 apiVersion", () => {
+		for (const apiVersion of [undefined, 1]) {
+			expect(() =>
+				validatePluginManifest({
+					...validManifest,
+					apiVersion,
+					permissions: [{ name: "eventHandler", reason: "observe library events" }],
+				}),
+			).toThrow(expect.objectContaining({ code: "plugin.api_version_unsupported" }));
+		}
 	});
 
 	it("rejects host grants that use a wildcard", () => {

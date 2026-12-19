@@ -4,7 +4,7 @@ import { SERVER_VERSION } from "@/config/version.constants";
 import type { UpdateHistoryComponents } from "@/integrations/drizzle-orm/schemas/updates/update-history.schema";
 import { adminFailureNotificationService } from "@/services/admin/dashboard/admin-failure-notification.service";
 import { publishMaintenanceProgress } from "@/services/admin/database/maintenance-progress.publisher";
-import { readInstalledWebVersion, type UpdateComponent } from "@/services/updates/update-environment.utils";
+import { readInstalledServerVersion, readInstalledWebVersion, type UpdateComponent } from "@/services/updates/update-environment.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import type { InstallAllReleases } from "./preconditions.guard";
@@ -61,9 +61,9 @@ export function beginJob(state: UpdateInstallState, job: Omit<UpdateJob, "starte
 	publishJobProgress(started, initialStage ?? stageOf(started));
 }
 
-/** The version a run replaces: the running server, or the installed web UI. */
+/** The version a run replaces: the installed server layout (the rollback marker's source of truth), or the installed web UI. */
 export function installedVersion(state: UpdateInstallState, target: UpdateComponent): string | null {
-	if (target === "server") return SERVER_VERSION;
+	if (target === "server") return readInstalledServerVersion(state.root) ?? SERVER_VERSION;
 
 	return readInstalledWebVersion(state.root) ?? resolveWebVersion();
 }

@@ -18,7 +18,7 @@ The admin page installs the server and the web UI as one combined update. Use th
 
    The response is `{ "started": true, "versions": { "server": "<version>", "web": "<version>" } }`. Watch the progress on the admin page or in `GET /admin/update`, whose `job` field shows the running install.
 
-Before starting, `POST /admin/update/check` (no body) forces a fresh release check, bypassing the cache; it answers with the same status resource as `GET /admin/update`. After a run, `GET /admin/update/history` lists past installs and rollbacks, newest first.
+Before starting, `POST /admin/update/check` (no body) forces a fresh release check, bypassing the cache; it answers with the same status resource as `GET /admin/update`. After a run, `GET /admin/update/history` lists past installs and rollbacks, newest first; each server install or rollback entry names the pre-update database backup linked to it in `backupFileName` (null when none applies or on older rows). The rollback point also records that name in `.previous/SERVER_META.json`.
 
 Token rules:
 
@@ -42,13 +42,15 @@ Refusals you may see:
 
 The same flow works for one component. Preview with `POST /admin/update/install` and body `{ "target": "server" }` or `{ "target": "web" }` (`dryRun` omitted or `true`), then confirm with the same call, body `{ "target": "<component>", "dryRun": false, "confirmToken": "<token>" }`. The confirmed response is `{ "started": true, "target": "<component>", "version": "<version>" }`. A server install is refused with `update.blocked_active_streams` while streams play, unless `force` is set.
 
-Rollback uses `POST /admin/update/rollback` the same way: preview with `{ "target": "<component>" }`, then confirm with `{ "target": "<component>", "dryRun": false, "confirmToken": "<token>" }`.
+Rollback uses `POST /admin/update/rollback` the same way: preview with `{ "target": "<component>" }`, then confirm with `{ "target": "<component>", "dryRun": false, "confirmToken": "<token>" }`. The rollback preview plan also reports the recorded `previousApiContractVersion` and `previousSchemaVersion`, the linked `backupFileName`, and `incompatiblePlugins` — installed plugins whose `minServerVersion` is newer than the server version the rollback would restore. Rollback swaps application files only; it never restores the database automatically.
 
 A download can be cancelled with `POST /admin/update/cancel` and body `{ "target": "<component>" }`, while it is still downloading, verifying or extracting. Once files are being replaced the install runs to the end, and the cancel is refused with `update.not_cancellable`.
 
 ## Mixed component versions
 
 After `update.install_rollback_failed`, or after any interrupted install, check the versions each component reports in `GET /admin/update`: `serverVersion` and `webVersion`. Bring the component that is ahead back to the other's version, with its single-component rollback where `serverRollbackAvailable` or `webRollbackAvailable` is true, or by installing the matching release.
+
+A POSIX swap interrupted by a crash or power loss leaves a `SERVER_SWAP`/`WEB_SWAP` marker in `.previous/`. Before Bun or the database starts, the launcher recovers only the component named by its swap marker (skipping the running-process pid check) and clears that component's markers; the other component's rollback point is left untouched. Recovery restores the backed-up trees only when the backup's version matches the marker, so a stale earlier rollback point is discarded and an intact live tree is never replaced by an older version; the database is untouched. Windows already performs the swap in the post-exit script and writes only its version marker after every move succeeds (`.previous/SERVER_META.json` and `WEB_META.json` are POSIX-only, so Windows rollback previews report null metadata fields).
 
 ## Offline rollback when the server does not start
 
@@ -58,7 +60,7 @@ When the new version cannot boot, the API-based rollback above is unreachable. T
 2. From the folder that holds `start.sh`, run `./rollback.sh`.
 3. Start the server again: `./start.sh`.
 
-The script restores the previous `server/`, `web/`, `bun/`, `bin/` and launcher (`start.sh`/`start.bat`) from `.previous/`, keeping the replaced files in `.update-discard/`. It never writes to `data/`, and it refuses while the pid recorded in `data/reelvault.pid` is alive. The database is left as it is: an update that already migrated it can make the older server refuse to start with a newer-schema error. In that case restore the pre-update backup the script lists (newest first) with `./start.sh db:restore <backup.sqlite>` while the server is stopped, as described in the maintenance guide.
+The script restores the previous `server/`, `web/`, `bun/`, `bin/` and launcher (`start.sh`/`start.bat`) from `.previous/`, keeping the replaced files in `.update-discard/`, and clears the rollback markers afterwards. It never writes to `data/`, and it refuses while the pid recorded in `data/reelvault.pid` is alive. It prints the pre-update backup linked in `.previous/SERVER_META.json` and lists the newest backups in the backups folder. The database is left as it is: an update that already migrated it can make the older server refuse to start with a newer-schema error. In that case restore the linked pre-update backup (or the newest listed backup) with `./start.sh db:restore <backup.sqlite>` while the server is stopped, as described in the maintenance guide. Rollback never restores the database automatically.
 
 ## Manual installs
 

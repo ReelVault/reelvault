@@ -156,4 +156,5 @@ CREATE INDEX `metadata_origin_country_title_id_idx` ON `metadata` (`origin_count
 UPDATE `people` SET `provider_name` = `pr`.`name`, `provider_external_id` = `pr`.`external_id` FROM `person_providers` AS `pp` INNER JOIN `providers` AS `pr` ON `pr`.`id` = `pp`.`provider_id` WHERE `pp`.`personId` = `people`.`id`;--> statement-breakpoint
 DELETE FROM `providers` WHERE `entity_type` = 'person';--> statement-breakpoint
 DROP TABLE `person_providers`;--> statement-breakpoint
-ALTER TABLE `user_ratings` DROP COLUMN `rating_value`;
+ALTER TABLE `user_ratings` DROP COLUMN `rating_value`;--> statement-breakpoint
+ALTER TABLE `update_history` ADD `backup_file_name` text;

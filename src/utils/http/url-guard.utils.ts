@@ -174,6 +174,8 @@ export interface GuardedFetchOptions extends RequestInit {
 	 * replaces any session TLS as a whole. Omit for the default 300 s pool.
 	 */
 	session?: Bun.FetchSession | undefined;
+	/** Runs after each redirect target is validated, before the next hop is fetched (e.g. to charge a quota per hop). */
+	onRedirect?: ((url: URL) => void) | undefined;
 }
 
 const DEFAULT_ALLOWED_PROTOCOLS = ["https:"] as const;
@@ -287,7 +289,7 @@ async function fetchAtVettedAddress(target: ResolvedTarget, init: RequestInit, h
  * would know about.
  */
 export async function guardedFetch(url: string, options: GuardedFetchOptions = {}): Promise<Response> {
-	const { allowedProtocols, maxRedirects, assertHostAllowed, dnsCache, crossOriginHeaders, ...init } = options;
+	const { allowedProtocols, maxRedirects, assertHostAllowed, dnsCache, crossOriginHeaders, onRedirect, ...init } = options;
 	const guardOptions: GuardedFetchOptions = { allowedProtocols, maxRedirects, assertHostAllowed, dnsCache };
 	const redirectLimit = maxRedirects ?? DEFAULT_MAX_REDIRECTS;
 
@@ -322,6 +324,7 @@ export async function guardedFetch(url: string, options: GuardedFetchOptions = {
 		}
 
 		current = await resolvePublicTarget(new URL(location, current.url).href, guardOptions);
+		onRedirect?.(current.url);
 	}
 }
 

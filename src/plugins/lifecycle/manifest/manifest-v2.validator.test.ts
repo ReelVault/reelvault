@@ -25,15 +25,24 @@ describe("validateManifestV2", () => {
 	});
 
 	test("refuses a permission list that is not an array", () => {
-		expect(errorOf({ permissions: {} })).toMatchObject({ category: "validation", code: "plugin.permissions_not_array" });
+		expect(errorOf({ apiVersion: 2, permissions: {} })).toMatchObject({ category: "validation", code: "plugin.permissions_not_array" });
+	});
+
+	test("refuses permissions on a manifest that does not declare apiVersion 2", () => {
+		for (const apiVersion of [undefined, 1]) {
+			expect(errorOf({ apiVersion, permissions: [{ name: "storage", reason: "keep state" }] })).toMatchObject({
+				code: "plugin.api_version_unsupported",
+				params: { field: "permissions", required: 2 },
+			});
+		}
 	});
 
 	test("refuses a permission entry that is not an object", () => {
-		expect(errorOf({ permissions: ["eventHandler"] })).toMatchObject({ code: "plugin.permission_not_object" });
+		expect(errorOf({ apiVersion: 2, permissions: ["eventHandler"] })).toMatchObject({ code: "plugin.permission_not_object" });
 	});
 
 	test("refuses a permission entry that names no capability", () => {
-		expect(errorOf({ permissions: [{ reason: "x" }] })).toMatchObject({ code: "plugin.permission_name_invalid" });
+		expect(errorOf({ apiVersion: 2, permissions: [{ reason: "x" }] })).toMatchObject({ code: "plugin.permission_name_invalid" });
 	});
 
 	test("refuses a contributions block that is not an object", () => {

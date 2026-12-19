@@ -9,7 +9,7 @@ import { PluginLoader } from "@/plugins/lifecycle/plugin.loader";
 import { loadPluginManifest } from "@/plugins/lifecycle/plugin.manifest";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { pluginNotFoundError } from "@/plugins/shared/plugin.errors";
-import { consentFromManifest, type PluginConsent } from "@/services/plugins/plugin-grants.service";
+import { consentFromManifestForPlugin, type PluginConsent } from "@/services/plugins/plugin-grants.service";
 import { KeyedMutex } from "@/utils/async/concurrency.utils";
 import { directoryExists } from "@/utils/filesystem/directory.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
@@ -81,7 +81,9 @@ export class PluginManager {
 
 	/** The permissions a plugin currently asks for, from its loaded manifest or from disk. */
 	async getDeclaredConsent(pluginId: string): Promise<PluginConsent> {
-		return consentFromManifest(await this.getManifest(pluginId));
+		const manifest = await this.getManifest(pluginId);
+
+		return await consentFromManifestForPlugin(manifest, await pluginDirectoryOf(this.state, pluginId));
 	}
 
 	/**

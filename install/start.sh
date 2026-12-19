@@ -11,6 +11,25 @@ if [ -f "$HERE/settings.env" ]; then
 	. "$HERE/settings.env"
 fi
 
+# POSIX updates swap trees in-process before restarting. A crash mid-swap leaves
+# SERVER_SWAP/WEB_SWAP markers in .previous/; recover the affected component before
+# Bun or the database starts, so old files never run against a newly migrated DB.
+for recover_component in server web; do
+	case "$recover_component" in
+		server) recover_marker=SERVER_SWAP ;;
+		web) recover_marker=WEB_SWAP ;;
+	esac
+	if [ -f "$HERE/.previous/$recover_marker" ]; then
+		if [ -f "$HERE/rollback.sh" ]; then
+			echo "Recovering an interrupted ${recover_component} update from .previous/..." >&2
+			bash "$HERE/rollback.sh" --recover "$recover_component"
+		else
+			echo "An update was interrupted and rollback.sh is missing; restore .previous/ manually." >&2
+			exit 1
+		fi
+	fi
+done
+
 # A static ffmpeg/ffprobe pair dropped into ./bin (installer fallback) wins.
 if [ -d "$HERE/bin" ]; then
 	PATH="$HERE/bin:$PATH"

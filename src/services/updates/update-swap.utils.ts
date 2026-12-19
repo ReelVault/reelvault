@@ -1,13 +1,42 @@
 // blocks: ok-file — marker and version files are a few bytes; whole trees move by single-syscall renames, and recursive deletes go to .update-discard/ for asynchronous removal
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { contractVersionOf } from "@/config/version.constants";
 import { detachCatching } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
-import { componentMarkerName, componentNames, DISCARD_DIR, PREVIOUS_DIR, type UpdateComponent } from "./update-environment.utils";
+import { isValidSemver } from "@/utils/release/semver.utils";
+import { safeParseJson } from "@/utils/text/json.utils";
+import { isRecord } from "@/utils/types/type.utils";
+import {
+	componentMarkerName,
+	componentMetaMarkerName,
+	componentNames,
+	componentSwapMarkerName,
+	DISCARD_DIR,
+	PREVIOUS_DIR,
+	type UpdateComponent,
+} from "./update-environment.utils";
 
 const logger = createLogger("UpdateSwap");
+
+/** Facts about the backed-up previous version recorded beside its version marker. */
+export interface PreviousComponentMetadata {
+	version: string;
+	apiContractVersion: string | null;
+	schemaVersion: string | null;
+	/** Pre-update database backup linked to this rollback point; null when none was taken. */
+	backupFileName: string | null;
+}
+
+export type PreviousComponentMetadataInput = Partial<Omit<PreviousComponentMetadata, "version">>;
+
+/** Rename seam and previous-version metadata for a component swap. */
+export interface SwapIntoPlaceOptions {
+	rename?: ((oldPath: string, newPath: string) => void) | undefined;
+	metadata?: PreviousComponentMetadataInput | undefined;
+}
 
 /** Discard-name sequence within a process; the pid in the name separates processes on the same install root. */
 let discardSequence = 0;
@@ -108,7 +137,7 @@ function discardMovedTrees(root: string, names: readonly string[]): unknown[] {
 	return failures;
 }
 
-/** Removes a version marker written for a swap being undone; the failure, if any, is returned for collection. */
+/** Removes a marker written for a swap being undone; the failure, if any, is returned for collection. */
 function removeMarkerIfPresent(markerPath: string): unknown[] {
 	try {
 		if (existsSync(markerPath)) unlinkSync(markerPath);
@@ -117,6 +146,55 @@ function removeMarkerIfPresent(markerPath: string): unknown[] {
 	} catch (error) {
 		return [error];
 	}
+}
+
+function markerPaths(previous: string, component: UpdateComponent): string[] {
+	return [
+		join(previous, componentMarkerName(component)),
+		join(previous, componentMetaMarkerName(component)),
+		join(previous, componentSwapMarkerName(component)),
+	];
+}
+
+function removeComponentMarkers(previous: string, component: UpdateComponent): unknown[] {
+	return markerPaths(previous, component).flatMap((path) => removeMarkerIfPresent(path));
+}
+
+function previousMetadataOf(replacedVersion: string, metadata?: PreviousComponentMetadataInput): PreviousComponentMetadata {
+	const fallbackContract = isValidSemver(replacedVersion) ? contractVersionOf(replacedVersion) : null;
+
+	return {
+		version: replacedVersion,
+		apiContractVersion: metadata?.apiContractVersion ?? fallbackContract,
+		schemaVersion: metadata?.schemaVersion ?? null,
+		backupFileName: metadata?.backupFileName ?? null,
+	};
+}
+
+/** Writes the version marker, metadata and in-progress swap marker before any live tree moves. */
+function writeSwapMarkers(
+	previous: string,
+	component: UpdateComponent,
+	replacedVersion: string,
+	metadata?: PreviousComponentMetadataInput,
+): void {
+	writeFileSync(join(previous, componentMarkerName(component)), replacedVersion);
+	writeFileSync(join(previous, componentMetaMarkerName(component)), JSON.stringify(previousMetadataOf(replacedVersion, metadata)));
+	writeFileSync(join(previous, componentSwapMarkerName(component)), "");
+}
+
+function clearSwapMarker(previous: string, component: UpdateComponent): void {
+	const swapMarker = join(previous, componentSwapMarkerName(component));
+	if (existsSync(swapMarker)) unlinkSync(swapMarker);
+}
+
+/**
+ * Drops the component's older rollback point before the new swap markers are written, so any
+ * backup seen by recovery belongs to this swap and never an earlier update's stale tree.
+ */
+function clearPreviousSet(root: string, component: UpdateComponent): void {
+	const previous = join(root, PREVIOUS_DIR);
+	for (const name of componentNames(component)) discardTreeIfPresent(root, join(previous, name), name);
 }
 
 /** Rethrows the swap failure, or bundles it as the cause of every restore failure that followed it. */
@@ -137,30 +215,32 @@ export function swapIntoPlace(
 	stagedDir: string,
 	component: UpdateComponent,
 	replacedVersion: string,
-	rename: (oldPath: string, newPath: string) => void = renameSync,
+	options: SwapIntoPlaceOptions = {},
 ): void {
 	const previous = join(root, PREVIOUS_DIR);
+	const rename = options.rename ?? renameSync;
 	mkdirSync(previous, { recursive: true });
+	clearPreviousSet(root, component);
 
-	const markerPath = join(previous, componentMarkerName(component));
 	const movedAside: string[] = [];
 	try {
-		// The marker is written before the live set moves: its content is the version being
-		// replaced, known up front, so a failure to write it leaves the install root untouched
+		// The markers are written before the live set moves: their content is the version being
+		// replaced, known up front, so a failure to write them leaves the install root untouched
 		// instead of without its server files.
-		writeFileSync(markerPath, replacedVersion);
+		writeSwapMarkers(previous, component, replacedVersion, options.metadata);
 		moveLiveSetAside({ root, previous, stagedDir, component, rename, movedAside });
 	} catch (error) {
 		// A live file that could not be moved aside leaves the others already moved: put them back.
-		// The marker written for this attempt is removed so a restored root has no phantom
+		// The markers written for this attempt are removed so a restored root has no phantom
 		// rollback point.
-		const restoreFailures = [...restorePreviousSet(root, previous, movedAside), ...removeMarkerIfPresent(markerPath)];
+		const restoreFailures = [...restorePreviousSet(root, previous, movedAside), ...removeComponentMarkers(previous, component)];
 		throwWithRestoreFailures(restoreFailures, "Restoring the previous set after a failed update also failed", error);
 	}
 
 	const moved: string[] = [];
 	try {
 		moveReleaseIn({ root, stagedDir, component, rename, moved });
+		clearSwapMarker(previous, component);
 	} catch (error) {
 		// A failure mid-swap must not leave the install root without its server. The partly
 		// moved-in release trees are renamed to the discard area (single syscalls) so the
@@ -168,7 +248,7 @@ export function swapIntoPlace(
 		const restoreFailures = [
 			...discardMovedTrees(root, moved),
 			...restorePreviousSet(root, previous, componentNames(component)),
-			...removeMarkerIfPresent(markerPath),
+			...removeComponentMarkers(previous, component),
 		];
 		throwWithRestoreFailures(restoreFailures, "Restoring the previous set after a failed update also failed", error);
 	}
@@ -178,33 +258,37 @@ export function swapIntoPlace(
  * Swaps the extracted web dist in directly: the zip root IS the new `web/`.
  * The old directory moves to `.previous/web` for a component rollback.
  */
-export function swapWebDirectory(root: string, extractedDir: string, replacedVersion: string): void {
+export function swapWebDirectory(
+	root: string,
+	extractedDir: string,
+	replacedVersion: string,
+	metadata?: PreviousComponentMetadataInput,
+): void {
 	const previous = join(root, PREVIOUS_DIR);
 	mkdirSync(previous, { recursive: true });
+	clearPreviousSet(root, "web");
 
 	const current = join(root, "web");
 	const backup = join(previous, "web");
-	const markerPath = join(previous, componentMarkerName("web"));
 	let movedAside = false;
 	try {
-		// The marker is written before the live dist moves aside, exactly as in the server
-		// swap, so a failure to write it cannot leave the root without its web directory.
-		writeFileSync(markerPath, replacedVersion);
+		// The markers are written before the live dist moves aside, exactly as in the server
+		// swap, so a failure to write them cannot leave the root without its web directory.
+		writeSwapMarkers(previous, "web", replacedVersion, metadata);
 		if (existsSync(current)) {
-			// Same as the server swap: the latest update owns the rollback slot, and the
-			// superseded snapshot is discarded by rename, deleted asynchronously.
-			discardTreeIfPresent(root, backup, "web");
+			// Same as the server swap: the latest update owns the rollback slot.
 			renameSync(current, backup);
 			movedAside = true;
 		}
 		renameSync(extractedDir, current);
+		clearSwapMarker(previous, "web");
 	} catch (error) {
-		// Put the previous dist back when it was moved aside. The marker written for this
-		// attempt goes away with the restore, so no phantom rollback point survives.
+		// Put the previous dist back when it was moved aside. The markers written for this
+		// attempt go away with the restore, so no phantom rollback point survives.
 		const restoreFailures = [
 			...(movedAside ? discardMovedTrees(root, ["web"]) : []),
 			...(movedAside ? restorePreviousSet(root, previous, ["web"]) : []),
-			...removeMarkerIfPresent(markerPath),
+			...removeComponentMarkers(previous, "web"),
 		];
 		throwWithRestoreFailures(restoreFailures, "Restoring the previous web dist after a failed update also failed", error);
 	}
@@ -250,9 +334,10 @@ export function swapBackFromPrevious(root: string, component: UpdateComponent): 
 
 		renameSync(backup, join(root, name));
 	}
-	// One marker file: a single unlink, not a tree delete.
-	const markerPath = join(previous, componentMarkerName(component));
-	if (existsSync(markerPath)) unlinkSync(markerPath);
+	// A few marker files: single unlinks, not tree deletes.
+	for (const markerPath of markerPaths(previous, component)) {
+		if (existsSync(markerPath)) unlinkSync(markerPath);
+	}
 	// The other component's marker may still be pending, so the directory
 	// itself survives until both components have been restored. Once restored, the
 	// empty-or-leftover `.previous/` tree is renamed to the discard area and deleted
@@ -273,4 +358,33 @@ export function readPreviousVersion(root: string, component: UpdateComponent): s
 	}
 
 	return readFileSync(marker, "utf8").trim() || "";
+}
+
+/**
+ * Metadata of the rollback point. Older markers have only the plain version
+ * file, so the contract is derived from that version and unrecorded fields stay
+ * null instead of failing the preview.
+ */
+export function readPreviousMetadata(root: string, component: UpdateComponent): PreviousComponentMetadata {
+	const version = readPreviousVersion(root, component);
+	const metaPath = join(root, PREVIOUS_DIR, componentMetaMarkerName(component));
+	let parsed: unknown;
+	try {
+		parsed = existsSync(metaPath) ? safeParseJson(readFileSync(metaPath, "utf8")) : null;
+	} catch {
+		parsed = null;
+	}
+
+	const record = isRecord(parsed) ? parsed : {};
+	const storedContract =
+		typeof record.apiContractVersion === "string" && isValidSemver(record.apiContractVersion) ? record.apiContractVersion : null;
+	const storedSchema = typeof record.schemaVersion === "string" && record.schemaVersion.length > 0 ? record.schemaVersion : null;
+	const storedBackup = typeof record.backupFileName === "string" && record.backupFileName.length > 0 ? record.backupFileName : null;
+
+	return {
+		version,
+		apiContractVersion: storedContract ?? (isValidSemver(version) ? contractVersionOf(version) : null),
+		schemaVersion: storedSchema,
+		backupFileName: storedBackup,
+	};
 }

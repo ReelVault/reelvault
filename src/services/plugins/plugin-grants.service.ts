@@ -1,10 +1,14 @@
 import type { PluginCapabilityName, PluginManifest, PluginPermission } from "@reelvault/sdk/plugin";
 import { createHash } from "@/utils/crypto/crypto.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
+import { getFileStats } from "@/utils/filesystem/file.utils";
+import { resolveWithin } from "@/utils/filesystem/path.utils";
 import { type PluginGrantRow, type PluginGrantValues, pluginGrantData } from "./plugin-data.service";
 
 /** Actor recorded on the legacy grants v1 plugins receive without an admin decision. */
 export const LEGACY_APPROVER = "legacy";
+const MAX_UI_MANIFEST_BYTES = 256 * 1024;
+const DEFAULT_UI_PATH = "./ui.json";
 
 /**
  * The manifest declarations that widen what a granted capability can reach.
@@ -17,6 +21,11 @@ export interface PluginConsentScope {
 	providers: ReadonlyArray<{ id: string; kind: string }>;
 	operations: ReadonlyArray<{ id: string; phase: string; priority?: number | undefined }>;
 	csp: Readonly<Record<string, readonly string[]>>;
+	dependencies?: ReadonlyArray<{ id: string; version: string; optional: boolean }> | undefined;
+	conflictsWith?: readonly string[] | undefined;
+	provides?: ReadonlyArray<{ id: string; version: string }> | undefined;
+	requires?: ReadonlyArray<{ id: string; version: string }> | undefined;
+	ui?: { path: string; contentHash: string | null } | undefined;
 }
 
 /** The manifest declarations an administrator consents to. */
@@ -48,7 +57,7 @@ function definedEntries<T>(record: Readonly<Record<string, T | undefined>>): Rec
 	return result;
 }
 
-export function consentFromManifest(manifest: PluginManifest): PluginConsent {
+export function consentFromManifest(manifest: PluginManifest, uiContentHash: string | null = null): PluginConsent {
 	const contributes = manifest.contributes ?? {};
 	const quotas = definedEntries<number>(manifest.quotas ?? {});
 	const csp = definedEntries<readonly string[]>(manifest.csp ?? {});
@@ -64,14 +73,58 @@ export function consentFromManifest(manifest: PluginManifest): PluginConsent {
 			providers: contributes.providers ?? [],
 			operations: contributes.operations ?? [],
 			csp,
+			dependencies: (manifest.dependencies ?? []).map((dependency) => ({
+				id: dependency.id,
+				version: dependency.version,
+				optional: dependency.optional === true,
+			})),
+			conflictsWith: manifest.conflictsWith ?? [],
+			provides: (manifest.provides ?? []).map((service) => ({ id: service.id, version: service.version })),
+			requires: (manifest.requires ?? []).map((service) => ({ id: service.id, version: service.version })),
+			ui: { path: contributes.ui ?? DEFAULT_UI_PATH, contentHash: uiContentHash },
 		},
 	};
+}
+
+/** SHA-256 of the plugin's effective UI manifest, confined to its package; null when missing or unreadable. */
+async function pluginUiContentHash(pluginDir: string, uiPath: string): Promise<string | null> {
+	const resolved = resolveWithin(pluginDir, uiPath);
+	if (!resolved) return null;
+	try {
+		const stats = await getFileStats(resolved);
+		if (!stats?.isFile() || stats.size > MAX_UI_MANIFEST_BYTES) return null;
+		const bytes = new Uint8Array(await Bun.file(resolved).arrayBuffer());
+		if (bytes.byteLength > MAX_UI_MANIFEST_BYTES) return null;
+
+		return createHash("sha256").update(bytes).digest("hex");
+	} catch {
+		return null;
+	}
+}
+
+/** Consent for the manifest as installed, pinning the UI manifest path and its current bytes. */
+export async function consentFromManifestForPlugin(manifest: PluginManifest, pluginDir: string): Promise<PluginConsent> {
+	const uiPath = manifest.contributes?.ui ?? DEFAULT_UI_PATH;
+
+	return consentFromManifest(manifest, await pluginUiContentHash(pluginDir, uiPath));
+}
+
+/** Capabilities resolved for a load, with the legacy auto-grant flag. */
+export interface PluginGrantResolution {
+	capabilities: readonly PluginCapabilityName[];
+	legacy: boolean;
 }
 
 const EMPTY_SCOPE: PluginConsentScope = { hosts: [], quotas: {}, routes: [], providers: [], operations: [], csp: {} };
 
 function sortedEntries<T>(record: Readonly<Record<string, T>>): Array<[string, T]> {
 	return Object.entries(record).toSorted(([left], [right]) => left.localeCompare(right));
+}
+
+function canonicalServiceList(services: ReadonlyArray<{ id: string; version: string }> | undefined) {
+	return [...(services ?? [])]
+		.map((service) => ({ id: service.id, version: service.version }))
+		.toSorted((left, right) => left.id.localeCompare(right.id) || left.version.localeCompare(right.version));
 }
 
 /** Canonical, order-independent form of the scope the administrator approved. */
@@ -89,6 +142,16 @@ function canonicalScope(scope: PluginConsentScope): Record<string, unknown> {
 			.map((operation) => ({ id: operation.id, phase: operation.phase, priority: operation.priority ?? null }))
 			.toSorted((left, right) => left.id.localeCompare(right.id) || left.phase.localeCompare(right.phase)),
 		csp: Object.fromEntries(sortedEntries(scope.csp).map(([key, values]) => [key, [...values].toSorted()])),
+		dependencies: [...(scope.dependencies ?? [])]
+			.map((dependency) => ({ id: dependency.id, version: dependency.version, optional: dependency.optional }))
+			.toSorted(
+				(left, right) =>
+					left.id.localeCompare(right.id) || left.version.localeCompare(right.version) || Number(left.optional) - Number(right.optional),
+			),
+		conflictsWith: [...(scope.conflictsWith ?? [])].toSorted(),
+		provides: canonicalServiceList(scope.provides),
+		requires: canonicalServiceList(scope.requires),
+		ui: { path: scope.ui?.path ?? DEFAULT_UI_PATH, contentHash: scope.ui?.contentHash ?? null },
 	};
 }
 
@@ -200,3 +263,29 @@ export const pluginGrantsService = {
 		await pluginGrantData.remove(pluginId);
 	},
 };
+
+/**
+ * Resolves the capabilities a plugin may use. v1 is auto-granted on every load;
+ * v2 needs an unrevoked grant whose hash matches the manifest (including ui.json).
+ * A mismatched grant is revoked before the plugin is refused, so an approval for
+ * an older manifest can never be reused.
+ */
+export async function resolvePluginGrant(manifest: PluginManifest, pluginDir: string): Promise<PluginGrantResolution> {
+	const consent = await consentFromManifestForPlugin(manifest, pluginDir);
+	if (manifest.apiVersion !== 2) {
+		await pluginGrantsService.grantLegacy(consent);
+
+		return { capabilities: consent.capabilities, legacy: true };
+	}
+
+	const grant = await pluginGrantsService.findByPluginId(manifest.id);
+	if (grant?.revokedAt === null && grant.permissionsHash === pluginPermissionsHash(consent)) {
+		return { capabilities: grant.capabilities, legacy: false };
+	}
+
+	if (grant?.revokedAt === null) await pluginGrantsService.revoke(manifest.id);
+	throw new DomainError("validation", `Plugin ${manifest.id} needs administrator consent before it can load`, {
+		code: "plugin.consent_required",
+		params: { plugin: manifest.id },
+	});
+}
