@@ -33,7 +33,7 @@ test("serves the playlist to a cast link without a session cookie", async () => 
 	const response = await app.handle(new Request(`http://localhost/playback-sessions/session-1/cast/${castLinkFor()}/playlist`));
 
 	expect(response.status).toBe(200);
-	expect(response.headers.get("Content-Type")).toBe("application/x-mpegURL");
+	expect(response.headers.get("Content-Type")).toBe("application/vnd.apple.mpegurl");
 	expect(await response.text()).toBe("#EXTM3U\n");
 });
 
@@ -51,7 +51,7 @@ test("extends the cast playlist request idle timeout to 255 seconds before servi
 		const response = await fetch(`http://127.0.0.1:${server.port}/playback-sessions/session-1/cast/${castLinkFor()}/playlist`);
 
 		expect(response.status).toBe(200);
-		expect(response.headers.get("Content-Type")).toBe("application/x-mpegURL");
+		expect(response.headers.get("Content-Type")).toBe("application/vnd.apple.mpegurl");
 		expect(await response.text()).toBe("#EXTM3U\n");
 		expect(timeouts.calls).toHaveLength(1);
 		expect(timeouts.calls[0]?.[1]).toBe(255);

@@ -618,7 +618,7 @@ test("an origin-less API key still authenticates", async () => {
 	expect(await response.json()).toEqual({ userId: "user-1", role: "user", hasSession: false, profileId: null });
 });
 
-test("API keys cannot select a PIN-protected profile without an unlock token", async () => {
+test("API keys cannot select a PIN-protected profile, even with an unlock cookie", async () => {
 	const [{ signProfileUnlock, profilePinFingerprint, PROFILE_UNLOCK_COOKIE }, { env }] = await Promise.all([
 		import("@/utils/profiles/profile-unlock.utils"),
 		import("@/config/env.config"),
@@ -640,13 +640,13 @@ test("API keys cannot select a PIN-protected profile without an unlock token", a
 	const locked = await probeApp().handle(new Request("http://localhost/probe", { headers: apiKeyHeaders }));
 	expect((await locked.json()).profileId).toBe(null);
 
-	const unlock = signProfileUnlock(profile.id, env.BETTER_AUTH_SECRET, profilePinFingerprint(profile.pin));
+	const unlock = signProfileUnlock(profile.id, "session-1", env.BETTER_AUTH_SECRET, profilePinFingerprint(profile.pin));
 	const unlocked = await probeApp().handle(
 		new Request("http://localhost/probe", {
 			headers: { ...apiKeyHeaders, cookie: `${PROFILE_UNLOCK_COOKIE}=${unlock}` },
 		}),
 	);
-	expect((await unlocked.json()).profileId).toBe(profile.id);
+	expect((await unlocked.json()).profileId).toBe(null);
 });
 
 function spyOnFindCached(value: ProfileRow | null) {

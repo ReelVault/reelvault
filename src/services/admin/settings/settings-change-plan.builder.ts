@@ -2,6 +2,7 @@ import type { SettingsChangePlan, SettingsChangePlanItem } from "@reelvault/sdk/
 import { SETTING_KEYS, SYSTEM_SETTINGS } from "@/config/system-settings.definitions";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { REDACTED_SETTING_VALUE, redactSettingValue } from "@/services/admin/database/backup-targets/backup-targets.validator";
+import { isRedactedUrlMarker } from "@/utils/logging/sanitize.utils";
 import {
 	assertCrossFieldSettings,
 	assertSettingAllowed,
@@ -94,6 +95,26 @@ async function planOneKey(
 				status: "secret-redacted",
 				reason: "admin.settings.secret_redacted",
 			},
+			afterValue: value,
+		};
+	}
+	if (def.redaction === "url" && typeof target === "string" && isRedactedUrlMarker(target)) {
+		if (target === before) {
+			return {
+				item: {
+					key,
+					group: def.group,
+					before,
+					after,
+					status: "secret-redacted",
+					reason: "admin.settings.secret_redacted",
+				},
+				afterValue: value,
+			};
+		}
+
+		return {
+			item: { key, group: def.group, before, after, status: "invalid", reason: "notifications.webhook_url_invalid" },
 			afterValue: value,
 		};
 	}

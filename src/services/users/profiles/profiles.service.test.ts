@@ -213,10 +213,13 @@ describe("profilesService.switch", () => {
 	test("a correct PIN opens the PIN-protected profile and returns an unlock token", async () => {
 		await seedProfile({ id: "profile-kids", userId: "user-1", name: "Kids", pin: await kidsPinHash() });
 
-		const opened = await profilesService.switch({ profileId: "profile-kids", pin: "2468" }, "user-1");
+		const opened = await profilesService.switch({ profileId: "profile-kids", pin: "2468" }, "user-1", { sessionId: "session-1" });
 
 		expect(opened).toMatchObject({ success: true, profileId: "profile-kids" });
-		expect(verifyProfileUnlock(opened.unlockToken ?? undefined, env.BETTER_AUTH_SECRET)).toMatchObject({ profileId: "profile-kids" });
+		expect(verifyProfileUnlock(opened.unlockToken ?? undefined, env.BETTER_AUTH_SECRET)).toMatchObject({
+			profileId: "profile-kids",
+			sessionId: "session-1",
+		});
 	});
 
 	test("parallel wrong PIN attempts spend the budget before verifying so no more than ten reach the hash check", async () => {
@@ -241,12 +244,14 @@ describe("profilesService.switch", () => {
 	test("a successful switch upgrades a legacy plaintext PIN to a hash and binds the unlock token to it", async () => {
 		await seedProfile({ id: "profile-kids", userId: "user-1", name: "Kids", pin: "1234" });
 
-		const opened = await profilesService.switch({ profileId: "profile-kids", pin: "1234" }, "user-1");
+		const opened = await profilesService.switch({ profileId: "profile-kids", pin: "1234" }, "user-1", { sessionId: "session-1" });
 		const stored = await storedProfile("profile-kids");
 
 		expect(stored?.pin?.startsWith("$argon2id$")).toBe(true);
 		expect(await verifyProfilePin(stored?.pin ?? "", "1234")).toBe(true);
-		expect(isProfileUnlocked({ id: "profile-kids", pin: stored?.pin }, opened.unlockToken ?? undefined, env.BETTER_AUTH_SECRET)).toBe(true);
+		expect(
+			isProfileUnlocked({ id: "profile-kids", pin: stored?.pin }, opened.unlockToken ?? undefined, env.BETTER_AUTH_SECRET, "session-1"),
+		).toBe(true);
 	});
 
 	test("reports a malformed stored PIN hash as an internal failure instead of a wrong PIN", async () => {
@@ -309,20 +314,27 @@ describe("profilesService.switch locked-profile guard", () => {
 		await seedProfile({ id: "profile-kids", userId: "user-1", name: "Kids", policyId: "policy-kids", pin: await kidsPinHash() });
 		await seedProfile({ id: "profile-adult", userId: "user-1", name: "Adult", pin: await hashProfilePin("1234") });
 
-		const opened = await profilesService.switch({ profileId: "profile-adult", pin: "1234" }, "user-1", { activeProfileId: "profile-kids" });
+		const opened = await profilesService.switch({ profileId: "profile-adult", pin: "1234" }, "user-1", {
+			activeProfileId: "profile-kids",
+			sessionId: "session-1",
+		});
 
 		expect(opened).toMatchObject({ success: true, profileId: "profile-adult" });
-		expect(verifyProfileUnlock(opened.unlockToken ?? undefined, env.BETTER_AUTH_SECRET)).toMatchObject({ profileId: "profile-adult" });
+		expect(verifyProfileUnlock(opened.unlockToken ?? undefined, env.BETTER_AUTH_SECRET)).toMatchObject({
+			profileId: "profile-adult",
+			sessionId: "session-1",
+		});
 	});
 
 	test("leaves a kids profile with a proof already issued for the target", async () => {
 		await seedProfile({ id: "profile-kids", userId: "user-1", name: "Kids", policyId: "policy-kids", pin: await kidsPinHash() });
 		await seedProfile({ id: "profile-adult", userId: "user-1", name: "Adult", pin: await hashProfilePin("1234") });
-		const earlierUnlock = await profilesService.switch({ profileId: "profile-adult", pin: "1234" }, "user-1");
+		const earlierUnlock = await profilesService.switch({ profileId: "profile-adult", pin: "1234" }, "user-1", { sessionId: "session-1" });
 
 		const opened = await profilesService.switch({ profileId: "profile-adult" }, "user-1", {
 			activeProfileId: "profile-kids",
 			unlockToken: earlierUnlock.unlockToken ?? undefined,
+			sessionId: "session-1",
 		});
 
 		expect(opened.success).toBe(true);
@@ -375,6 +387,22 @@ describe("profilesService.switch locked-profile guard", () => {
 		});
 
 		expect(opened).toMatchObject({ success: true, profileId: "profile-adult" });
+	});
+});
+
+describe("profilesService.switch unlock token session binding", () => {
+	test("refuses a proof issued for another session", async () => {
+		await seedProfile({ id: "profile-kids", userId: "user-1", name: "Kids", policyId: "policy-kids", pin: await kidsPinHash() });
+		await seedProfile({ id: "profile-adult", userId: "user-1", name: "Adult", pin: await hashProfilePin("1234") });
+		const earlierUnlock = await profilesService.switch({ profileId: "profile-adult", pin: "1234" }, "user-1", { sessionId: "session-1" });
+
+		await expect(
+			profilesService.switch({ profileId: "profile-adult" }, "user-1", {
+				activeProfileId: "profile-kids",
+				unlockToken: earlierUnlock.unlockToken ?? undefined,
+				sessionId: "session-2",
+			}),
+		).rejects.toMatchObject({ category: "forbidden", code: "profile.switch_locked" });
 	});
 });
 

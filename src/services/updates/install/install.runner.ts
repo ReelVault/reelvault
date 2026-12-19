@@ -2,9 +2,10 @@ import type { AdminUpdateRelease } from "@reelvault/sdk/common";
 import { downloadArchive } from "@/plugins/catalog/plugin-package/download.fetcher";
 import { databaseBackupService } from "@/services/admin/database/database-backup.service";
 import { databaseMaintenanceService } from "@/services/admin/database/database-maintenance.service";
-import { PENDING_DIR, STAGING_DIR, type UpdateComponent } from "@/services/updates/update-environment.utils";
+import { isPreviousVersionPresent, PENDING_DIR, STAGING_DIR, type UpdateComponent } from "@/services/updates/update-environment.utils";
 import { updateHistoryService } from "@/services/updates/update-history.service";
 import { checksumForFile } from "@/services/updates/update-release.utils";
+import { readPreviousMetadata } from "@/services/updates/update-swap.utils";
 import { detachCatching } from "@/utils/async/promise.utils";
 import { MIB } from "@/utils/bytes/bytes.utils";
 import { assertChecksumMatches } from "@/utils/crypto/crypto.utils";
@@ -173,10 +174,25 @@ export interface PreUpdateCheckResult {
  * linked to the history run as soon as it exists; the note names the copy on the job until the
  * restarted server takes over.
  */
+function linkedPreviousBackupFileNames(root: string): string[] {
+	const names: string[] = [];
+	for (const component of ["server", "web"] as const) {
+		if (!isPreviousVersionPresent(component, root)) continue;
+
+		const linked = readPreviousMetadata(root, component).backupFileName;
+		if (linked) names.push(linked);
+	}
+
+	return names;
+}
+
 export async function preUpdateCheck(state: UpdateInstallState, historyId: string | null = null): Promise<PreUpdateCheckResult> {
 	setJob(state, "verifying", 70, "database backup");
+	// A rotation during this backup must not delete the backup linked to the rollback point
+	// still available until the swap replaces it.
+	const protectedFileNames = linkedPreviousBackupFileNames(state.root);
 	// awaits: sequential — the backup exists before it is linked and the integrity check runs
-	const backup = await databaseBackupService.createBackup();
+	const backup = await databaseBackupService.createBackup({ protectedFileNames });
 	await updateHistoryService.recordBackup(historyId, backup.fileName);
 	const integrity = await databaseMaintenanceService.checkIntegrity();
 	if (!integrity.ok) {

@@ -5,6 +5,7 @@ import { headersFromRecord } from "@/api/utils/http-response.utils";
 import { env } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
 import { normalizeAcceptEncoding } from "@/utils/http/compression.utils";
+import { isSecureRequest } from "@/utils/http/cookie-scheme.utils";
 import { requestIdentityKey } from "@/utils/http/http.utils";
 import { isRecord } from "@/utils/types/type.utils";
 import { responseStatus } from "./request-logger.middleware";
@@ -254,7 +255,10 @@ export const requestDedupMiddleware = new Elysia({ name: "RequestDedup" })
 				}
 
 				// GET and HEAD share a route but not a response contract — keep them apart.
-				const composed = `${requestIdentityKey(context.request, { includeMethod: true })}${KEY_SEPARATOR}${representationKey(context.request)}`;
+				// Scheme is part of the key: a secure leader may set HSTS, which must
+				// never be replayed to a follower that arrived over plain HTTP.
+				const scheme = isSecureRequest(context.request) ? "secure" : "plain";
+				const composed = `${requestIdentityKey(context.request, { includeMethod: true })}${KEY_SEPARATOR}${scheme}${KEY_SEPARATOR}${representationKey(context.request)}`;
 				// Raw keys win the A/B benchmark at realistic lengths and make
 				// collisions impossible; oversized keys hash instead so a bounded
 				// in-flight map can't be amplified into a memory sink.

@@ -158,7 +158,14 @@ export const serverConstants = {
 		brotliLgwin: 18,
 		gzipLevel: 1,
 		minSizeBytes: KIB,
-		types: ["text/*", "application/json", "application/javascript", "application/xml", "application/x-mpegURL"],
+		types: [
+			"text/*",
+			"application/json",
+			"application/javascript",
+			"application/xml",
+			"application/vnd.apple.mpegurl",
+			"application/x-mpegURL",
+		],
 		excludeTypes: ["image/*", "video/*", "audio/*", "application/octet-stream"],
 	},
 	requestDedup: {

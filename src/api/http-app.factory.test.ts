@@ -58,6 +58,14 @@ describe("cross-origin preflight", () => {
 		expect(fromArray.headers.get("access-control-allow-methods")).toBe("GET, POST, PUT, DELETE, PATCH, OPTIONS");
 	});
 
+	test("exposes Content-Disposition to trusted cross-origin readers", async () => {
+		const response = await createHttpApp().handle(
+			new Request("http://localhost:3030/v1/server", { headers: { origin: "http://localhost:5173" } }),
+		);
+
+		expect(response.headers.get("access-control-expose-headers")?.split(", ")).toContain("Content-Disposition");
+	});
+
 	test("allows credentials on a response from a trusted origin", async () => {
 		const response = await createHttpApp().handle(
 			new Request("http://localhost:3030/v1/server", { headers: { origin: "http://localhost:5173" } }),

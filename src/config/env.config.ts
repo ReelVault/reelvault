@@ -298,7 +298,12 @@ const envSchema = Type.Object({
 	REELVAULT_BENCH_QUERY_TRACE_FILE: optional(Type.String({ minLength: 1 })),
 
 	ROOT_DIR: Type.String({ minLength: 1, default: DEFAULT_ROOT_DIR }),
-	DB_FILE_NAME: Type.String({ minLength: 1, default: "reelvault.sqlite" }),
+	// A file name inside ROOT_DIR, never a path: no separator, NUL, or dot-segment may escape it.
+	DB_FILE_NAME: Type.String({
+		minLength: 1,
+		pattern: String.raw`^(?!\.{1,2}$)[^/\\\u0000]+$`,
+		default: "reelvault.sqlite",
+	}),
 	// Directory with the built web UI (SPA). When unset, `./web` next to the
 	// working directory is used if present; without either the server stays API-only.
 	APP_WEB_DIST: optional(Type.String()),

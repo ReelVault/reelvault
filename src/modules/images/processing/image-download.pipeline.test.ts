@@ -49,6 +49,7 @@ interface PipelineConfig {
 	writeSucceeds?: boolean | undefined;
 	sourceSize?: number | undefined;
 	sourceIsFile?: boolean | undefined;
+	libraryFileConfined?: boolean | undefined;
 }
 
 interface PipelineSpies {
@@ -128,6 +129,7 @@ function createPipeline(config: PipelineConfig = {}): { pipeline: ImageDownloadP
 
 			return Promise.resolve();
 		},
+		resolveLibraryFilePath: (path) => Promise.resolve(config.libraryFileConfined === false ? undefined : path),
 	});
 
 	return { pipeline, spies };
@@ -148,6 +150,7 @@ function createRealPipeline(root: string): ImageDownloadPipeline {
 		imageTmpPath: () => join(root, ".tmp"),
 		imagesRoot: () => root,
 		recordManifest: () => Promise.resolve(),
+		resolveLibraryFilePath: (path) => Promise.resolve(path),
 	});
 }
 
@@ -302,6 +305,17 @@ describe("ImageDownloadPipeline local artwork", () => {
 			localPath: STABLE_PATH,
 			stableKey: STABLE_KEY,
 		});
+	});
+
+	test("prepareLocalArtwork refuses a source outside the library roots before reading it", async () => {
+		const { pipeline, spies } = createPipeline({ libraryFileConfined: false });
+
+		await expect(pipeline.prepareLocalArtwork("/etc/passwd", TARGET, "poster", "poster")).rejects.toMatchObject({
+			category: "not_found",
+			code: "images.local_source_missing",
+		});
+		expect(spies.optimizedInputs).toEqual([]);
+		expect(spies.metadataPaths).toEqual([]);
 	});
 
 	test("prepareLocalArtwork refuses an oversized local file before opening it", async () => {

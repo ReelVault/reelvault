@@ -72,6 +72,10 @@ export async function selectUsers(client: TestClient) {
 	return await client.select().from(schema.users);
 }
 
+export async function deleteUser(client: TestClient, userId: string): Promise<void> {
+	await client.delete(schema.users).where(eq(schema.users.id, userId));
+}
+
 export async function selectProfiles(client: TestClient) {
 	return await client.select().from(schema.profiles);
 }

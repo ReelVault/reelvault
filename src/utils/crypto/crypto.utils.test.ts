@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { password } from "bun";
+import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { assertChecksumMatches, hashProfilePin, secretFingerprint, secureRandomInt, verifyProfilePin } from "./crypto.utils";
 
 describe("profile pin utils", () => {
@@ -23,6 +25,34 @@ describe("profile pin utils", () => {
 	test("treats a legacy pin that starts with a dollar sign as plaintext, not as a broken hash", async () => {
 		expect(await verifyProfilePin("$ab1", "$ab1")).toBe(true);
 		expect(await verifyProfilePin("$ab1", "$ab2")).toBe(false);
+	});
+
+	test("caps concurrent argon2 verifications so a request flood cannot allocate unbounded memory", async () => {
+		let active = 0;
+		let peak = 0;
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const verify = stubMethod(password, "verify", async () => {
+			active++;
+			peak = Math.max(peak, active);
+			await gate;
+			active--;
+
+			return true;
+		});
+		try {
+			const pending = Array.from({ length: 5 }, () => verifyProfilePin("$argon2id$stored", "1234"));
+			await Promise.resolve();
+			await Promise.resolve();
+			expect(peak).toBe(2);
+			release();
+			expect(await Promise.all(pending)).toEqual([true, true, true, true, true]);
+			expect(peak).toBe(2);
+		} finally {
+			verify.restore();
+		}
 	});
 
 	test("reports a malformed stored hash as an internal failure instead of a wrong PIN", async () => {

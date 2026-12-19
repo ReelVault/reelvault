@@ -83,7 +83,7 @@ export async function issueSession(
 		cookies.push(serializeCookie("current_profile_id", profileId, cookieAttrs));
 		// Quick-connect is authorized from an already-authenticated device, so the
 		// paired device starts with the profile unlocked (same as a manual switch).
-		const unlock = encodeURIComponent(signProfileUnlock(profileId, env.BETTER_AUTH_SECRET, profilePinFingerprint(profilePin)));
+		const unlock = encodeURIComponent(signProfileUnlock(profileId, session.id, env.BETTER_AUTH_SECRET, profilePinFingerprint(profilePin)));
 		cookies.push(serializeCookie(PROFILE_UNLOCK_COOKIE, unlock, { ...cookieAttrs, maxAge: PROFILE_UNLOCK_TTL_SECONDS }));
 	}
 

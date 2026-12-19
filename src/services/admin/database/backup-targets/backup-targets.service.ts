@@ -1,10 +1,11 @@
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { cachedBackupManifestInspection } from "@/services/admin/database/backup-manifest.utils";
+import { timeoutSignal } from "@/utils/async/cancellation.utils";
 import { cataloguedErrorCode, errorCodeOf, isMissingFile } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { getTargetStatus, pruneTargetStatuses, recordTargetFailure, recordTargetSuccess } from "./backup-targets.store";
 import type { BackupReplication, BackupTarget, BackupTargetView, ReplicableBackup, TargetResult } from "./backup-targets.types";
-import { targetError } from "./backup-targets.utils";
+import { replicationTimeoutMs, targetError } from "./backup-targets.utils";
 import { BACKUP_TARGETS_SETTING_KEY, parseBackupTargets, redactBackupTarget } from "./backup-targets.validator";
 import { applyLocalRetention, testLocal, uploadLocal } from "./local-target.adapter";
 import { applyS3Retention, testS3, uploadS3 } from "./s3-target.adapter";
@@ -45,17 +46,20 @@ async function replicateToTarget(target: BackupTarget, replication: BackupReplic
 		await applyLocalRetention(target, replication.fileName);
 		return;
 	}
+	// A remote replica moves the database twice (upload + verification), so a
+	// size-scaled deadline keeps a stalled endpoint from hanging the backup worker forever.
+	const boundedSignal = timeoutSignal(replicationTimeoutMs(replication.manifest.sizeBytes * 2), signal);
 
 	if (target.type === "s3") {
 		// awaits: sequential — retention must see the objects just uploaded
-		await uploadS3(target, replication, signal);
-		await applyS3Retention(target, signal, replication.fileName);
+		await uploadS3(target, replication, boundedSignal);
+		await applyS3Retention(target, boundedSignal, replication.fileName);
 		return;
 	}
 
 	// awaits: sequential — retention must see the copy just uploaded
-	await uploadSftp(target, replication, signal);
-	await applySftpRetention(target, signal, replication.fileName);
+	await uploadSftp(target, replication, boundedSignal);
+	await applySftpRetention(target, boundedSignal, replication.fileName);
 }
 
 async function testTarget(target: BackupTarget, signal: AbortSignal): Promise<void> {

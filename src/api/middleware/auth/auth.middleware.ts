@@ -91,10 +91,7 @@ export const authMiddleware = new Elysia({ name: "AuthMiddleware" })
 			const apiKeyHeader = request.headers.get("x-api-key");
 			if (apiKeyHeader?.startsWith("rv_")) {
 				const cookies = extractAuthCookiesForRequest(request);
-				return rememberResolvedSession(
-					request,
-					await sessionResolver.fromApiKey(request, apiKeyHeader, cookies.currentProfileId, cookies.profileUnlock),
-				);
+				return rememberResolvedSession(request, await sessionResolver.fromApiKey(request, apiKeyHeader, cookies.currentProfileId));
 			}
 
 			if (!sessionResolver.hasCredentials(request.headers)) {

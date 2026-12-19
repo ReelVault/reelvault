@@ -148,6 +148,44 @@ interface ErrorResponseOptions {
 	set: SecurityHeaderSet;
 }
 
+const MAX_ERROR_DETAILS_DEPTH = 8;
+
+/**
+ * Keeps only JSON-safe data in an error envelope: primitives, arrays and plain
+ * records, bounded in depth. Functions, symbols, bigints, non-finite numbers and
+ * non-plain objects never reach the response.
+ */
+function jsonSafeDetail(value: unknown, depth: number): { ok: boolean; value?: unknown } {
+	if (value === null || typeof value === "string" || typeof value === "boolean") return { ok: true, value };
+	if (typeof value === "number") return Number.isFinite(value) ? { ok: true, value } : { ok: false };
+	if (depth >= MAX_ERROR_DETAILS_DEPTH || typeof value !== "object") return { ok: false };
+	if (Array.isArray(value)) {
+		return {
+			ok: true,
+			value: value.map((item) => {
+				const projected = jsonSafeDetail(item, depth + 1);
+
+				return projected.ok ? projected.value : null;
+			}),
+		};
+	}
+	if (!isRecord(value)) return { ok: false };
+	if (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) return { ok: false };
+	const record: Record<string, unknown> = {};
+	for (const [key, entry] of Object.entries(value)) {
+		const projected = jsonSafeDetail(entry, depth + 1);
+		if (projected.ok) record[key] = projected.value;
+	}
+
+	return { ok: true, value: record };
+}
+
+function projectErrorDetails(details: unknown): unknown {
+	const projected = jsonSafeDetail(details, 0);
+
+	return projected.ok ? projected.value : undefined;
+}
+
 /** The standard error envelope — every branch answers with the same shape. */
 function errorResponse(options: ErrorResponseOptions): ApiErrorResponse {
 	// `onError` bypasses onAfterHandle, so the error response must apply the
@@ -167,7 +205,8 @@ function errorResponse(options: ErrorResponseOptions): ApiErrorResponse {
 	};
 	if (problem.errors) response.errors = problem.errors;
 	if (params) response.params = params;
-	if (details !== undefined) response.details = details;
+	const safeDetails = details === undefined ? undefined : projectErrorDetails(details);
+	if (safeDetails !== undefined) response.details = safeDetails;
 	if (requestId) response.requestId = requestId;
 
 	return response;

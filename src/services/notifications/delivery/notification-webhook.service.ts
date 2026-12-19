@@ -9,6 +9,7 @@ import { createHmac } from "@/utils/crypto/crypto.utils";
 import { decryptSecret, encryptSecret } from "@/utils/crypto/secret-crypto.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { guardedFetch } from "@/utils/http/url-guard.utils";
+import { isRedactedUrlMarker, redactUrlSecret } from "@/utils/logging/sanitize.utils";
 
 const WEBHOOK_TIMEOUT_MS = 10_000;
 const MAX_ROUTED_TYPES = 64;
@@ -62,11 +63,11 @@ const memoizedWebhookConfig = revisionMemo((): MemoizedWebhookConfig => {
 	};
 });
 
-/** The secret is never returned; only whether one is configured. */
+/** The URL path and the secret are never returned; only whether a secret is configured. */
 export function getWebhookConfig(): WebhookConfigView {
 	const config = memoizedWebhookConfig();
 	return {
-		url: config.url,
+		url: redactUrlSecret(config.url),
 		types: [...config.types],
 		hasSecret: config.encryptedSecret.length > 0,
 	};
@@ -93,7 +94,15 @@ export async function setWebhookConfig(
 	context?: AdminAuditContext,
 ): Promise<WebhookConfigView> {
 	const url = input.url.trim();
-	if (url.length > 0) {
+	const storedUrl = systemSettingsStore.get(WEBHOOK_URL_KEY);
+	const keepStoredUrl = url.length > 0 && isRedactedUrlMarker(url) && url === redactUrlSecret(storedUrl);
+	if (url.length > 0 && !keepStoredUrl) {
+		if (isRedactedUrlMarker(url)) {
+			throw new DomainError("validation", "Notification webhook URL is invalid", {
+				code: "notifications.webhook_url_invalid",
+				params: { reason: "redacted_marker" },
+			});
+		}
 		let parsed: URL;
 		try {
 			parsed = new URL(url);
@@ -110,9 +119,9 @@ export async function setWebhookConfig(
 
 	const types = [...new Set(input.types.map((type) => type.trim()).filter((type) => type.length > 0))].slice(0, MAX_ROUTED_TYPES);
 	const updates: Record<string, string> = {
-		[WEBHOOK_URL_KEY]: url,
 		[WEBHOOK_TYPES_KEY]: types.join(","),
 	};
+	if (!keepStoredUrl) updates[WEBHOOK_URL_KEY] = url;
 	if (input.secret !== undefined) {
 		if (input.secret.length > 0) {
 			updates[WEBHOOK_SECRET_KEY] = encryptSecret(input.secret, env.BETTER_AUTH_SECRET, { context: WEBHOOK_SECRET_CONTEXT });

@@ -136,7 +136,7 @@ test("extends the playlist request idle timeout to 255 seconds before serving it
 		});
 
 		expect(response.status).toBe(200);
-		expect(response.headers.get("Content-Type")).toBe("application/x-mpegURL");
+		expect(response.headers.get("Content-Type")).toBe("application/vnd.apple.mpegurl");
 		expect(await response.text()).toBe("#EXTM3U\n");
 		expect(timeouts.calls).toHaveLength(1);
 		expect(timeouts.calls[0]?.[1]).toBe(255);

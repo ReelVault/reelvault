@@ -157,4 +157,34 @@ UPDATE `people` SET `provider_name` = `pr`.`name`, `provider_external_id` = `pr`
 DELETE FROM `providers` WHERE `entity_type` = 'person';--> statement-breakpoint
 DROP TABLE `person_providers`;--> statement-breakpoint
 ALTER TABLE `user_ratings` DROP COLUMN `rating_value`;--> statement-breakpoint
-ALTER TABLE `update_history` ADD `backup_file_name` text;
+ALTER TABLE `update_history` ADD `backup_file_name` text;--> statement-breakpoint
+PRAGMA foreign_keys=OFF;--> statement-breakpoint
+CREATE TABLE `__new_admin_audit_logs` (
+	`id` text PRIMARY KEY,
+	`actor_user_id` text,
+	`actor_email` text,
+	`actor_name` text,
+	`action` text NOT NULL,
+	`resource_type` text NOT NULL,
+	`resource_id` text,
+	`resource_name` text,
+	`summary` text,
+	`before_json` text,
+	`after_json` text,
+	`request_id` text,
+	`ip_address` text,
+	`user_agent` text,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL
+);
+--> statement-breakpoint
+INSERT INTO `__new_admin_audit_logs`(`id`, `actor_user_id`, `action`, `resource_type`, `resource_id`, `resource_name`, `summary`, `before_json`, `after_json`, `request_id`, `ip_address`, `user_agent`, `created_at`, `updated_at`) SELECT `id`, `actor_user_id`, `action`, `resource_type`, `resource_id`, `resource_name`, `summary`, `before_json`, `after_json`, `request_id`, `ip_address`, `user_agent`, `created_at`, `updated_at` FROM `admin_audit_logs`;--> statement-breakpoint
+DROP TABLE `admin_audit_logs`;--> statement-breakpoint
+ALTER TABLE `__new_admin_audit_logs` RENAME TO `admin_audit_logs`;--> statement-breakpoint
+PRAGMA foreign_keys=ON;--> statement-breakpoint
+CREATE INDEX `admin_audit_actor_created_idx` ON `admin_audit_logs` (`actor_user_id`,`created_at`);--> statement-breakpoint
+CREATE INDEX `admin_audit_action_created_idx` ON `admin_audit_logs` (`action`,`created_at`);--> statement-breakpoint
+CREATE INDEX `admin_audit_resource_created_idx` ON `admin_audit_logs` (`resource_type`,`resource_id`,`created_at`);--> statement-breakpoint
+CREATE INDEX `admin_audit_created_id_idx` ON `admin_audit_logs` (`created_at`,`id`);--> statement-breakpoint
+CREATE INDEX `admin_audit_request_idx` ON `admin_audit_logs` (`request_id`);--> statement-breakpoint
+CREATE INDEX `admin_audit_ip_idx` ON `admin_audit_logs` (`ip_address`);

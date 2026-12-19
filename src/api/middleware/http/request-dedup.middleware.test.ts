@@ -95,6 +95,32 @@ test("concurrent GETs with the same URL and credentials share one execution and 
 	expect(calls).toBe(1);
 });
 
+test("does not replay an HTTPS leader's HSTS header to a concurrent plain-HTTP follower", async () => {
+	const release = gate();
+	let calls = 0;
+	const app = new Elysia().use(requestDedupMiddleware).get(
+		"/hsts",
+		async ({ request, set }) => {
+			calls++;
+			if (new URL(request.url).protocol === "https:") set.headers["strict-transport-security"] = "max-age=31536000";
+			await release.promise;
+
+			return "ok";
+		},
+		{ deduplicate: {} },
+	);
+
+	const secure = app.handle(new Request("https://localhost/hsts"));
+	const plain = app.handle(new Request("http://localhost/hsts"));
+	await settle();
+	release.open();
+
+	const [secureResponse, plainResponse] = await Promise.all([secure, plain]);
+	expect(calls).toBe(2);
+	expect(secureResponse.headers.get("strict-transport-security")).toBe("max-age=31536000");
+	expect(plainResponse.headers.get("strict-transport-security")).toBeNull();
+});
+
 test("does not share a response between different URLs", async () => {
 	const release = gate();
 	let calls = 0;

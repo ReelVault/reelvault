@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { newestVerifiedHint } from "./backup-targets.utils";
+import { newestVerifiedHint, replicationTimeoutMs } from "./backup-targets.utils";
 
 const NEWEST = "reelvault_backup_2026-11-29_00-00-00-000.sqlite";
 const OLDER = "reelvault_backup_2026-11-28_00-00-00-000.sqlite";
@@ -24,4 +24,10 @@ test("does not trust any hint for an empty listing", () => {
 
 test("does not trust anything without a verified hint", () => {
 	expect(newestVerifiedHint(NEWEST_FIRST, null)).toBeNull();
+});
+
+test("scales a remote replication timeout by payload size over a 128 KiB/s floor", () => {
+	expect(replicationTimeoutMs(0)).toBe(30_000);
+	expect(replicationTimeoutMs(128 * 1024)).toBe(31_000);
+	expect(replicationTimeoutMs(128 * 1024 * 1024)).toBe(30_000 + 1024 * 1000);
 });

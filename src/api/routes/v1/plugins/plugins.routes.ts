@@ -130,8 +130,6 @@ export const pluginsRoutes = new Elysia({ prefix: "/plugins", tags: ["Plugins"] 
 type SuccessfulPluginRouteResult = Extract<PluginRouteDispatchResult, { type: "success" }>;
 
 async function handlePluginRouteDispatch({ params, request, set, user, profile, profileLocked, apiKey }: PluginRouteContext) {
-	// Read once here, after auth and this route's budget: the route parses no body.
-	const rawBody = await readRawBody(request, serverConfig.plugins.runtime.maxRouteBodyBytes);
 	const headersObj: Record<string, string> = {};
 	for (const [key, value] of request.headers.entries()) {
 		const name = key.toLowerCase();
@@ -150,8 +148,12 @@ async function handlePluginRouteDispatch({ params, request, set, user, profile, 
 		path: params["*"] === undefined ? "/" : `/${params["*"]}`,
 		query: Object.fromEntries(getSearchParams(request.url)),
 		headers: headersObj,
-		body: requestJsonBody(request.headers.get("content-type"), rawBody),
-		rawBody,
+		// Deferred into the dispatcher: an unknown route or refused caller never reads the body.
+		readBody: async () => {
+			const rawBody = await readRawBody(request, serverConfig.plugins.runtime.maxRouteBodyBytes);
+
+			return { body: requestJsonBody(request.headers.get("content-type"), rawBody), rawBody };
+		},
 		user: {
 			id: user?.id ?? "",
 			role: user?.role ?? "user",

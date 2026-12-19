@@ -169,3 +169,27 @@ describe("DatabaseRestoreService.restore", () => {
 		expect(existsSync(`${dbPath}.restore`)).toBe(false);
 	});
 });
+
+describe("DatabaseRestoreService concurrent restore guard", () => {
+	test("refuses a second restore while one is already in progress", async () => {
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		stubs.push(
+			stubMethod(databaseBackupService, "findBackupFile", async () => {
+				await gate;
+				throw new Error("stopped after entering validation");
+			}),
+		);
+		const service = new DatabaseRestoreService(() => 0);
+
+		const first = service.restore("nightly.sqlite", "/root", "reelvault.sqlite", "/cwd");
+		await expect(service.restore("nightly.sqlite", "/root", "reelvault.sqlite", "/cwd")).rejects.toMatchObject({
+			category: "conflict",
+			code: "conflict",
+		});
+		release();
+		await expect(first).rejects.toBeInstanceOf(Error);
+	});
+});

@@ -11,7 +11,7 @@ import type { MethodStub } from "../../../../../tests/helpers/method-stub.helper
 import { insertProfilePolicies, insertSessions } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 
-const UNLOCK_TOKEN_FORMAT = /^profile-3\.\d+\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+$/;
+const UNLOCK_TOKEN_FORMAT = /^profile-3\.\d+\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 const CLEARED_UNLOCK_COOKIE = /^profile_unlock=;.*Max-Age=0/;
 
 const { profilesRoutes, meSessionRoutes, profileReferenceRoutes } = await import("./profiles.routes");

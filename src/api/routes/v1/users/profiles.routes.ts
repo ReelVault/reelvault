@@ -33,6 +33,7 @@ import { parseMetadataIncludes } from "@/services/catalog/metadata/records/metad
 import { profilesService } from "@/services/users/profiles/profiles.service";
 import { getCookieDomainFromOrigin } from "@/utils/http/cookie-domain.utils";
 import { isSecureRequest } from "@/utils/http/cookie-scheme.utils";
+import { PROFILE_UNLOCK_TTL_SECONDS } from "@/utils/profiles/profile-unlock.utils";
 
 /** Attributes shared by the profile selection cookie and the PIN unlock cookie. */
 function profileCookieOptions(secure: boolean, domain: string | undefined, maxAge: number) {
@@ -264,7 +265,7 @@ export const meSessionRoutes = new Elysia({ prefix: "/me/sessions", tags: ["Prof
 			const secure = isSecureRequest(request);
 			current_profile_id?.set({ value: body.profileId, ...profileCookieOptions(secure, cookieDomain, 7 * 86400) });
 			if (results.unlockToken) {
-				profile_unlock?.set({ value: results.unlockToken, ...profileCookieOptions(secure, cookieDomain, 12 * 60 * 60) });
+				profile_unlock?.set({ value: results.unlockToken, ...profileCookieOptions(secure, cookieDomain, PROFILE_UNLOCK_TTL_SECONDS) });
 			} else {
 				profile_unlock?.set({ value: "", ...profileCookieOptions(secure, cookieDomain, 0) });
 			}

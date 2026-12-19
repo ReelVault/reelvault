@@ -8,6 +8,7 @@ import {
 	type AdminAuditRepository,
 	adminAuditRepository,
 } from "@/repositories/admin/admin-audit.repository";
+import { usersRepository } from "@/repositories/users/users.repository";
 import { detachCatching } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { getStampedClientIp } from "@/utils/http/client-ip.utils";
@@ -83,7 +84,15 @@ export const adminAuditService = {
 	logger: createLogger("AdminAuditService"),
 
 	async record(record: AdminAuditRecord): Promise<void> {
-		await adminAuditRepository.insert(toAuditInsert(record));
+		const insert = toAuditInsert(record);
+		if (insert.actorUserId) {
+			const actor = await usersRepository.findById(insert.actorUserId);
+			if (actor) {
+				insert.actorEmail = actor.email;
+				insert.actorName = actor.name;
+			}
+		}
+		await adminAuditRepository.insert(insert);
 	},
 
 	/** Activity per administrator for the filters, busiest first; `limit` caps how many administrators are listed. */

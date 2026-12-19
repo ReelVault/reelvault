@@ -30,6 +30,10 @@ const HEALTH_LOAD_TIMEOUT_MS = 5_000;
 
 /** The volume figures the disk subsystem is computed from. */
 type DiskStats = Awaited<ReturnType<typeof statfsWithTimeout>>;
+interface DiskReading {
+	usedPercent: number;
+	status: SubsystemStatus;
+}
 /** Reads the volume figures of a path; injectable so a hanging mount can be reproduced in a test. */
 type DiskStatsReader = (path: string) => Promise<DiskStats>;
 
@@ -47,6 +51,7 @@ const UNAVAILABLE_MESSAGES = {
 	disk: "Disk status is unavailable",
 	memory: "Memory status is unavailable",
 } as const;
+const READ_ONLY_DATABASE_MESSAGE = "Database is read-only";
 
 interface ResourceThresholds {
 	warningPercent: number;
@@ -162,7 +167,10 @@ export class HealthService {
 		try {
 			// Synchronous by nature (SQLite), but the probe connection bounds the
 			// lock wait, so a locked database fails fast instead of freezing health.
-			databaseFactory.ping();
+			const probe = databaseFactory.ping();
+			if (probe === "read_only") {
+				return { name: "database", status: "degraded", message: READ_ONLY_DATABASE_MESSAGE };
+			}
 
 			return { name: "database", status: "healthy" };
 		} catch (error) {
@@ -179,27 +187,53 @@ export class HealthService {
 		return { name: "ffmpeg", status: "healthy" };
 	}
 
-	private async checkDisk(): Promise<SubsystemStatus> {
-		const snapshot = resourceAllocator.getCurrentSnapshot();
-		if (snapshot) {
-			const freeGb = Math.max(0, snapshot.disk.totalGb - snapshot.disk.usedGb);
+	private async readDiskPath(path: string): Promise<DiskReading> {
+		// Bounded here as well as inside the reader, so the probe answers (disk
+		// unavailable) within the deadline even if the reading itself never settles.
+		const stats = await withTimeout(this.readDiskStats(path), DISK_STATFS_TIMEOUT_MS, `statfs ${path}`);
+		const totalGb = (stats.blocks * stats.bsize) / (1024 * MIB);
+		const freeGb = (stats.bavail * stats.bsize) / (1024 * MIB);
+		const usedPercent = Math.round(((totalGb - freeGb) / totalGb) * 100);
 
-			return resourceStatusFromUsage("disk", snapshot.disk.percent, `${freeGb.toFixed(1)} GB free`, resourceThresholds("disk"));
+		return {
+			usedPercent,
+			status: resourceStatusFromUsage("disk", usedPercent, `${freeGb.toFixed(1)} GB free`, resourceThresholds("disk")),
+		};
+	}
+
+	private worseDiskReading(left: DiskReading, right: DiskReading): DiskReading {
+		const rank = { healthy: 0, degraded: 1, unavailable: 2 } as const;
+		if (rank[right.status.status] !== rank[left.status.status]) {
+			return rank[right.status.status] > rank[left.status.status] ? right : left;
 		}
 
-		try {
-			// Bounded here as well as inside the reader, so the probe answers (disk
-			// unavailable) within the deadline even if the reading itself never settles.
-			const stats = await withTimeout(
-				this.readDiskStats(serverConfig.paths.transcodes),
-				DISK_STATFS_TIMEOUT_MS,
-				`statfs ${serverConfig.paths.transcodes}`,
-			);
-			const totalGb = (stats.blocks * stats.bsize) / (1024 * MIB);
-			const freeGb = (stats.bavail * stats.bsize) / (1024 * MIB);
-			const usedPercent = Math.round(((totalGb - freeGb) / totalGb) * 100);
+		return right.usedPercent > left.usedPercent ? right : left;
+	}
 
-			return resourceStatusFromUsage("disk", usedPercent, `${freeGb.toFixed(1)} GB free`, resourceThresholds("disk"));
+	private async checkDisk(): Promise<SubsystemStatus> {
+		const snapshot = resourceAllocator.getCurrentSnapshot();
+		const dataPath = env.ROOT_DIR;
+		const transcodePath = serverConfig.paths.transcodes;
+		try {
+			let transcodeReading: DiskReading;
+			if (snapshot) {
+				transcodeReading = {
+					usedPercent: snapshot.disk.percent,
+					status: resourceStatusFromUsage(
+						"disk",
+						snapshot.disk.percent,
+						`${Math.max(0, snapshot.disk.totalGb - snapshot.disk.usedGb).toFixed(1)} GB free`,
+						resourceThresholds("disk"),
+					),
+				};
+			} else {
+				transcodeReading = await this.readDiskPath(transcodePath);
+			}
+			if (dataPath === transcodePath) return transcodeReading.status;
+
+			const dataReading = await this.readDiskPath(dataPath);
+
+			return this.worseDiskReading(transcodeReading, dataReading).status;
 		} catch (error) {
 			return this.unavailable("disk", error);
 		}

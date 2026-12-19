@@ -65,7 +65,7 @@ jobs:
               sleep 30
               continue
             fi
-            failed="$(printf '%s\n' "$runs" | awk -F'\t' '$1 == "completed" && $2 != "success" && $2 != "neutral" && $2 != "skipped" { print $2 }' | sort -u | tr '\n' ' ')"
+            failed="$(printf '%s\n' "$runs" | awk -F'\t' '$1 == "completed" && $2 != "success" && $2 != "skipped" { print $2 }' | sort -u | tr '\n' ' ')"
             if [ -n "$failed" ]; then
               echo "::error::CI failed for $GITHUB_SHA ($failed); refusing to build release artifacts."
               exit 1
@@ -198,10 +198,10 @@ jobs:
             exit 1
           fi
           if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "v$VERSION" --repo "$GITHUB_REPOSITORY" --clobber "${assets[@]}"
-          else
-            gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" \
-              --target "$GITHUB_SHA" \
-              --title "ReelVault Server v$VERSION" \
-              --generate-notes "${assets[@]}"
+            echo "::error::Release v$VERSION already exists; published assets are immutable and are not overwritten."
+            exit 1
           fi
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "ReelVault Server v$VERSION" \
+            --generate-notes "${assets[@]}"

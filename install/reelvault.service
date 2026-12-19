@@ -25,6 +25,17 @@ User=reelvault
 Group=reelvault
 WorkingDirectory=/opt/ReelVault
 ExecStart=/opt/ReelVault/start.sh
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+# ProtectSystem=full keeps /usr, /boot and /efi read-only while leaving the
+# install folder, a custom ROOT_DIR and external library/backup folders writable.
+# If you tighten this to ProtectSystem=strict, add every writable path (the
+# install folder, ROOT_DIR, configured backups/downloads/transcodes, external
+# libraries that receive sidecars and local backup targets) to ReadWritePaths.
+# Do not place ROOT_DIR or libraries under /tmp: PrivateTmp gives the service a
+# private /tmp instead of the host directory.
+ProtectSystem=full
 # One descriptor per library file plus diagnostics and SQLite handles.
 LimitNOFILE=65536
 

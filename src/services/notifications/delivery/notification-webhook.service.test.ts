@@ -116,7 +116,7 @@ test("the signing secret is stored encrypted and never returned by a config read
 	});
 
 	expect(view).toEqual({
-		url: "https://hooks.example.com/notify",
+		url: "https://hooks.example.com/[REDACTED]",
 		types: ["new_episode", "backup_stale"],
 		hasSecret: true,
 	});
@@ -127,6 +127,54 @@ test("the signing secret is stored encrypted and never returned by a config read
 		.get();
 	expect(row?.value).not.toContain("signing-secret");
 	expect(decryptSecret(String(row?.value), env.BETTER_AUTH_SECRET, { context: "webhook-secret" })).toBe("signing-secret");
+});
+
+test("writing a redacted webhook URL view back keeps the stored URL for delivery", async () => {
+	const realUrl = "https://hooks.example.com/services/T000/B000/secret";
+	await setWebhookConfig({ url: realUrl, types: ["new_episode"] });
+	const view = getWebhookConfig();
+	expect(view.url).toBe("https://hooks.example.com/[REDACTED]");
+
+	await setWebhookConfig({ url: view.url, types: ["new_episode"] });
+	const row = client()
+		.select({ value: schema.systemSettings.value })
+		.from(schema.systemSettings)
+		.where(eq(schema.systemSettings.key, WEBHOOK_URL_KEY))
+		.get();
+	const captured = captureWebhookCalls();
+	await dispatchWebhook(event);
+
+	expect(row?.value).toBe(realUrl);
+	expect(captured[0]?.url).toBe(realUrl);
+});
+
+test("refuses a redacted webhook URL marker that does not match the stored URL", async () => {
+	const realUrl = "https://hooks.example.com/services/T000/secret";
+	await setWebhookConfig({ url: realUrl, types: ["new_episode"] });
+
+	await expect(setWebhookConfig({ url: "https://other.example.com/[REDACTED]", types: ["new_episode"] })).rejects.toMatchObject({
+		code: "notifications.webhook_url_invalid",
+	});
+	const row = client()
+		.select({ value: schema.systemSettings.value })
+		.from(schema.systemSettings)
+		.where(eq(schema.systemSettings.key, WEBHOOK_URL_KEY))
+		.get();
+	expect(row?.value).toBe(realUrl);
+});
+
+test("a new real webhook URL replaces the stored value and is redacted in the view", async () => {
+	await setWebhookConfig({ url: "https://hooks.example.com/old/secret", types: [] });
+
+	const view = await setWebhookConfig({ url: "https://hooks.example.com/new/secret", types: [] });
+
+	expect(view.url).toBe("https://hooks.example.com/[REDACTED]");
+	const row = client()
+		.select({ value: schema.systemSettings.value })
+		.from(schema.systemSettings)
+		.where(eq(schema.systemSettings.key, WEBHOOK_URL_KEY))
+		.get();
+	expect(row?.value).toBe("https://hooks.example.com/new/secret");
 });
 
 test("an insecure webhook URL is refused", async () => {
@@ -255,7 +303,7 @@ test("an unrouted dispatch leaves a malformed signing secret untouched", async (
 	await expect(dispatchWebhook(unrouted)).resolves.toBeUndefined();
 	expect(captured).toEqual([]);
 	expect(getWebhookConfig()).toEqual({
-		url: "https://hooks.example.com/notify",
+		url: "https://hooks.example.com/[REDACTED]",
 		types: ["new_episode"],
 		hasSecret: true,
 	});
@@ -269,7 +317,7 @@ test("a malformed stored type list appears parsed in the config view", () => {
 	configureWebhook({ types: "  new_episode ,, library_added , ,new_episode,  backup_stale  ,", secret: null });
 
 	expect(getWebhookConfig()).toEqual({
-		url: "https://hooks.example.com/notify",
+		url: "https://hooks.example.com/[REDACTED]",
 		types: ["new_episode", "library_added", "new_episode", "backup_stale"],
 		hasSecret: false,
 	});

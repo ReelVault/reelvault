@@ -204,6 +204,16 @@ test("an invalid environment exits before generating or persisting secrets", () 
 	expect(readdirSync(root)).toEqual([]);
 });
 
+test("refuses a DB_FILE_NAME that escapes ROOT_DIR", () => {
+	const root = mkdtempSync(join(tmpdir(), "rv-secrets-boot-"));
+	tempDirs.push(root);
+
+	const result = boot(root, { DB_FILE_NAME: "../escape.sqlite" });
+
+	expect(result.exitCode).toBe(1);
+	expect(result.stderr.toString()).toContain("DB_FILE_NAME");
+});
+
 test("refuses to boot when an integer variable is written as an exponent", () => {
 	const root = mkdtempSync(join(tmpdir(), "rv-secrets-boot-"));
 	tempDirs.push(root);
@@ -269,6 +279,7 @@ test("tightens an existing secrets.env that was copied with a world-readable mod
 	const root = mkdtempSync(join(tmpdir(), "rv-secrets-boot-"));
 	tempDirs.push(root);
 	writeFileSync(join(root, "secrets.env"), `BETTER_AUTH_SECRET=${"x".repeat(40)}\n`, { mode: 0o644 });
+	chmodSync(join(root, "secrets.env"), 0o644);
 
 	const result = boot(root);
 

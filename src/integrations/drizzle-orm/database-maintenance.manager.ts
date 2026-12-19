@@ -268,6 +268,7 @@ export class DatabaseMaintenance {
 			result = await this.runChildScript([`db.run("VACUUM INTO ?", ${JSON.stringify(targetPath)});`], {
 				busyTimeoutMs: 15_000,
 				timeoutMs: DATABASE_BACKUP_TIMEOUT_MS,
+				readonly: true,
 			});
 		} catch (error) {
 			if (!existedBefore) await this.removePartialBackupFile(targetPath);

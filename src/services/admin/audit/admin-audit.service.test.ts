@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { adminAuditRepository } from "@/repositories/admin/admin-audit.repository";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
-import { insertAdminAuditLogs, insertUsers } from "../../../../tests/helpers/rows.fixture";
+import { deleteUser, insertAdminAuditLogs, insertUsers, selectAdminAuditLogs } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { AUDIT_EXPORT_MAX_ENTRIES, adminAuditService } from "./admin-audit.service";
 
@@ -71,6 +71,25 @@ describe("AdminAuditService.record", () => {
 			requestId: "req-9",
 			ipAddress: "10.0.0.9",
 			userAgent: "audit-test",
+		});
+	});
+
+	test("snapshots the actor id, email and name so attribution survives account deletion", async () => {
+		await seedAudit();
+
+		await adminAuditService.record({
+			action: "delete",
+			resourceType: "user",
+			resourceId: "user-2",
+			context: { actorUserId: "admin-1" },
+		});
+		await deleteUser(db.client(), "admin-1");
+		const row = (await selectAdminAuditLogs(db.client())).find((entry) => entry.resourceId === "user-2");
+
+		expect(row).toMatchObject({
+			actorUserId: "admin-1",
+			actorEmail: "admin@example.com",
+			actorName: "Admin",
 		});
 	});
 

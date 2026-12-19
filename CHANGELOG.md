@@ -158,6 +158,25 @@
 
 ### Fixes
 
+- **Restricted catalog reads require an active profile** - catalog list and detail routes now refuse a restricted account that omits its profile, so the rating ceiling cannot be bypassed by leaving the profile header out.
+- **Profile unlock proof is session-bound and short-lived** - a profile-unlock token now expires after one hour and only works for the sign-in session that issued it, while API keys can never unlock a PIN-protected profile with a browser cookie.
+- **Local artwork sources stay inside the configured libraries** - sidecar artwork paths are confined to active library roots, including symlink targets, before the image is read or resized.
+- **The database filename cannot escape the data directory** - `DB_FILE_NAME` accepts only a plain filename, so it cannot point outside `ROOT_DIR`.
+- **Database files and data sidecars are created owner-only** - the server sets a restrictive process umask and pre-creates the database with owner-only permissions, the launcher sets the same umask and the sample systemd unit adds process hardening and `UMask=0077`.
+- **Health reports a read-only database and a full data volume** - the database probe checks write access and reports read-only as degraded, and disk health samples both the transcode and data volumes and reports the worse one.
+- **Plugin requests are authorized before their body is read** - an unknown plugin route or refused caller answers without buffering or waiting on the request body.
+- **Audit rows keep their actor after account deletion** - audit entries snapshot the actor id, email and name at write time and no longer lose attribution when the account is removed.
+- **Profile PIN work has a concurrency cap** - argon2 hashing and verification are limited to two concurrent operations, so a burst of requests cannot allocate unbounded memory.
+- **The API reference uses a pinned, integrity-checked script** - the interactive documentation loads a fixed API reference version with a Subresource Integrity digest instead of an unpinned CDN bundle.
+- **Update and backup retention protect live recovery points** - update rotation keeps the backup linked to the current rollback point, SFTP retention ignores manifest-less copies instead of failing midway, the backup child opens the live database read-only, backup listings prefer the manifest timestamp, the backup heartbeat is seeded at startup, offsite replication has a size-scaled timeout and a second concurrent restore is refused.
+- **Deduplicated responses keep scheme-dependent headers apart** - an HTTPS leader and a plain-HTTP follower no longer share a response, so HSTS is never replayed over an insecure connection.
+- **Release and CI gates fail closed** - the release gate accepts only a successful CI conclusion (apart from explicitly allowed skipped runs), refuses to overwrite an existing release's assets, and a PR test selection that matches no tests fails unless the diff is documentation-only.
+- **Cross-origin downloads can read their filename** - CORS responses expose `Content-Disposition`.
+- **Error details and webhook URLs are projected safely** - error `details` are restricted to JSON-safe records, arrays and primitives, and webhook URLs are redacted to their origin in settings views, exports and audit snapshots, and writing a redacted form back keeps the stored URL.
+- **Password recovery reads the password from stdin or a prompt** - `admin:reset-password` takes a piped or prompted password and warns when `--password` is passed on the command line.
+- **Critical notifications bypass the per-channel hourly limit** - security and reserved server alerts still reach plugin channels after a channel's hourly budget is spent.
+- **HLS playlists use the canonical media type** - playlist responses are served as `application/vnd.apple.mpegurl`.
+
 - **The Teens profile template locks switching** - creating or seeding the Teens policy now turns on profile switching lock, so a teen cannot leave for an unlocked profile; existing policies are not changed.
 - **Account passwords use current scrypt parameters with a rehash path** - new and changed passwords use a versioned scrypt hash at the 128 MiB OWASP parameters, while existing hashes keep signing in and are upgraded after the next successful sign-in without a password reset.
 - **Common passwords are refused** - registration, first-run setup, password change, admin password set and offline recovery reject a curated set of commonly breached passwords, alongside the existing 8-128 character limit.

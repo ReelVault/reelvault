@@ -250,7 +250,7 @@ export function createCatalogResourceRoutes<TFilters extends TSchema, TSorting e
 				PageResponseSchema(projectedResponseSchema(listIncludes?.response ?? options.entity)),
 			),
 		})
-		.guard({ auth: true })
+		.guard({ auth: true, profileUnlessOpenAccount: true })
 		.get(
 			"/",
 			async ({ query, user, profile, apiKey }) => {

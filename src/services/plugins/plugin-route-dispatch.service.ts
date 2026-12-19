@@ -9,15 +9,23 @@ import { isAdminProfileRestricted } from "@/services/users/profiles/profile-poli
 import { withTimeout } from "@/utils/async/promise.utils";
 import type { DomainErrorParams } from "@/utils/errors/domain.errors";
 
+export interface PluginRouteBody {
+	body: unknown;
+	/** Exact request bytes, for plugins that verify signatures over them. */
+	rawBody?: Uint8Array | undefined;
+}
+
 export interface PluginRouteDispatchInput {
 	pluginId: string;
 	method: string;
 	path: string;
 	query: Record<string, string>;
 	headers?: Record<string, string> | undefined;
-	body: unknown;
+	body?: unknown;
 	/** Exact request bytes, for plugins that verify signatures over them. */
 	rawBody?: Uint8Array | undefined;
+	/** Reads the body only after the route exists and the caller is authorized for it. */
+	readBody?: (() => PluginRouteBody | Promise<PluginRouteBody>) | undefined;
 	user: {
 		id: string;
 		role?: string;
@@ -111,6 +119,12 @@ async function dispatch(input: PluginRouteDispatchInput): Promise<PluginRouteDis
 	const authorization = await authorize(input.user, resolvedRoute.route.access);
 	if (authorization) return authorization;
 
+	let payload: PluginRouteBody;
+	if (input.readBody) {
+		payload = await input.readBody();
+	} else {
+		payload = { body: input.body, rawBody: input.rawBody };
+	}
 	const isPublic = resolvedRoute.route.access === "public";
 	const context: PluginRequestContext = {
 		pluginId: input.pluginId,
@@ -127,8 +141,8 @@ async function dispatch(input: PluginRouteDispatchInput): Promise<PluginRouteDis
 					params: resolvedRoute.params,
 					query: input.query,
 					headers: withoutCallerCredentials(input.headers) ?? {},
-					body: input.body,
-					rawBody: input.rawBody,
+					body: payload.body,
+					rawBody: payload.rawBody,
 					isPublic,
 					user: context.user,
 				}),

@@ -67,7 +67,7 @@ export const eventsRoutes = new Elysia({ prefix: "/events", tags: ["Realtime"] }
 			/** Opt in to the compact envelope: `data`/`timestamp` only, no legacy aliases. */
 			compact: t.Optional(t.Literal("1")),
 		}),
-		async beforeHandle({ request, query, profile, user }) {
+		async beforeHandle({ request, query, profile, user, session }) {
 			// Origin first: a cross-site socket is refused before anything else.
 			assertWebSocketRequestOrigin(request);
 			assertWebSocketHandshake(request);
@@ -76,7 +76,7 @@ export const eventsRoutes = new Elysia({ prefix: "/events", tags: ["Realtime"] }
 
 			const profileUnlock = extractAuthCookiesForRequest(request).profileUnlock;
 			const unlockToken = typeof profileUnlock === "string" ? profileUnlock : undefined;
-			await wsProtocol.assertHandshakeProfile(user.id, query.profileId, unlockToken);
+			await wsProtocol.assertHandshakeProfile(user.id, query.profileId, unlockToken, session?.id);
 		},
 		async open(ws) {
 			const { user, profile, profileLocked, session, apiKey, query } = ws.data;

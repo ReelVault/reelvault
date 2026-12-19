@@ -510,12 +510,7 @@ function facetAndFilterOptionCases(): OperationCase[] {
 
 /** One authorized request through the resolver, exactly as the auth middleware derives it. */
 function resolveApiKeyRequest() {
-	return sessionResolver.fromApiKey(
-		new Request("http://localhost/v1/me", { headers: { "x-api-key": API_KEY_RAW } }),
-		API_KEY_RAW,
-		null,
-		null,
-	);
+	return sessionResolver.fromApiKey(new Request("http://localhost/v1/me", { headers: { "x-api-key": API_KEY_RAW } }), API_KEY_RAW, null);
 }
 
 /** API-key auth: with the authenticate cache warm, resolving the owner must ride the cache alone. */

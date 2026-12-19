@@ -46,9 +46,12 @@ function stubDispatch(
 	result: PluginRouteDispatchResult | ((input: PluginRouteDispatchInput) => PluginRouteDispatchResult | Promise<PluginRouteDispatchResult>),
 ): void {
 	stubs.push(
-		stubMethod(pluginRouteDispatchService, "dispatch", (input: PluginRouteDispatchInput) =>
-			Promise.resolve(typeof result === "function" ? result(input) : result),
-		),
+		stubMethod(pluginRouteDispatchService, "dispatch", async (input: PluginRouteDispatchInput) => {
+			if (typeof result !== "function" && result.type !== "success") return result;
+			const payload = input.readBody ? await input.readBody() : { body: input.body, rawBody: input.rawBody };
+
+			return typeof result === "function" ? await result({ ...input, ...payload }) : result;
+		}),
 	);
 }
 
@@ -255,6 +258,27 @@ test("refuses an over-budget request without waiting for its body", async () => 
 	expect(answered.status).toBe(429);
 });
 
+test("a refused plugin route does not wait for or read the request body", async () => {
+	// The route hands body reading to the dispatcher, so a stub that refuses immediately
+	// answers while the client stream never settles.
+	stubDispatch({ type: "forbidden", message: "not allowed" });
+	const stalled = new ReadableStream({
+		pull: () =>
+			new Promise<void>(() => {
+				// Never settles: the refused request must answer without reading the body.
+			}),
+	});
+	const headers = new Headers({ cookie: SESSION_COOKIE, origin: "http://localhost", "content-type": "application/json" });
+	const answered = await Promise.race([
+		app.handle(new Request("http://localhost/ext/org.example.menu/items", { method: "POST", headers, body: stalled })),
+		Bun.sleep(1_000).then(() => "timeout" as const),
+	]);
+
+	expect(answered).not.toBe("timeout");
+	if (answered === "timeout") return;
+	expect(answered.status).toBe(403);
+});
+
 test("does not interpret a body without a JSON content type as JSON", async () => {
 	stubDispatch((input: PluginRouteDispatchInput) => ({ type: "success" as const, status: 200, body: input.body ?? null }));
 
@@ -356,6 +380,7 @@ test("streams plugin responses in order with their content type and without forb
 });
 
 test("refuses a plugin request body above the route byte cap", async () => {
+	stubDispatch({ type: "success", status: 200, body: null });
 	const response = await signedRequest("/ext/org.example.menu/items", {
 		method: "POST",
 		headers: { "content-type": "application/octet-stream" },
@@ -405,6 +430,7 @@ test("dispatches a declared-length body exactly at the route byte cap", async ()
 });
 
 test("refuses a declared-length body above the route byte cap", async () => {
+	stubDispatch({ type: "success", status: 200, body: null });
 	const response = await signedRequest("/ext/org.example.menu/hook", {
 		method: "POST",
 		headers: { "content-type": "application/octet-stream", "content-length": "1048577" },
@@ -417,6 +443,7 @@ test("refuses a declared-length body above the route byte cap", async () => {
 });
 
 test("refuses a body larger than the cap even when its declared length fits", async () => {
+	stubDispatch({ type: "success", status: 200, body: null });
 	const response = await signedRequest("/ext/org.example.menu/hook", {
 		method: "POST",
 		headers: { "content-type": "application/octet-stream", "content-length": "5" },
@@ -464,6 +491,7 @@ test("dispatches the exact bytes of an undeclared-length body delivered in chunk
 });
 
 test("refuses an undeclared-length body delivered in chunks above the route byte cap", async () => {
+	stubDispatch({ type: "success", status: 200, body: null });
 	const halfMiB = "x".repeat(512 * 1024);
 	const response = await signedRequest("/ext/org.example.menu/hook", chunkedRequest([halfMiB, halfMiB, halfMiB]));
 	const payload = (await response.json()) as { statusCode: number; code: string; params?: { maxBytes?: number } };

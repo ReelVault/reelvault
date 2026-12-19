@@ -6,6 +6,7 @@ import {
 	CHANNEL_RATE_LIMITED_CODE,
 	notificationChannelLimiter,
 } from "@/services/notifications/delivery/notification-channel.limiter";
+import { categoryForNotification, isCriticalNotification } from "@/services/notifications/preferences/notification-categories.policy";
 import { withTimeoutIfThenable } from "@/utils/async/promise.utils";
 import { DomainError, errorMessage } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
@@ -106,7 +107,8 @@ export async function dispatchNotificationToChannels(notification: OutgoingNotif
 	await Promise.all(
 		snapshot.map(async ([key, entry]) => {
 			try {
-				const limitPerHour = systemSettingsStore.get("notifications.channelLimitPerHour");
+				const critical = isCriticalNotification(notification.type, categoryForNotification(notification.type));
+				const limitPerHour = critical ? 0 : systemSettingsStore.get("notifications.channelLimitPerHour");
 				const budget = notificationChannelLimiter.decide(key, notification.title, limitPerHour, now);
 				if (!budget.allowed) {
 					logger.info("Notification channel delivery dropped by its hourly limit", {

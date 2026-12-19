@@ -23,7 +23,7 @@ import {
 	type BackupManifestInspection,
 	type BackupManifestStatus,
 	backupManifestPath,
-	cachedBackupManifestStatus,
+	cachedBackupManifestInspection,
 	forgetBackupManifestInspection,
 	inspectBackupManifest,
 	readBackupManifestSummary,
@@ -75,6 +75,17 @@ class DatabaseBackupService {
 	/** Last run and last verified success, as observed by this process. */
 	getHeartbeat(): BackupWorkerHeartbeat {
 		return { ...this.heartbeat };
+	}
+
+	/** Seeds the in-memory heartbeat from the newest valid backup on disk after a restart. */
+	async seedHeartbeatFromDisk(): Promise<void> {
+		await runSafely(this, "seedHeartbeatFromDisk", async () => {
+			const backups = await this.listBackups();
+			const newest = backups.find((backup) => backup.manifestStatus === "valid");
+			if (!newest) return;
+
+			this.heartbeat = { lastRunAt: newest.createdAt, lastSuccessAt: newest.createdAt, lastFailureAt: null };
+		});
 	}
 
 	private async acquireBackupTurn(): Promise<void> {
@@ -191,31 +202,33 @@ class DatabaseBackupService {
 				// A retention sweep can delete a backup between readdir and stat; that file is just gone.
 				// The status lookup stats the file again, so it sits inside the same guard.
 				let stats: Awaited<ReturnType<typeof statWithTimeout>>;
-				let status: Awaited<ReturnType<typeof cachedBackupManifestStatus>>;
+				let inspection: BackupManifestInspection;
 				try {
-					// awaits: sequential — the status is inspected only for files that are known to exist
+					// awaits: sequential — the manifest is inspected only for files that are known to exist
 					stats = await statWithTimeout(fullPath);
-					status = await cachedBackupManifestStatus(fullPath);
+					inspection = await cachedBackupManifestInspection(fullPath);
 				} catch (error) {
 					if (isMissingFile(error)) return null;
 
 					throw error;
 				}
 
+				const createdAt = inspection.status === "valid" && inspection.manifest ? inspection.manifest.createdAt : stats.mtime.toISOString();
+				const createdAtMs = Date.parse(createdAt);
 				return {
 					fileName: entry.name,
 					filePath: fullPath,
 					sizeBytes: stats.size,
-					createdAt: stats.mtime.toISOString(),
-					mtimeMs: stats.mtimeMs,
-					manifestStatus: status,
+					createdAt,
+					sortMs: Number.isFinite(createdAtMs) ? createdAtMs : stats.mtimeMs,
+					manifestStatus: inspection.status,
 				};
 			});
 
 			return backups
 				.filter((backup) => backup !== null)
-				.toSorted((a, b) => b.mtimeMs - a.mtimeMs)
-				.map(({ mtimeMs: _mtimeMs, ...backup }) => backup);
+				.toSorted((a, b) => b.sortMs - a.sortMs)
+				.map(({ sortMs: _sortMs, ...backup }) => backup);
 		});
 	}
 
@@ -258,8 +271,10 @@ class DatabaseBackupService {
 		if (!latest) return null;
 
 		const inspection = await readBackupManifestSummary(latest.path);
+		const createdAt =
+			inspection.status === "valid" && inspection.manifest ? inspection.manifest.createdAt : new Date(latest.mtimeMs).toISOString();
 
-		return { createdAt: new Date(latest.mtimeMs).toISOString(), status: inspection.status };
+		return { createdAt, status: inspection.status };
 	}
 
 	/**

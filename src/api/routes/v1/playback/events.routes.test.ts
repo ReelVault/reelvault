@@ -28,7 +28,7 @@ beforeEach(async () => {
 		{ id: "profile-open", userId: "user-admin", name: "Open" },
 		{ id: "profile-pin", userId: "user-admin", name: "Pin", pin },
 	]);
-	validUnlock = signProfileUnlock("profile-pin", env.BETTER_AUTH_SECRET, profilePinFingerprint(pin));
+	validUnlock = signProfileUnlock("profile-pin", "user-admin-session", env.BETTER_AUTH_SECRET, profilePinFingerprint(pin));
 });
 
 afterEach(() => {

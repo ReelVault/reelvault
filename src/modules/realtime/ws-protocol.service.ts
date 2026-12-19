@@ -84,7 +84,12 @@ export const wsProtocol = {
 	 * the same ownership check here, otherwise any signed-in client could receive
 	 * another user's profile-scoped events.
 	 */
-	async assertHandshakeProfile(userId: string, queryProfileId: string, unlockToken: string | undefined): Promise<void> {
+	async assertHandshakeProfile(
+		userId: string,
+		queryProfileId: string,
+		unlockToken: string | undefined,
+		sessionId: string | undefined,
+	): Promise<void> {
 		const requested = await profilesRepository.findByPrimaryIdCached(queryProfileId);
 		if (!requested || requested.userId !== userId) {
 			throw new DomainError("forbidden", "Profile does not belong to the current user", { code: "profile.not_owned" });
@@ -93,7 +98,7 @@ export const wsProtocol = {
 		// A PIN-protected profile must not be reachable by passing profileId as a
 		// query param: the signed unlock cookie proves the PIN was entered, exactly
 		// like authMiddleware for HTTP requests.
-		if (isProfileLocked(requested, unlockToken, env.BETTER_AUTH_SECRET)) {
+		if (isProfileLocked(requested, unlockToken, env.BETTER_AUTH_SECRET, sessionId)) {
 			throw new DomainError("forbidden", "Profile is locked", { code: "auth.profile_locked" });
 		}
 	},

@@ -44,6 +44,7 @@ const PROFILE = {
 } as const;
 
 const PINNED_PIN = "iso-stored-pin";
+const SESSION_ID = "session-security-user";
 const LIBRARY_ID = "iso-library";
 const METADATA_ID = "iso-metadata";
 const MOVIE_ID = "iso-movie";
@@ -54,9 +55,20 @@ const PROFILE_REQUIRED_ROUTES = ["/v1/me/playlists/default/items", "/v1/me/watch
 
 const UNLOCK_ATTEMPTS: Record<string, string> = {
 	"a forged token": "not-a-real-token",
-	"a token for another profile": signProfileUnlock(PROFILE.mine, env.BETTER_AUTH_SECRET, profilePinFingerprint(PINNED_PIN)),
-	"a token signed for an earlier PIN": signProfileUnlock(PROFILE.pinned, env.BETTER_AUTH_SECRET, profilePinFingerprint("previous-pin")),
-	"a token signed with another secret": signProfileUnlock(PROFILE.pinned, "x".repeat(48), profilePinFingerprint(PINNED_PIN)),
+	"a token for another profile": signProfileUnlock(PROFILE.mine, SESSION_ID, env.BETTER_AUTH_SECRET, profilePinFingerprint(PINNED_PIN)),
+	"a token signed for an earlier PIN": signProfileUnlock(
+		PROFILE.pinned,
+		SESSION_ID,
+		env.BETTER_AUTH_SECRET,
+		profilePinFingerprint("previous-pin"),
+	),
+	"a token signed with another secret": signProfileUnlock(PROFILE.pinned, SESSION_ID, "x".repeat(48), profilePinFingerprint(PINNED_PIN)),
+	"a token for another session": signProfileUnlock(
+		PROFILE.pinned,
+		"session-other",
+		env.BETTER_AUTH_SECRET,
+		profilePinFingerprint(PINNED_PIN),
+	),
 };
 
 async function seedAccounts(): Promise<void> {
@@ -237,7 +249,7 @@ describe("PIN-protected profiles", () => {
 	test("a cached private body is not served after the PIN changes", async () => {
 		// /me/ratings is a privately cached, profile-required read: the unlocked answer is
 		// stored under the profile and the changed PIN must stop it being reused.
-		const token = signProfileUnlock(PROFILE.pinned, env.BETTER_AUTH_SECRET, profilePinFingerprint(PINNED_PIN));
+		const token = signProfileUnlock(PROFILE.pinned, SESSION_ID, env.BETTER_AUTH_SECRET, profilePinFingerprint(PINNED_PIN));
 		const headers = {
 			cookie: `better-auth.session_token=user-token; ${PROFILE_UNLOCK_COOKIE}=${token}`,
 			"x-profile-id": PROFILE.pinned,
@@ -254,7 +266,7 @@ describe("PIN-protected profiles", () => {
 	});
 
 	test("a token signed for the current PIN opens the profile", async () => {
-		const token = signProfileUnlock(PROFILE.pinned, env.BETTER_AUTH_SECRET, profilePinFingerprint(PINNED_PIN));
+		const token = signProfileUnlock(PROFILE.pinned, SESSION_ID, env.BETTER_AUTH_SECRET, profilePinFingerprint(PINNED_PIN));
 		const response = await send("GET", "/v1/me/playlists/default/items", {
 			headers: {
 				cookie: `better-auth.session_token=user-token; ${PROFILE_UNLOCK_COOKIE}=${token}`,
@@ -291,7 +303,7 @@ describe("notifications", () => {
 		const lockedId = await notifyProfile(USER_ID, PROFILE.pinned);
 		const locked = await listNotificationIds(PROFILE.pinned);
 
-		const token = signProfileUnlock(PROFILE.pinned, env.BETTER_AUTH_SECRET, profilePinFingerprint(PINNED_PIN));
+		const token = signProfileUnlock(PROFILE.pinned, SESSION_ID, env.BETTER_AUTH_SECRET, profilePinFingerprint(PINNED_PIN));
 		const unlocked = await send("GET", "/v1/me/notifications", {
 			headers: {
 				cookie: `better-auth.session_token=user-token; ${PROFILE_UNLOCK_COOKIE}=${token}`,

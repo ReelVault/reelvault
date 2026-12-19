@@ -191,7 +191,7 @@ describe("API-key account status", () => {
 	test("an integration key resolves to the owner record its principal carries", async () => {
 		stubAuthenticate(keyOwner());
 
-		const resolved = await sessionResolver.fromApiKey(apiKeyRequest(), "rv_owned-key", undefined, undefined);
+		const resolved = await sessionResolver.fromApiKey(apiKeyRequest(), "rv_owned-key", undefined);
 
 		expect(resolved.user).toEqual({
 			banned: false,
@@ -217,7 +217,7 @@ describe("API-key account status", () => {
 	test("a blocked owner's key yields no principal", async () => {
 		stubAuthenticate(keyOwner({ banned: true, banReason: "abuse" }));
 
-		const resolved = await sessionResolver.fromApiKey(apiKeyRequest(), "rv_owned-key", undefined, undefined);
+		const resolved = await sessionResolver.fromApiKey(apiKeyRequest(), "rv_owned-key", undefined);
 
 		expect(resolved).toEqual({ user: null, session: null, profile: null });
 	});
@@ -225,7 +225,7 @@ describe("API-key account status", () => {
 	test("an expired timed ban does not block the owner's key", async () => {
 		stubAuthenticate(keyOwner({ banned: true, banReason: "abuse", banExpires: PAST }));
 
-		const resolved = await sessionResolver.fromApiKey(apiKeyRequest(), "rv_owned-key", undefined, undefined);
+		const resolved = await sessionResolver.fromApiKey(apiKeyRequest(), "rv_owned-key", undefined);
 
 		expect(resolved.user).toMatchObject({ id: "key-owner-1", banned: true, role: "admin" });
 	});

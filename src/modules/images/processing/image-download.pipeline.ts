@@ -7,6 +7,7 @@ import { createImageTemporaryPath } from "@/modules/images/image-temp-path.utils
 import { toOptimizedImageFields } from "@/modules/images/optimized-image.utils";
 import type { ImageOwnerTarget, PersistedImageInput } from "@/repositories/images/images.repository";
 import { type ImageManifestBatch, recordImageManifest } from "@/services/images/image-manifest.utils";
+import { resolveConfinedLibraryFilePath } from "@/services/libraries/libraries.utils";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { DomainError, errorMessage } from "@/utils/errors/domain.errors";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
@@ -34,6 +35,8 @@ interface ServiceDependencies {
 	imageTmpPath: () => string;
 	imagesRoot: () => string;
 	recordManifest: (ownerStableKey: string, imageType: string, image: PersistedImageInput) => Promise<void>;
+	/** Confines a local artwork source to the active library roots before sharp opens it. */
+	resolveLibraryFilePath: (filePath: string) => Promise<string | undefined>;
 }
 
 interface ImageAcquisition {
@@ -60,6 +63,7 @@ const defaultDependencies: ServiceDependencies = {
 	imageTmpPath: () => serverConfig.paths.imageTmp,
 	imagesRoot: () => serverConfig.paths.images,
 	recordManifest: (ownerStableKey, imageType, image) => recordImageManifest(ownerStableKey, imageType, image),
+	resolveLibraryFilePath: (filePath) => resolveConfinedLibraryFilePath(filePath),
 };
 
 export class ImageDownloadPipeline {
@@ -108,9 +112,15 @@ export class ImageDownloadPipeline {
 	): Promise<PersistedImageInput> {
 		return await this.prepareImage(target, variant, imageType, options?.signal, {
 			acquire: async () => {
-				await this.assertLocalSource(sourceFilePath);
+				const confinedPath = await this.dependencies.resolveLibraryFilePath(sourceFilePath);
+				if (!confinedPath) {
+					throw new DomainError("not_found", `Local artwork source is outside the configured libraries: ${sourceFilePath}`, {
+						code: "images.local_source_missing",
+					});
+				}
+				await this.assertLocalSource(confinedPath);
 
-				return sourceFilePath;
+				return confinedPath;
 			},
 			sourceIsTemporary: false,
 			manifestBatch: options?.manifestBatch,

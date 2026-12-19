@@ -7,6 +7,7 @@ import type { SettingDefinition } from "@/config/system-settings.types";
 import { decryptSecret, encryptSecret } from "@/utils/crypto/secret-crypto.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isLocalNetworkHost } from "@/utils/http/origin-trust.utils";
+import { redactUrlSecret } from "@/utils/logging/sanitize.utils";
 import { safeParseJson } from "@/utils/text/json.utils";
 import { isFiniteNumber, isNonEmptyString, isRecord } from "@/utils/types/type.utils";
 import type { BackupTarget, RedactedBackupTarget } from "./backup-targets.types";
@@ -312,6 +313,7 @@ export function redactBackupTarget(target: BackupTarget): RedactedBackupTarget {
  */
 export function redactSettingValueForDefinition(definition: Pick<SettingDefinition, "redaction">, value: unknown): unknown {
 	if (definition.redaction === "secret") return typeof value === "string" && value.length > 0 ? REDACTED_SETTING_VALUE : value;
+	if (definition.redaction === "url") return typeof value === "string" ? redactUrlSecret(value) : value;
 	if (definition.redaction !== "structured" || typeof value !== "string") return value;
 
 	try {

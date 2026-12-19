@@ -231,3 +231,28 @@ function redactSensitiveText(value: string): string {
 
 	return value.replaceAll(BEARER_REDACT, "$1[REDACTED]").replaceAll(SECRET_REDACT, "$1[REDACTED]");
 }
+
+/** Redacts the path, query and fragment of a URL (credentials often live there), keeping only its origin. */
+export function redactUrlSecret(value: string): string {
+	if (value === "") return value;
+	try {
+		const url = new URL(value);
+		const hasSecretPart = (url.pathname !== "" && url.pathname !== "/") || url.search !== "" || url.hash !== "";
+
+		return hasSecretPart ? `${url.origin}/[REDACTED]` : `${url.origin}/`;
+	} catch {
+		return "[REDACTED]";
+	}
+}
+
+/** True for the redacted URL shape produced by {@link redactUrlSecret}, which must never be stored as a real value. */
+export function isRedactedUrlMarker(value: string): boolean {
+	if (value === "[REDACTED]") return true;
+	try {
+		const url = new URL(value);
+
+		return url.pathname === "/[REDACTED]" && url.search === "" && url.hash === "";
+	} catch {
+		return false;
+	}
+}

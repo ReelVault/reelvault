@@ -1,12 +1,14 @@
 import { index, sqliteTable, text } from "drizzle-orm/sqlite-core";
-import { idColumn, nullableTableRef, timestampColumns } from "@/integrations/drizzle-orm/query/database-helper.utils";
-import { users } from "@/integrations/drizzle-orm/schemas/auth/auth.schema";
+import { idColumn, timestampColumns } from "@/integrations/drizzle-orm/query/database-helper.utils";
 
 export const adminAuditLogs = sqliteTable(
 	"admin_audit_logs",
 	{
 		id: idColumn,
-		actorUserId: nullableTableRef("actor_user_id", () => users.id, { onDelete: "set null" }),
+		// No foreign key: audit attribution must survive the actor's account deletion.
+		actorUserId: text("actor_user_id"),
+		actorEmail: text("actor_email"),
+		actorName: text("actor_name"),
 
 		action: text("action", { enum: ["create", "update", "delete"] }).notNull(),
 

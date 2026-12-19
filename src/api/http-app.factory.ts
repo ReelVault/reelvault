@@ -158,6 +158,7 @@ export function createHttpApp(): HttpApp {
 				],
 				// Browser clients need explicit access to these non-simple response headers.
 				exposeHeaders: [
+					"Content-Disposition",
 					"ETag",
 					"Retry-After",
 					"X-Request-Id",

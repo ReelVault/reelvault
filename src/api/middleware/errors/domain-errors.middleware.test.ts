@@ -54,6 +54,31 @@ test("domain error middleware includes details when provided", async () => {
 	});
 });
 
+test("domain error details are projected to JSON-safe primitives, records and arrays", async () => {
+	const details: Record<string, unknown> = {
+		field: "email",
+		badNumber: Number.NaN,
+		big: 1n,
+		fn: () => "nope",
+		when: new Date("2026-01-01T00:00:00.000Z"),
+		nested: { keep: true, drop: undefined, list: [1, "two", undefined, () => 0] },
+	};
+	details.self = details;
+	const app = new Elysia().use(domainErrorsMiddleware).get("/projected", () => {
+		throw new DomainError("validation", "Invalid input", { details });
+	});
+
+	const res = await app.handle(new Request("http://localhost/projected"));
+
+	expect(res.status).toBe(400);
+	expect(await res.json()).toMatchObject({
+		details: {
+			field: "email",
+			nested: { keep: true, list: [1, "two", null, null] },
+		},
+	});
+});
+
 test("elysia request validation is mapped to the same envelope", async () => {
 	const app = new Elysia().use(domainErrorsMiddleware).post("/echo", ({ body }) => body, {
 		body: t.Object({ name: t.String() }),

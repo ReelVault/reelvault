@@ -168,7 +168,7 @@ export class PlaylistFileCache {
 		const { analysis, rewritten } = parseHlsBufferWithRewrite(raw, segmentDuration, generation);
 		const views: PlaylistViews = {
 			raw,
-			playlist: new Blob([rewritten ?? rewriteSegmentUris(raw, generation)], { type: "application/x-mpegURL" }),
+			playlist: new Blob([rewritten ?? rewriteSegmentUris(raw, generation)], { type: "application/vnd.apple.mpegurl" }),
 			analysis,
 		};
 		if (stats) this.entries.set(sessionId, { stats, segmentDuration, generation, views });

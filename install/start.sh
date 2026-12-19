@@ -3,6 +3,8 @@
 # Keeps all state inside the archive folder by default:
 #   ./data  (database, secrets, images, logs)   ./web  (web UI)
 set -euo pipefail
+# Keep data, database sidecars and backups owner-only by default.
+umask 077
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 

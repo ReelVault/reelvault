@@ -232,13 +232,6 @@ export function forgetBackupManifestInspection(backupPath: string): void {
 	manifestStatusCache.deleteWhere((key) => key.startsWith(`${backupPath}|`));
 }
 
-/** Status for admin listings, reusing the same remembered inspection as {@link cachedBackupManifestInspection}. */
-export async function cachedBackupManifestStatus(backupPath: string): Promise<BackupManifestStatus> {
-	const inspection = await cachedBackupManifestInspection(backupPath);
-
-	return inspection.status;
-}
-
 /** Records a verification that has just passed for this file, so the next listing does not hash the same bytes again. */
 export async function rememberBackupManifestInspection(backupPath: string, inspection: BackupManifestInspection): Promise<void> {
 	const stats = await statWithTimeout(backupPath);

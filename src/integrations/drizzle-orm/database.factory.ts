@@ -140,8 +140,8 @@ export class DatabaseFactory {
 	 * short probe timeout for a lock. Throws `SQLITE_BUSY` instead of stalling
 	 * the event loop for the main connection's 5 s when the database is locked.
 	 */
-	ping(): void {
-		this.connection.probe();
+	ping(): "ok" | "read_only" {
+		return this.connection.probe();
 	}
 
 	/** The probe connection behind `ping()`, exposed like `sqlite` for diagnostics and tests. */

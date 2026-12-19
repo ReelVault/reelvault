@@ -254,10 +254,13 @@ export async function applySftpRetention(
 		.filter((name) => BACKUP_FILE_PATTERN.test(name))
 		.toSorted()
 		.toReversed();
+	// Only copies paired with their manifest are managed by retention: a manifestless
+	// copy is legacy or partial and is never counted or deleted, and every deletion
+	// then has both files present.
 	const withManifest = names.filter((name) => entries.includes(backupManifestName(name)));
 	const hinted = newestVerifiedHint(withManifest, verifiedFileName);
 	const newestVerified = hinted ?? (await findNewestVerifiedRemote(target, withManifest, signal));
-	const toDelete = selectBackupsToDelete(names, target.retentionCount, newestVerified);
+	const toDelete = selectBackupsToDelete(withManifest, target.retentionCount, newestVerified);
 	if (toDelete.length === 0) return toDelete;
 
 	const commands: string[] = [];

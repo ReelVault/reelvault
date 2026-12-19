@@ -31,6 +31,8 @@ export interface AdminAuditChange {
  */
 export interface AdminAuditInsert extends AdminAuditChange {
 	actorUserId?: string | undefined;
+	actorEmail?: string | undefined;
+	actorName?: string | undefined;
 	requestId?: string | undefined;
 	ipAddress?: string | undefined;
 	userAgent?: string | undefined;
@@ -93,6 +95,8 @@ export class AdminAuditRepository {
 			.insert(this.table)
 			.values({
 				actorUserId: record.actorUserId ?? null,
+				actorEmail: record.actorEmail ?? null,
+				actorName: record.actorName ?? null,
 				action: record.action,
 				resourceType: record.resourceType,
 				resourceId: record.resourceId ?? null,
@@ -150,6 +154,7 @@ export class AdminAuditRepository {
 				.select({
 					actorUserId: this.table.actorUserId,
 					name: schema.users.name,
+					actorName: this.table.actorName,
 					total: count(),
 					creates: sql<number>`coalesce(sum(case when ${this.table.action} = 'create' then 1 else 0 end), 0)`.mapWith(Number),
 					updates: sql<number>`coalesce(sum(case when ${this.table.action} = 'update' then 1 else 0 end), 0)`.mapWith(Number),
@@ -159,13 +164,16 @@ export class AdminAuditRepository {
 				.from(this.table)
 				.leftJoin(schema.users, eq(schema.users.id, this.table.actorUserId))
 				.where(condition)
-				.groupBy(this.table.actorUserId, schema.users.name)
+				.groupBy(this.table.actorUserId, schema.users.name, this.table.actorName)
 				// Equal totals and timestamps (second resolution) fall back to the actor id, so the order is stable.
 				.orderBy(desc(count()), desc(max(this.table.createdAt)), asc(this.table.actorUserId))
 				.limit(limit),
 		]);
 
-		return { total, actors };
+		return {
+			total,
+			actors: actors.map(({ actorName, ...actor }) => ({ ...actor, name: actor.name ?? actorName })),
+		};
 	}
 
 	/**
@@ -177,19 +185,19 @@ export class AdminAuditRepository {
 		const [resourceRows, actorRows] = await Promise.all([
 			client.selectDistinct({ resourceType: this.table.resourceType }).from(this.table).orderBy(asc(this.table.resourceType)).limit(limit),
 			client
-				.select({ actorUserId: this.table.actorUserId, name: schema.users.name })
+				.select({ actorUserId: this.table.actorUserId, name: schema.users.name, actorName: this.table.actorName })
 				.from(this.table)
 				.leftJoin(schema.users, eq(schema.users.id, this.table.actorUserId))
 				.where(isNotNull(this.table.actorUserId))
-				.groupBy(this.table.actorUserId, schema.users.name)
+				.groupBy(this.table.actorUserId, schema.users.name, this.table.actorName)
 				// Named administrators come first, by name; accounts that no longer exist follow, by id.
-				.orderBy(sql`${schema.users.name} is null`, asc(schema.users.name), asc(this.table.actorUserId))
+				.orderBy(sql`coalesce(${schema.users.name}, ${this.table.actorName}) is null`, asc(schema.users.name), asc(this.table.actorUserId))
 				.limit(limit),
 		]);
 
 		return {
 			resourceTypes: resourceRows.map((row) => row.resourceType),
-			actors: actorRows.flatMap((row) => (row.actorUserId ? [{ actorUserId: row.actorUserId, name: row.name }] : [])),
+			actors: actorRows.flatMap((row) => (row.actorUserId ? [{ actorUserId: row.actorUserId, name: row.name ?? row.actorName }] : [])),
 		};
 	}
 

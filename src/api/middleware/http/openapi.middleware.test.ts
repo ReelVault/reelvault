@@ -142,13 +142,18 @@ describe("published OpenAPI document", () => {
 });
 
 describe("OpenAPI UI page", () => {
-	test("declares noindex robots metadata in the served HTML", async () => {
+	test("declares noindex robots metadata and loads the pinned, integrity-checked API reference script", async () => {
 		const app = cachedApp();
 		const response = await app.handle(new Request(`http://localhost${serverConfig.api.openapi.path}`));
+		const html = await response.text();
 
 		expect(response.status).toBe(200);
 		expect(response.headers.get("Content-Type")).toContain("text/html");
-		expect(await response.text()).toContain('<meta name="robots" content="noindex, nofollow">');
+		expect(html).toContain('<meta name="robots" content="noindex, nofollow">');
+		expect(html).toContain(
+			'<script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.89.0/dist/browser/standalone.min.js" crossorigin integrity="sha384-xe2T/vWpnA8/GyHv6E94/qAF/Ajwj9UzVI2Q5fRon0voFzu5RRIIc+3+XDsFp5zB"></script>',
+		);
+		expect(html).not.toContain("@scalar/api-reference@latest");
 	});
 });
 

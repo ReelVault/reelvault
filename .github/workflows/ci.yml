@@ -189,6 +189,11 @@ jobs:
             echo "A shared input changed, so every test runs." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          non_docs=$(printf '%s\n' "$changed" | grep -Ev '\.md$|^(docs|CHANGELOG\.md)/' || true)
+          if [ -z "$non_docs" ]; then
+            echo "A docs-only change runs the full suite so the PR cannot pass without tests." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           echo "base=$base" >> "$GITHUB_OUTPUT"
           echo "Selecting tests from the diff against ${base}." >> "$GITHUB_STEP_SUMMARY"
 
@@ -314,6 +319,10 @@ jobs:
         run: |
           set -euo pipefail
           bun scripts/ci/test-timings.script.ts merge test-timings.json shards/*/shard-measured.json
+          if [ -n "$PARTIAL" ] && [ "$(jq '.files | length' test-timings.json)" -eq 0 ]; then
+            echo "::error::PR test selection matched no test files; a changed source file is outside the import graph, so run the full suite."
+            exit 1
+          fi
           bun scripts/ci/test-timings.script.ts verify test-timings.json $PARTIAL
 
       - name: Check the merged coverage floor

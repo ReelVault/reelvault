@@ -274,6 +274,18 @@ describe("notification channel hourly limits", () => {
 		expect(seen.map((notification) => notification.id)).toEqual(["n-1"]);
 	});
 
+	test("lets critical notifications bypass the hourly channel limit", async () => {
+		systemSettingsStore.setRuntimeValue("notifications.channelLimitPerHour", 1);
+		const seen: OutgoingNotification[] = [];
+		registerChannel("plugin-critical", channel("limited", seen));
+
+		await dispatchNotificationToChannels({ ...sample, id: "n-1" });
+		await dispatchNotificationToChannels({ ...sample, id: "n-2", type: "backup_stale" });
+		await dispatchNotificationToChannels({ ...sample, id: "n-3", type: "security_alert" });
+
+		expect(seen.map((notification) => notification.id)).toEqual(["n-1", "n-2", "n-3"]);
+	});
+
 	test("sends one digest for dropped deliveries when the budget resets", async () => {
 		systemSettingsStore.setRuntimeValue("notifications.channelLimitPerHour", 1);
 		const seen: OutgoingNotification[] = [];

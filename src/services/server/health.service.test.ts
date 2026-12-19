@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
+import { statfsSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
@@ -88,6 +90,41 @@ test("a failing database probe returns a stable message and logs the raw error",
 	} finally {
 		ping.restore();
 		warn.restore();
+	}
+});
+
+test("a read-only database is reported degraded instead of healthy", async () => {
+	const ping = stubMethod(databaseFactory, "ping", () => "read_only" as const);
+	try {
+		const status = await healthService.checkReady();
+
+		expect(status.subsystems[0]).toEqual({ name: "database", status: "degraded", message: "Database is read-only" });
+		expect(status.status).toBe("degraded");
+	} finally {
+		ping.restore();
+	}
+});
+
+test("a full data volume degrades disk even when the transcode volume has space", async () => {
+	const snapshot = stubMethod(resourceAllocator, "getCurrentSnapshot", () => undefined);
+	const ping = stubMethod(databaseFactory, "ping", () => "ok" as const);
+	const service = new HealthService((path) => {
+		const stats = statfsSync(tmpdir());
+		stats.bsize = 4096;
+		stats.blocks = 1_048_576;
+		stats.bfree = path.endsWith("transcodes") ? 314_573 : 104_858;
+		stats.bavail = path.endsWith("transcodes") ? 314_573 : 104_858;
+
+		return Promise.resolve(stats);
+	});
+	try {
+		const status = await service.check({ fresh: true });
+		const disk = status.subsystems.find((subsystem) => subsystem.name === "disk");
+
+		expect(disk).toEqual({ name: "disk", status: "degraded", message: "0.4 GB free (90% used)" });
+	} finally {
+		snapshot.restore();
+		ping.restore();
 	}
 });
 

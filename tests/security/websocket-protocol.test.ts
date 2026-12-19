@@ -23,6 +23,7 @@ const OWNER = { userId: "user-owner", profileId: "profile-owner" };
 const STRANGER = { userId: "user-stranger", profileId: "profile-stranger" };
 const LOCKED = { userId: OWNER.userId, profileId: "profile-owner-locked" };
 const LOCKED_PIN = "hash";
+const SESSION_ID = "session-ws";
 const PROFILE_IDS = [OWNER.profileId, STRANGER.profileId, LOCKED.profileId];
 const decision = createMockPlaybackDecision({ mode: "direct-stream", videoTranscode: false, audioTranscode: false, reason: "test" });
 
@@ -108,47 +109,62 @@ const framesOf = (sent: string[]): unknown[] => sent.map((frame) => JSON.parse(f
 
 describe("handshake profile", () => {
 	test("a profile the account does not own is refused with profile.not_owned", async () => {
-		await expect(wsProtocol.assertHandshakeProfile(OWNER.userId, STRANGER.profileId, undefined)).rejects.toMatchObject({
+		await expect(wsProtocol.assertHandshakeProfile(OWNER.userId, STRANGER.profileId, undefined, SESSION_ID)).rejects.toMatchObject({
 			code: "profile.not_owned",
 		});
 	});
 
 	test("a PIN-protected profile needs a valid unlock token even for its owner", async () => {
-		await expect(wsProtocol.assertHandshakeProfile(OWNER.userId, LOCKED.profileId, undefined)).rejects.toMatchObject({
+		await expect(wsProtocol.assertHandshakeProfile(OWNER.userId, LOCKED.profileId, undefined, SESSION_ID)).rejects.toMatchObject({
 			code: "auth.profile_locked",
 		});
-		await expect(wsProtocol.assertHandshakeProfile(OWNER.userId, LOCKED.profileId, "forged-token")).rejects.toMatchObject({
+		await expect(wsProtocol.assertHandshakeProfile(OWNER.userId, LOCKED.profileId, "forged-token", SESSION_ID)).rejects.toMatchObject({
 			code: "auth.profile_locked",
 		});
 	});
 
 	test("a PIN-protected profile opens with a genuine unlock token for that profile", async () => {
-		const token = signProfileUnlock(LOCKED.profileId, env.BETTER_AUTH_SECRET, profilePinFingerprint(LOCKED_PIN));
+		const token = signProfileUnlock(LOCKED.profileId, SESSION_ID, env.BETTER_AUTH_SECRET, profilePinFingerprint(LOCKED_PIN));
 
-		await expect(wsProtocol.assertHandshakeProfile(OWNER.userId, LOCKED.profileId, token)).resolves.toBeUndefined();
+		await expect(wsProtocol.assertHandshakeProfile(OWNER.userId, LOCKED.profileId, token, SESSION_ID)).resolves.toBeUndefined();
 	});
 
 	test("an unlock token issued for another profile does not open this one", async () => {
 		// The fingerprint matches, so only the profile binding can refuse this token.
-		const tokenForOtherProfile = signProfileUnlock("profile-someone-else", env.BETTER_AUTH_SECRET, profilePinFingerprint(LOCKED_PIN));
+		const tokenForOtherProfile = signProfileUnlock(
+			"profile-someone-else",
+			SESSION_ID,
+			env.BETTER_AUTH_SECRET,
+			profilePinFingerprint(LOCKED_PIN),
+		);
 
-		await expect(wsProtocol.assertHandshakeProfile(OWNER.userId, LOCKED.profileId, tokenForOtherProfile)).rejects.toMatchObject({
+		await expect(wsProtocol.assertHandshakeProfile(OWNER.userId, LOCKED.profileId, tokenForOtherProfile, SESSION_ID)).rejects.toMatchObject(
+			{
+				code: "auth.profile_locked",
+			},
+		);
+	});
+
+	test("an unlock token issued before the PIN changed no longer opens the profile", async () => {
+		const tokenForOldPin = signProfileUnlock(LOCKED.profileId, SESSION_ID, env.BETTER_AUTH_SECRET, profilePinFingerprint("previous-hash"));
+
+		await expect(wsProtocol.assertHandshakeProfile(OWNER.userId, LOCKED.profileId, tokenForOldPin, SESSION_ID)).rejects.toMatchObject({
 			code: "auth.profile_locked",
 		});
 	});
 
-	test("an unlock token issued before the PIN changed no longer opens the profile", async () => {
-		const tokenForOldPin = signProfileUnlock(LOCKED.profileId, env.BETTER_AUTH_SECRET, profilePinFingerprint("previous-hash"));
+	test("an unlock token issued for another session does not open the profile", async () => {
+		const token = signProfileUnlock(LOCKED.profileId, "session-other", env.BETTER_AUTH_SECRET, profilePinFingerprint(LOCKED_PIN));
 
-		await expect(wsProtocol.assertHandshakeProfile(OWNER.userId, LOCKED.profileId, tokenForOldPin)).rejects.toMatchObject({
+		await expect(wsProtocol.assertHandshakeProfile(OWNER.userId, LOCKED.profileId, token, SESSION_ID)).rejects.toMatchObject({
 			code: "auth.profile_locked",
 		});
 	});
 
 	test("an unlock token signed with another secret does not open the profile", async () => {
-		const forgedToken = signProfileUnlock(LOCKED.profileId, "not-the-server-secret", profilePinFingerprint(LOCKED_PIN));
+		const forgedToken = signProfileUnlock(LOCKED.profileId, SESSION_ID, "not-the-server-secret", profilePinFingerprint(LOCKED_PIN));
 
-		await expect(wsProtocol.assertHandshakeProfile(OWNER.userId, LOCKED.profileId, forgedToken)).rejects.toMatchObject({
+		await expect(wsProtocol.assertHandshakeProfile(OWNER.userId, LOCKED.profileId, forgedToken, SESSION_ID)).rejects.toMatchObject({
 			code: "auth.profile_locked",
 		});
 	});

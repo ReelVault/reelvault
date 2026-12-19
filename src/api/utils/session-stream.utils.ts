@@ -20,7 +20,7 @@ export async function serveSessionPlaylist(
 	server: PlaylistRequestTimeout | null,
 ): Promise<Blob> {
 	server?.timeout(request, PLAYLIST_TIMEOUT_SECONDS);
-	set.headers["Content-Type"] = "application/x-mpegURL";
+	set.headers["Content-Type"] = "application/vnd.apple.mpegurl";
 	set.headers["Cache-Control"] = "no-store";
 
 	return await playlistService.get(sessionId, request.signal);

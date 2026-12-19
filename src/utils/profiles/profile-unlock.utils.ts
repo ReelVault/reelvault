@@ -23,7 +23,7 @@ const HKDF_INFO = "reelvault:profile-unlock-signing-key";
 const SIGNING_KEY_BYTES = 32;
 /** Lifetime of a profile-unlock token. The cookie that carries it must use the
  * same value, so both the signer and the cookie writer read this constant. */
-export const PROFILE_UNLOCK_TTL_SECONDS = 12 * 60 * 60;
+export const PROFILE_UNLOCK_TTL_SECONDS = 60 * 60;
 
 /**
  * Fingerprints of stored PIN hashes. The hash only changes when the PIN does,
@@ -70,12 +70,18 @@ export function isProfileUnlocked(
 	profile: { id: string; pin: string | null | undefined },
 	unlockToken: string | undefined,
 	secret: string,
+	sessionId: string | undefined,
 ): boolean {
 	if (!profile.pin) return true;
 
 	const unlock = verifyProfileUnlock(unlockToken, secret);
 
-	return unlock?.profileId === profile.id && unlock.pinFingerprint === profilePinFingerprint(profile.pin);
+	return (
+		Boolean(sessionId) &&
+		unlock?.profileId === profile.id &&
+		unlock.sessionId === sessionId &&
+		unlock.pinFingerprint === profilePinFingerprint(profile.pin)
+	);
 }
 
 /**
@@ -86,15 +92,22 @@ export function isProfileLocked(
 	profile: { id: string; pin: string | null | undefined } | null | undefined,
 	unlockToken: string | undefined,
 	secret: string,
+	sessionId: string | undefined,
 ): boolean {
 	if (!profile?.pin) return false;
 
-	return !isProfileUnlocked(profile, unlockToken, secret);
+	return !isProfileUnlocked(profile, unlockToken, secret, sessionId);
 }
 
-export function signProfileUnlock(profileId: string, secret: string, pinFingerprint = "", ttlSeconds = PROFILE_UNLOCK_TTL_SECONDS): string {
+export function signProfileUnlock(
+	profileId: string,
+	sessionId: string,
+	secret: string,
+	pinFingerprint = "",
+	ttlSeconds = PROFILE_UNLOCK_TTL_SECONDS,
+): string {
 	const expiresAt = Math.floor(Date.now() / 1000) + ttlSeconds;
-	const payload = `${profileId}${TOKEN_SEPARATOR}${expiresAt}${TOKEN_SEPARATOR}${pinFingerprint}`;
+	const payload = `${profileId}${TOKEN_SEPARATOR}${expiresAt}${TOKEN_SEPARATOR}${pinFingerprint}${TOKEN_SEPARATOR}${sessionId}`;
 
 	return `${payload}${TOKEN_SEPARATOR}${signatureFor(payload, secret)}`;
 }
@@ -103,6 +116,7 @@ interface VerifiedProfileUnlock {
 	profileId: string;
 	expiresAt: number;
 	pinFingerprint: string;
+	sessionId: string;
 }
 
 const MAX_VERIFIED_UNLOCK_ENTRIES = 200;
@@ -138,7 +152,7 @@ function secretTag(secret: string): string {
 export function verifyProfileUnlock(
 	token: string | undefined,
 	secret: string,
-): { profileId: string; expiresAt: number; pinFingerprint: string } | null {
+): { profileId: string; expiresAt: number; pinFingerprint: string; sessionId: string } | null {
 	if (!token) return null;
 
 	const cacheKey = `${secretTag(secret)}:${token}`;
@@ -146,19 +160,22 @@ export function verifyProfileUnlock(
 	if (cached !== null) return { ...cached };
 
 	const parts = token.split(TOKEN_SEPARATOR);
-	if (parts.length !== 4) return null;
+	if (parts.length !== 5) return null;
 
-	const [profileId, expiresText, pinFingerprint, signature] = parts;
-	if (!(profileId && expiresText && signature)) return null;
+	const [profileId, expiresText, pinFingerprint, sessionId, signature] = parts;
+	if (!(profileId && expiresText && signature && sessionId)) return null;
 
 	const expiresAt = Number.parseInt(expiresText, 10);
 	if (!Number.isFinite(expiresAt) || expiresAt <= Math.floor(Date.now() / 1000)) return null;
 
 	const fingerprint = pinFingerprint ?? "";
-	const expected = signatureFor(`${profileId}${TOKEN_SEPARATOR}${expiresText}${TOKEN_SEPARATOR}${fingerprint}`, secret);
+	const expected = signatureFor(
+		`${profileId}${TOKEN_SEPARATOR}${expiresText}${TOKEN_SEPARATOR}${fingerprint}${TOKEN_SEPARATOR}${sessionId}`,
+		secret,
+	);
 	if (!constantTimeEquals(signature, expected)) return null;
 
-	const verified: VerifiedProfileUnlock = { profileId, expiresAt, pinFingerprint: fingerprint };
+	const verified: VerifiedProfileUnlock = { profileId, expiresAt, pinFingerprint: fingerprint, sessionId };
 	verifiedUnlocks.set(cacheKey, { ...verified });
 
 	return verified;

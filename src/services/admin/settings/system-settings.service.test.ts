@@ -475,6 +475,75 @@ describe("systemSettingsService secret redaction", () => {
 	});
 });
 
+describe("systemSettingsService webhook URL redaction", () => {
+	const realUrl = "https://hooks.example.com/services/T000/secret";
+
+	test("exports the webhook URL redacted and importing it back keeps the stored URL", async () => {
+		await systemSettingsService.updateSettings({ "notifications.webhookUrl": realUrl });
+		const exported = await systemSettingsService.exportSettings();
+
+		expect(exported.settings["notifications.webhookUrl"]).toBe("https://hooks.example.com/[REDACTED]");
+		const plan = await buildSettingsChangePlan({
+			kind: "import",
+			settings: { "notifications.webhookUrl": exported.settings["notifications.webhookUrl"] },
+		});
+		expect(plan.items).toEqual([expect.objectContaining({ key: "notifications.webhookUrl", status: "secret-redacted" })]);
+		expect(plan.changed).toBe(0);
+
+		await systemSettingsService.importSettings({
+			format: "reelvault.settings",
+			formatVersion: 1,
+			settings: { "notifications.webhookUrl": exported.settings["notifications.webhookUrl"] },
+		});
+
+		const row = (await systemSettingsRepository.list()).find((item) => item.key === "notifications.webhookUrl");
+		expect(row?.value).toBe(realUrl);
+		expect(systemSettingsStore.get("notifications.webhookUrl")).toBe(realUrl);
+	});
+
+	test("writing back a redacted webhook URL view keeps the stored URL while a new real URL replaces it", async () => {
+		const newUrl = "https://hooks.example.com/services/T111/new-secret";
+		await systemSettingsService.updateSettings({ "notifications.webhookUrl": realUrl });
+
+		const echoed = await systemSettingsService.updateSettings({ "notifications.webhookUrl": "https://hooks.example.com/[REDACTED]" });
+		let row = (await systemSettingsRepository.list()).find((item) => item.key === "notifications.webhookUrl");
+		expect(echoed.system.find((item) => item.key === "notifications.webhookUrl")).toMatchObject({
+			value: "https://hooks.example.com/[REDACTED]",
+		});
+		expect(row?.value).toBe(realUrl);
+
+		const updated = await systemSettingsService.updateSettings({ "notifications.webhookUrl": newUrl });
+		row = (await systemSettingsRepository.list()).find((item) => item.key === "notifications.webhookUrl");
+		expect(updated.system.find((item) => item.key === "notifications.webhookUrl")).toMatchObject({
+			value: "https://hooks.example.com/[REDACTED]",
+		});
+		expect(row?.value).toBe(newUrl);
+	});
+
+	test("refuses a redacted webhook URL marker that does not match the stored URL", async () => {
+		await systemSettingsService.updateSettings({ "notifications.webhookUrl": realUrl });
+
+		await expect(
+			systemSettingsService.updateSettings({ "notifications.webhookUrl": "https://other.example.org/[REDACTED]" }),
+		).rejects.toMatchObject({ category: "validation", code: "admin.settings.invalid_value" });
+		const row = (await systemSettingsRepository.list()).find((item) => item.key === "notifications.webhookUrl");
+		expect(row?.value).toBe(realUrl);
+	});
+
+	test("the audit trail keeps the webhook URL path redacted before and after", async () => {
+		await systemSettingsService.updateSettings({ "notifications.webhookUrl": realUrl });
+		await Bun.sleep(0);
+		await systemSettingsService.updateSettings({ "notifications.webhookUrl": "https://hooks.example.com/services/T111/new-secret" });
+		await Bun.sleep(0);
+
+		const entries = await selectAdminAuditLogs(db.client());
+		expect(entries).toHaveLength(2);
+		expect(JSON.parse(entries[0]?.afterJson ?? "null")).toEqual({ "notifications.webhookUrl": "https://hooks.example.com/[REDACTED]" });
+		expect(JSON.parse(entries[1]?.beforeJson ?? "null")).toEqual({ "notifications.webhookUrl": "https://hooks.example.com/[REDACTED]" });
+		expect(JSON.parse(entries[1]?.afterJson ?? "null")).toEqual({ "notifications.webhookUrl": "https://hooks.example.com/[REDACTED]" });
+	});
+});
+
 describe("systemSettingsService change tracking", () => {
 	test("saving records the administrator on each value and tells the other admin sessions which keys changed", async () => {
 		const broadcast = stubMethod(realtimeService, "broadcastToAdmins", () => undefined);

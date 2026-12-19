@@ -26,6 +26,12 @@ const specPath = `${serverConfig.api.openapi.path}/json`;
 
 /** The header is the primary anti-indexing signal; the UI page repeats it in markup as well. */
 const ROBOTS_META_TAG = '<meta name="robots" content="noindex, nofollow">';
+/** Pinned API reference bundle and its Subresource Integrity digest, so a CDN change cannot run unreviewed script. */
+const SCALAR_API_REFERENCE_VERSION = "1.89.0";
+const SCALAR_CDN_URL = `https://cdn.jsdelivr.net/npm/@scalar/api-reference@${SCALAR_API_REFERENCE_VERSION}/dist/browser/standalone.min.js`;
+const SCALAR_INTEGRITY = "sha384-xe2T/vWpnA8/GyHv6E94/qAF/Ajwj9UzVI2Q5fRon0voFzu5RRIIc+3+XDsFp5zB";
+const UNPINNED_SCALAR_SCRIPT = `<script src="${SCALAR_CDN_URL}" crossorigin></script>`;
+const PINNED_SCALAR_SCRIPT = `<script src="${SCALAR_CDN_URL}" crossorigin integrity="${SCALAR_INTEGRITY}"></script>`;
 const HTML_HEAD_TAG = "<head>";
 
 /** The assembled host app, structurally: only its route table is read. */
@@ -253,9 +259,11 @@ if (serverConfig.api.openapi.enabled) {
 
 				// The stored page Response is reused for every request (Elysia clones it
 				// per handler call), so read a clone and leave the original unconsumed.
-				const html = await response.clone().text();
+				const html = (await response.clone().text())
+					.replace(HTML_HEAD_TAG, `${HTML_HEAD_TAG}${ROBOTS_META_TAG}`)
+					.replace(UNPINNED_SCALAR_SCRIPT, PINNED_SCALAR_SCRIPT);
 
-				return new Response(html.replace(HTML_HEAD_TAG, `${HTML_HEAD_TAG}${ROBOTS_META_TAG}`), {
+				return new Response(html, {
 					status: response.status,
 					headers: response.headers,
 				});
@@ -265,6 +273,7 @@ if (serverConfig.api.openapi.enabled) {
 			openapi({
 				path: serverConfig.api.openapi.path,
 				documentation: openApiDocumentation,
+				scalar: { version: SCALAR_API_REFERENCE_VERSION },
 			}),
 		);
 }

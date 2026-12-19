@@ -22,9 +22,9 @@ type SettingType = "string" | "number" | "boolean" | "enum" | "string_array";
 /**
  * How a generic settings view, export or audit snapshot publishes a sensitive value.
  * `secret` replaces the whole value with a marker; `structured` keeps the shape and
- * masks the sensitive fields the owning validator knows about.
+ * masks the sensitive fields the owning validator knows about; `url` keeps only the origin.
  */
-export type SettingRedaction = "secret" | "structured";
+export type SettingRedaction = "secret" | "structured" | "url";
 
 /**
  * What a write to a setting must do beyond storing the value. Every definition

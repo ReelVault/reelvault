@@ -140,6 +140,13 @@ test("redacts a setting whose definition is marked secret", () => {
 	expect(redactSettingValueForDefinition(secretDefinition, "")).toBe("");
 });
 
+test("redacts a webhook URL's path and query in a generic settings view", () => {
+	expect(redactSettingValue("notifications.webhookUrl", "https://hooks.example.com/services/T000/B000/secret?token=abc")).toBe(
+		"https://hooks.example.com/[REDACTED]",
+	);
+	expect(redactSettingValue("notifications.webhookUrl", "")).toBe("");
+});
+
 test("redacts the webhook signing secret in a generic settings view", () => {
 	expect(redactSettingValue("notifications.webhookSecretEncrypted", "whsec_s3cr3t")).toBe("[REDACTED]");
 	expect(redactSettingValue("notifications.webhookSecretEncrypted", "")).toBe("");

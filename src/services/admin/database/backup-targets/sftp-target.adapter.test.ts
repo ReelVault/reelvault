@@ -1,6 +1,6 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { statSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -212,6 +212,26 @@ test("retention deletes every past-count copy in one sftp session", async () => 
 
 	const remaining = (await readdir(fake.remoteDir)).filter((name) => name.endsWith(".sqlite")).toSorted();
 	expect(remaining).toEqual([newest]);
+});
+
+test("retention leaves a manifestless copy untouched instead of failing on its missing manifest", async () => {
+	const backup = await createTestBackup();
+	activeBackups.push(backup);
+	const fake = await installFakeSftp(1);
+	const oldest = "reelvault_backup_2026-11-26_00-00-00-000.sqlite";
+	const unmatched = "reelvault_backup_2026-11-27_00-00-00-000.sqlite";
+	const newest = "reelvault_backup_2026-11-29_00-00-00-000.sqlite";
+	for (const name of [oldest, unmatched, newest]) await copyTestBackup(backup.replication, fake.remoteDir, name);
+	await unlink(join(fake.remoteDir, `${unmatched}.manifest.json`));
+
+	const deleted = await applySftpRetention(fake.target, new AbortController().signal);
+
+	expect(deleted).toEqual([oldest]);
+	const remaining = (await readdir(fake.remoteDir)).filter((name) => name.endsWith(".sqlite")).toSorted();
+	expect(remaining).toEqual([unmatched, newest]);
+	const calls = await readCalls(fake.logPath);
+	const rmCommands = calls.flat().filter((command) => command.startsWith("rm "));
+	expect(rmCommands.some((command) => command.includes(unmatched))).toBe(false);
 });
 
 test("retention refuses an over-cap sftp listing and deletes nothing", async () => {

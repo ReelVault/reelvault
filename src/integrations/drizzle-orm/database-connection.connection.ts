@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
-import { mkdirSync } from "node:fs";
+import { closeSync, mkdirSync, openSync } from "node:fs";
 import { dirname } from "node:path";
+import { env } from "@/config/env.config";
 import { GIB, KIB, MIB } from "@/utils/bytes/bytes.utils";
 import { restrictToOwnerSync } from "@/utils/filesystem/file.utils";
 import { clamp } from "@/utils/math/math.utils";
@@ -75,6 +76,13 @@ const PROBE_PAGE_CACHE_KIB = 2 * KIB;
 
 Database.MAX_QUERY_CACHE_SIZE = QUERY_CACHE_ENTRIES;
 
+function isReadOnlyOpenError(error: unknown): boolean {
+	if (!isRecord(error)) return false;
+	const code = error.code;
+
+	return code === "EACCES" || code === "EPERM" || code === "EROFS";
+}
+
 /**
  * The two SQLite connections behind the database factory: the main connection
  * and the dedicated transaction connection, created lazily. Owns opening the
@@ -97,7 +105,13 @@ export class SqliteConnection {
 		// constructor runs at import time — a missing directory would surface as a
 		// raw SQLITE_CANTOPEN crash instead of a boot-time recovery. Owner-only:
 		// the folder holds the database and its WAL sidecars.
+		// Tests import this module process-wide; they pre-create the file 0600 and must
+		// keep the suite's own umask so unrelated mode assertions stay meaningful.
+		if (process.platform !== "win32" && env.NODE_ENV !== "test") process.umask(0o077);
 		mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+		// Pre-create the database owner-only so the very first open cannot create a
+		// world-readable file and the WAL/SHM sidecars inherit the same mode.
+		closeSync(openSync(path, "a", 0o600));
 		this.sqlite = new Database(path);
 		this.configureConnection(this.sqlite);
 		// The database holds password hashes, session tokens and backup credentials; the journal files follow its mode.
@@ -145,13 +159,22 @@ export class SqliteConnection {
 	}
 
 	/**
-	 * One real read of the database file on the probe connection. It reads
-	 * SQLite's own catalog, so it depends on no application table and still
-	 * proves the file is readable; a lock held elsewhere surfaces as
-	 * `SQLITE_BUSY` after the short probe timeout.
+	 * One real read of the database file on the probe connection, then a write
+	 * access check on the file itself: a database on a read-only file or mount
+	 * answers reads but cannot be written, so health must report it read-only.
+	 * Opening for append neither locks nor modifies the file, so it stays safe
+	 * while a writer holds the write lock.
 	 */
-	probe(): void {
+	probe(): "ok" | "read_only" {
 		this.getProbeConnection().query("SELECT 1 FROM sqlite_schema LIMIT 1").get();
+		try {
+			closeSync(openSync(this.path, "r+"));
+		} catch (error) {
+			if (isReadOnlyOpenError(error)) return "read_only";
+			throw error;
+		}
+
+		return "ok";
 	}
 
 	/**

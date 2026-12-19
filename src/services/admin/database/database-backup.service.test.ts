@@ -356,6 +356,52 @@ async function captureSummaryStatOutcome(names: readonly string[], failures: rea
 	}
 }
 
+describe("DatabaseBackupService heartbeat and manifest timestamps", () => {
+	it("reports manifest.createdAt over the file mtime for listings and the latest summary", async () => {
+		const backup = await databaseBackupService.createBackup();
+		const backupPath = join(serverConfig.paths.backups, backup.fileName);
+		try {
+			const future = new Date("2035-01-01T00:00:00.000Z");
+			await utimes(backupPath, future, future);
+
+			const listed = (await databaseBackupService.listBackups()).find((item) => item.fileName === backup.fileName);
+			const summary = await databaseBackupService.getLatestBackupSummary();
+
+			expect(listed?.createdAt).toBe(backup.createdAt);
+			expect(summary?.createdAt).toBe(backup.createdAt);
+		} finally {
+			await databaseBackupService.deleteBackup(backup.fileName);
+		}
+	});
+
+	it("seeds the heartbeat from the newest valid backup on disk", async () => {
+		const stamp = "2026-02-03T04:05:06.000Z";
+		const list = stubMethod(databaseBackupService, "listBackups", async () => [
+			{
+				fileName: "reelvault_backup_newer_invalid.sqlite",
+				filePath: "/backups/newer-invalid.sqlite",
+				sizeBytes: 1,
+				createdAt: "2026-03-01T00:00:00.000Z",
+				manifestStatus: "invalid" as const,
+			},
+			{
+				fileName: "reelvault_backup_valid.sqlite",
+				filePath: "/backups/valid.sqlite",
+				sizeBytes: 1,
+				createdAt: stamp,
+				manifestStatus: "valid" as const,
+			},
+		]);
+		try {
+			await databaseBackupService.seedHeartbeatFromDisk();
+
+			expect(databaseBackupService.getHeartbeat()).toEqual({ lastRunAt: stamp, lastSuccessAt: stamp, lastFailureAt: null });
+		} finally {
+			list.restore();
+		}
+	});
+});
+
 describe("DatabaseBackupService latest backup summary failures", () => {
 	afterEach(() => {
 		statBehavior = null;

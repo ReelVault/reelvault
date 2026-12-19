@@ -100,6 +100,48 @@ describe("pluginRouteDispatchService", () => {
 		expect(handled).toEqual([]);
 	});
 
+	test("refuses an unauthorized caller without reading its body", async () => {
+		registerPlugin([echoRoute()]);
+		let bodyRead = false;
+
+		const result = await pluginRouteDispatchService.dispatch(
+			createInput({
+				user: { id: "user-2", role: "user" },
+				readBody: () => {
+					bodyRead = true;
+
+					return { body: { secret: true } };
+				},
+			}),
+		);
+
+		expect(result).toMatchObject({ type: "forbidden" });
+		expect(bodyRead).toBe(false);
+		expect(handled).toEqual([]);
+	});
+
+	test("reads the body for an authorized route after checking access", async () => {
+		registerPlugin([echoRoute({ method: "POST", path: "/items" })]);
+		let bodyRead = false;
+
+		const result = await pluginRouteDispatchService.dispatch(
+			createInput({
+				method: "POST",
+				path: "/items",
+				user: { id: "user-1", role: "admin" },
+				readBody: () => {
+					bodyRead = true;
+
+					return { body: { count: 3 } };
+				},
+			}),
+		);
+
+		expect(result).toMatchObject({ type: "success" });
+		expect(bodyRead).toBe(true);
+		expect(handled[0]?.body).toEqual({ count: 3 });
+	});
+
 	test("rejects unauthenticated callers before the route handler runs", async () => {
 		registerPlugin([echoRoute()]);
 

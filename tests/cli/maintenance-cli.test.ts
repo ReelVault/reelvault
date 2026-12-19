@@ -59,6 +59,13 @@ describe("maintenance commands", () => {
 		expect(result.output).toContain("User not found: nobody@example.test");
 	});
 
+	test("reset-password warns when --password exposes the password in process arguments", async () => {
+		const result = await runScript(["scripts/admin/reset-password.script.ts", "nobody@example.test", "--password", "visible-pass"]);
+
+		expect(result.exitCode).toBe(1);
+		expect(result.output).toContain("--password is visible in process listings");
+	});
+
 	test("reset-password without an email prints the usage and fails", async () => {
 		const result = await runScript(["scripts/admin/reset-password.script.ts"]);
 

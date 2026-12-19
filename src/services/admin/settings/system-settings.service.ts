@@ -42,6 +42,7 @@ import { toMap } from "@/utils/array/array.utils";
 import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger, setLogLevel } from "@/utils/logging/logger.utils";
+import { isRedactedUrlMarker } from "@/utils/logging/sanitize.utils";
 import { isRecord } from "@/utils/types/type.utils";
 
 /** The rows read at init, pinned to the store revision they were loaded with. */
@@ -66,6 +67,22 @@ export function parseSettingValue<K extends SystemSettingKey>(key: K, rawValue: 
 	if (parsedValue === null) throw invalidSettingValue(key, def);
 
 	return parsedValue;
+}
+
+/**
+ * Whether a settings write submits the redacted view of the stored value again
+ * (settings form or export -> import). Such a write keeps the stored value; a
+ * redacted URL marker that does not match the stored URL is refused.
+ */
+function keepsStoredRedactedSetting(key: SystemSettingKey, rawValue: unknown, storedValue: unknown): boolean {
+	const definition = SYSTEM_SETTINGS[key];
+	if (definition.redaction === "secret" && rawValue === REDACTED_SETTING_VALUE) return true;
+	if (definition.redaction === "url" && typeof rawValue === "string" && isRedactedUrlMarker(rawValue)) {
+		if (rawValue === redactSettingValue(key, storedValue)) return true;
+		throw invalidSettingValue(key, definition);
+	}
+
+	return definition.redaction !== undefined && rawValue === redactSettingValue(key, storedValue);
 }
 
 function invalidSettingValue(key: SystemSettingKey, def: SettingDefinition): DomainError {
@@ -268,13 +285,14 @@ class SystemSettingsService {
 
 		for (const [rawKey, rawValue] of Object.entries(updates)) {
 			const key = toSettingKey(rawKey);
+			const storedValue = systemSettingsStore.getWithMeta(key).value;
 			// A redacted export marker is not a secret: importing an export back keeps the stored value.
-			if (SYSTEM_SETTINGS[key].redaction === "secret" && rawValue === REDACTED_SETTING_VALUE) continue;
+			if (keepsStoredRedactedSetting(key, rawValue, storedValue)) continue;
 			const { parsedValue, finalSerialized } = this.parseAndSerialize(key, rawValue);
 			await assertSettingAllowed(key, parsedValue);
 
 			// Record "before" only after successful parsing — the audit must contain real changes only.
-			beforeValues[key] = redactSettingValue(key, systemSettingsStore.getWithMeta(key).value);
+			beforeValues[key] = redactSettingValue(key, storedValue);
 			afterValues.set(key, parsedValue);
 
 			// Saving the definition default drops the override instead of persisting it:

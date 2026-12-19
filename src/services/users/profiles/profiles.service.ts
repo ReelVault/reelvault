@@ -80,7 +80,7 @@ function unlockTargetForSwitch(target: ProfileRow, body: SwitchProfile, context:
 		});
 	}
 
-	const unlocked = isProfileUnlocked(target, context.unlockToken, env.BETTER_AUTH_SECRET);
+	const unlocked = isProfileUnlocked(target, context.unlockToken, env.BETTER_AUTH_SECRET, context.sessionId);
 	if (!(body.pin || unlocked)) {
 		throw new DomainError("forbidden", "Switching out of a locked profile requires the target PIN", {
 			code: "profile.switch_locked",
@@ -445,7 +445,9 @@ class ProfilesService {
 			// the current PIN hash. Only meaningful for PIN-protected profiles — a token
 			// issued for an unprotected profile must not unlock it after a PIN is added.
 			let unlockToken: string | null = null;
-			if (storedPin) unlockToken = signProfileUnlock(profile.id, env.BETTER_AUTH_SECRET, profilePinFingerprint(storedPin));
+			if (storedPin && context.sessionId) {
+				unlockToken = signProfileUnlock(profile.id, context.sessionId, env.BETTER_AUTH_SECRET, profilePinFingerprint(storedPin));
+			}
 
 			await profileSessionLockService.recordSwitch(context.sessionId, profile);
 			// The socket cached the old role/profile at handshake; close it with a retryable

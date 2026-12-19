@@ -43,7 +43,7 @@ export const NOTIFICATIONS_SETTINGS_DEFINITIONS = defineSettings(
 	creator.boolean("notifications.pushEnabled", false),
 	// Core webhook. The URL and the type list are ordinary settings; the signing
 	// secret is stored encrypted and is never returned by a settings read.
-	creator.string("notifications.webhookUrl", ""),
+	creator.string("notifications.webhookUrl", "", { redaction: "url" }),
 	creator.string("notifications.webhookTypes", ""),
 	// Marked secret: every reads/export/audit view publishes a marker, never the ciphertext.
 	creator.string("notifications.webhookSecretEncrypted", "", { redaction: "secret" }),

@@ -94,6 +94,26 @@ describe("database connection pragmas", () => {
 		}
 	});
 
+	test("sets an owner-only umask before opening a production database", () => {
+		const path = join(root, "umask-probe.sqlite");
+		const result = Bun.spawnSync(
+			[
+				process.execPath,
+				"--no-env-file",
+				"-e",
+				`import { SqliteConnection } from "./src/integrations/drizzle-orm/database-connection.connection.ts";
+import { statSync } from "node:fs";
+const path = process.argv[1];
+new SqliteConnection(path).closeAll();
+console.log((process.umask() & 0o777).toString(8), (statSync(path).mode & 0o777).toString(8));`,
+				path,
+			],
+			{ env: { ...Bun.env, NODE_ENV: "production" }, stdout: "pipe", stderr: "pipe" },
+		);
+		expect(result.exitCode).toBe(0);
+		expect(result.stdout.toString().trim()).toBe("77 600");
+	});
+
 	test("refreshes planner statistics without leaving the analyze sample limit behind", async () => {
 		const factory = createFactory(8 * 1_024 * 1_024); // 8 GiB
 		factory.migrate();
@@ -239,7 +259,7 @@ describe("database health probe", () => {
 	test("the probe reads the database file and cannot write it", () => {
 		const factory = createFactory(1_024 * 1_024);
 
-		expect(factory.ping()).toBeUndefined();
+		expect(factory.ping()).toBe("ok");
 		expect(() => factory.getProbeClient().run("CREATE TABLE probe_write (id INTEGER)")).toThrow(
 			expect.objectContaining({ code: "SQLITE_READONLY" }),
 		);
@@ -267,7 +287,7 @@ describe("database health probe", () => {
 		try {
 			// WAL lets the probe read while the writer is open; it must not queue
 			// on the in-process write lock.
-			expect(factory.ping()).toBeUndefined();
+			expect(factory.ping()).toBe("ok");
 		} finally {
 			release();
 			await holder;

@@ -202,6 +202,8 @@ export class DatabaseRestoreService {
 	private readonly getFreeBytes: (path: string) => Promise<number>;
 	private readonly freeBytesTimeoutMs: number;
 	private readonly restartCoordinator: RestartCoordinator;
+	/** Set from the start of a restore until it finishes or schedules the restart. */
+	private restoreInFlight = false;
 
 	constructor(
 		countActiveStreams: () => number = () => streamingManager.getAllActiveSessions().length,
@@ -256,104 +258,113 @@ export class DatabaseRestoreService {
 		cwd: string,
 		options: RestoreOptions = {},
 	): Promise<AdminDatabaseRestoreWithManifest> {
+		if (this.restoreInFlight) {
+			throw new DomainError("conflict", "A database restore is already in progress", { code: "conflict" });
+		}
+		this.restoreInFlight = true;
 		const { signal, operationId, actorUserId, onValidated } = options;
 		let swapScheduled = false;
-		return await runSafely(this, "restore", async () => {
-			try {
-				throwIfAborted(signal);
-				const dbPath = join(rootDir, dbFileName);
-				const validation = await this.validate(fileName, dbPath, { ...options, enforceGuards: true });
-				reportProgress(operationId, "restore.validated");
-				throwIfAborted(signal);
-				if (!validation.diskSpace.sufficient) {
-					throw new DomainError("conflict", "Not enough disk space to stage a restore", {
-						code: "database.restore_insufficient_disk_space",
-						params: validation.diskSpace,
-					});
-				}
-				// Guards passed: consume the caller's single-use confirmation here, atomically, before
-				// the first staged write or restart. A guard refusal above leaves the token valid; a
-				// concurrent or expired confirmation is refused here before any side effect.
-				onValidated?.();
-				throwIfAborted(signal);
-
-				const stagedPath = `${dbPath}.restore`;
-				reportProgress(operationId, "restore.staging");
-				await Bun.write(stagedPath, Bun.file(validation.backup.filePath));
-				restrictToOwnerSync(stagedPath);
-				let restoredSha256: string;
-				let preRestore: { fileName: string; filePath: string };
+		try {
+			return await runSafely(this, "restore", async () => {
 				try {
-					await verifyStagedCopy(validation, stagedPath);
 					throwIfAborted(signal);
-					if (validation.pathRemap.mappings.length > 0) {
-						reportProgress(operationId, "restore.remapping");
-						const rewritten = databaseMaintenanceRepository.applyPathRemaps(stagedPath, validation.pathRemap.mappings);
-						this.logger.info("Remapped library paths in the staged restore", rewritten);
+					const dbPath = join(rootDir, dbFileName);
+					const validation = await this.validate(fileName, dbPath, { ...options, enforceGuards: true });
+					reportProgress(operationId, "restore.validated");
+					throwIfAborted(signal);
+					if (!validation.diskSpace.sufficient) {
+						throw new DomainError("conflict", "Not enough disk space to stage a restore", {
+							code: "database.restore_insufficient_disk_space",
+							params: validation.diskSpace,
+						});
 					}
-					await fsyncFile(stagedPath);
-					restoredSha256 = (await hashSqliteContentFile(stagedPath)).sha256;
+					// Guards passed: consume the caller's single-use confirmation here, atomically, before
+					// the first staged write or restart. A guard refusal above leaves the token valid; a
+					// concurrent or expired confirmation is refused here before any side effect.
+					onValidated?.();
 					throwIfAborted(signal);
-					reportProgress(operationId, "restore.safety_backup");
-					databaseBackupService.protectBackupFiles([validation.backup.fileName]);
-					preRestore = await databaseBackupService.createBackup({ protectedFileNames: [validation.backup.fileName] });
-					databaseBackupService.protectBackupFiles([preRestore.fileName]);
+
+					const stagedPath = `${dbPath}.restore`;
+					reportProgress(operationId, "restore.staging");
+					await Bun.write(stagedPath, Bun.file(validation.backup.filePath));
+					restrictToOwnerSync(stagedPath);
+					let restoredSha256: string;
+					let preRestore: { fileName: string; filePath: string };
+					try {
+						await verifyStagedCopy(validation, stagedPath);
+						throwIfAborted(signal);
+						if (validation.pathRemap.mappings.length > 0) {
+							reportProgress(operationId, "restore.remapping");
+							const rewritten = databaseMaintenanceRepository.applyPathRemaps(stagedPath, validation.pathRemap.mappings);
+							this.logger.info("Remapped library paths in the staged restore", rewritten);
+						}
+						await fsyncFile(stagedPath);
+						restoredSha256 = (await hashSqliteContentFile(stagedPath)).sha256;
+						throwIfAborted(signal);
+						reportProgress(operationId, "restore.safety_backup");
+						databaseBackupService.protectBackupFiles([validation.backup.fileName]);
+						preRestore = await databaseBackupService.createBackup({ protectedFileNames: [validation.backup.fileName] });
+						databaseBackupService.protectBackupFiles([preRestore.fileName]);
+					} catch (error) {
+						await Promise.all([deleteFile(stagedPath), deleteFile(`${stagedPath}-journal`)]);
+						throw error;
+					}
+
+					// The detached helper can no longer report through this process, so it leaves
+					// a marker in the data directory for the restarted server to read.
+					const marker: RestoreMarker = {
+						fileName: validation.backup.fileName,
+						actorUserId: actorUserId ?? "",
+						operationId: operationId ?? "",
+						outcome: "pending",
+						path: dbPath,
+						preRestoreBackup: preRestore.fileName,
+						preRestoreBackupPath: preRestore.filePath,
+						restoredSha256,
+						secretFingerprint: secretFingerprint(env.BETTER_AUTH_SECRET),
+					};
+					const markerPath = restoreMarkerPath(rootDir);
+					// The marker names the account, operation and database path; beside the staged copy it is owner-only.
+					await writeFileAtomic(markerPath, `${JSON.stringify(marker)}\n`, { durable: true, chmod: 0o600 });
+					const completedMarker = `${JSON.stringify({ ...marker, outcome: "completed" })}\n`;
+					const failedMarker = `${JSON.stringify({ ...marker, outcome: "failed" })}\n`;
+
+					// The swap is now inevitable: no cancellation checks past this point.
+					// The shared restart coordinator waits for this process to exit, swaps
+					// the staged database in (same-directory rename first, cp fallback),
+					// writes the marker and relaunches through the platform restart path.
+					databaseMaintenanceService.invalidateIntegrityCache();
+					reportProgress(operationId, "restore.swap_scheduled");
+					swapScheduled = true;
+					this.restartCoordinator.scheduleRestart({
+						launchDir: cwd,
+						afterExit: [swapDatabase(stagedPath, dbPath)],
+						marker: { path: markerPath, completedContent: completedMarker, failedContent: failedMarker },
+					});
+
+					this.logger.warn("Database restore scheduled — the server will restart", {
+						from: validation.backup.filePath,
+						to: dbPath,
+						preRestoreBackup: preRestore.fileName,
+					});
+					reportProgress(operationId, "restore.restarting");
+
+					return {
+						success: true,
+						restarting: true,
+						restoredFrom: validation.backup.fileName,
+						preRestoreBackup: preRestore.fileName,
+						manifestStatus: validation.inspection.status === "legacy" ? "legacy" : "valid",
+					};
 				} catch (error) {
-					await Promise.all([deleteFile(stagedPath), deleteFile(`${stagedPath}-journal`)]);
+					if (!swapScheduled) reportProgress(operationId, "restore.failed");
 					throw error;
 				}
-
-				// The detached helper can no longer report through this process, so it leaves
-				// a marker in the data directory for the restarted server to read.
-				const marker: RestoreMarker = {
-					fileName: validation.backup.fileName,
-					actorUserId: actorUserId ?? "",
-					operationId: operationId ?? "",
-					outcome: "pending",
-					path: dbPath,
-					preRestoreBackup: preRestore.fileName,
-					preRestoreBackupPath: preRestore.filePath,
-					restoredSha256,
-					secretFingerprint: secretFingerprint(env.BETTER_AUTH_SECRET),
-				};
-				const markerPath = restoreMarkerPath(rootDir);
-				// The marker names the account, operation and database path; beside the staged copy it is owner-only.
-				await writeFileAtomic(markerPath, `${JSON.stringify(marker)}\n`, { durable: true, chmod: 0o600 });
-				const completedMarker = `${JSON.stringify({ ...marker, outcome: "completed" })}\n`;
-				const failedMarker = `${JSON.stringify({ ...marker, outcome: "failed" })}\n`;
-
-				// The swap is now inevitable: no cancellation checks past this point.
-				// The shared restart coordinator waits for this process to exit, swaps
-				// the staged database in (same-directory rename first, cp fallback),
-				// writes the marker and relaunches through the platform restart path.
-				databaseMaintenanceService.invalidateIntegrityCache();
-				reportProgress(operationId, "restore.swap_scheduled");
-				swapScheduled = true;
-				this.restartCoordinator.scheduleRestart({
-					launchDir: cwd,
-					afterExit: [swapDatabase(stagedPath, dbPath)],
-					marker: { path: markerPath, completedContent: completedMarker, failedContent: failedMarker },
-				});
-
-				this.logger.warn("Database restore scheduled — the server will restart", {
-					from: validation.backup.filePath,
-					to: dbPath,
-					preRestoreBackup: preRestore.fileName,
-				});
-				reportProgress(operationId, "restore.restarting");
-
-				return {
-					success: true,
-					restarting: true,
-					restoredFrom: validation.backup.fileName,
-					preRestoreBackup: preRestore.fileName,
-					manifestStatus: validation.inspection.status === "legacy" ? "legacy" : "valid",
-				};
-			} catch (error) {
-				if (!swapScheduled) reportProgress(operationId, "restore.failed");
-				throw error;
-			}
-		});
+			});
+		} catch (error) {
+			this.restoreInFlight = false;
+			throw error;
+		}
 	}
 
 	/** Warns when the backup's stored secrets were sealed with another server secret (then they cannot be decrypted after restore). */

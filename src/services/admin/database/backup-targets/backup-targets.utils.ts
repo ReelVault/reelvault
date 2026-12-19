@@ -4,6 +4,15 @@ import { DomainError } from "@/utils/errors/domain.errors";
 /** Backup names are timestamped, so lexical order is chronological order. */
 export const BACKUP_FILE_PATTERN = /^reelvault_backup_.+\.sqlite$/;
 
+/** Conservative replica transfer floor plus a fixed connect/handshake allowance. */
+const REPLICATION_BASE_TIMEOUT_MS = 30_000;
+const MIN_REPLICATION_BYTES_PER_SECOND = 128 * 1024;
+
+/** Size-scaled deadline for one target replication (database + manifest upload and verification). */
+export function replicationTimeoutMs(sizeBytes: number): number {
+	return REPLICATION_BASE_TIMEOUT_MS + Math.ceil(Math.max(0, sizeBytes) / MIN_REPLICATION_BYTES_PER_SECOND) * 1000;
+}
+
 export function backupManifestName(fileName: string): string {
 	return `${fileName}.manifest.json`;
 }

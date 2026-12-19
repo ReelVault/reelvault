@@ -1,13 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AdminUpdateRelease } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import type { ArchiveFetcher } from "@/plugins/catalog/plugin-package/download.fetcher";
+import { databaseBackupService } from "@/services/admin/database/database-backup.service";
+import { databaseMaintenanceService } from "@/services/admin/database/database-maintenance.service";
+import { updateHistoryService } from "@/services/updates/update-history.service";
 import { createLogger } from "@/utils/logging/logger.utils";
+import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { waitFor } from "../../../../tests/helpers/wait.helper";
-import { cleanupDownload, downloadVerifiedArchive } from "./install.runner";
+import { cleanupDownload, downloadVerifiedArchive, preUpdateCheck } from "./install.runner";
 import type { UpdateInstallState } from "./update-install.types";
 
 const ARCHIVE_BYTES = new TextEncoder().encode("fixture-archive-bytes-for-rv49");
@@ -170,5 +174,41 @@ describe("verified archive download", () => {
 			code: "update.checksum_mismatch",
 		});
 		expect(packageTempDirs()).toEqual(before);
+	});
+});
+
+describe("pre-update database check", () => {
+	test("protects the backup linked to the current rollback point from rotation", async () => {
+		const root = await Bun.$`mktemp -d`.text().then((value) => value.trim());
+		const previous = join(root, ".previous");
+		mkdirSync(join(previous, "server"), { recursive: true });
+		writeFileSync(join(previous, "SERVER_VERSION"), "1.6.0");
+		writeFileSync(
+			join(previous, "SERVER_META.json"),
+			JSON.stringify({ version: "1.6.0", backupFileName: "reelvault_backup_linked.sqlite" }),
+		);
+		const testState: UpdateInstallState = { ...state(async () => archiveResponse()), root };
+		const create = stubMethod(databaseBackupService, "createBackup", async () => ({
+			fileName: "reelvault_backup_new.sqlite",
+			filePath: join(root, "reelvault_backup_new.sqlite"),
+			sizeBytes: 1,
+			createdAt: "2026-01-01T00:00:00.000Z",
+			manifestStatus: "valid" as const,
+		}));
+		const record = stubMethod(updateHistoryService, "recordBackup", async () => undefined);
+		const check = stubMethod(databaseMaintenanceService, "checkIntegrity", async () => ({ ok: true, errors: [] }));
+		try {
+			const result = await preUpdateCheck(testState, "history-1");
+
+			expect(create.calls).toHaveLength(1);
+			expect(create.calls[0]?.[0]).toEqual({ protectedFileNames: ["reelvault_backup_linked.sqlite"] });
+			expect(record.calls[0]?.slice(1)).toEqual(["reelvault_backup_new.sqlite"]);
+			expect(result.backupFileName).toBe("reelvault_backup_new.sqlite");
+		} finally {
+			create.restore();
+			record.restore();
+			check.restore();
+			await Bun.$`rm -rf ${root}`;
+		}
 	});
 });

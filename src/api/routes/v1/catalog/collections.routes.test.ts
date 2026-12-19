@@ -52,6 +52,18 @@ interface CollectionBody {
 	images?: Array<{ imageType: string; data: { id: string } | null }>;
 }
 
+test("the collection list refuses an account with a restricted profile when no profile is selected", async () => {
+	await insertUsers(client(), { id: "user-gated", name: "Gated", email: "gated@example.com", emailVerified: true });
+	await insertProfiles(client(), { id: "profile-gated", userId: "user-gated", name: "Kids", pin: "stored-pin" });
+	signIn("user-gated");
+
+	const response = await app.handle(new Request("http://localhost/collections", { headers: { authorization: "Bearer test" } }));
+	const body = (await response.json()) as { code?: string };
+
+	expect(response.status).toBe(401);
+	expect(body.code).toBe("auth.profile_required");
+});
+
 test("a collection answers exactly its core row without actions or images", async () => {
 	signIn();
 

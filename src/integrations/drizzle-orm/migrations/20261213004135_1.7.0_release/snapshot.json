@@ -1,7 +1,7 @@
 {
 	"version": "7",
 	"dialect": "sqlite",
-	"id": "12c4935b-bc0c-42c5-a3bc-c179e1131ee4",
+	"id": "772df927-016b-48b2-92a9-31c233136bc9",
 	"prevIds": ["8ad3a8bb-6140-4a01-8136-049064c0e48b"],
 	"ddl": [
 		{
@@ -365,6 +365,26 @@
 		{
 			"table": "admin_audit_logs",
 			"name": "actor_user_id",
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"entityType": "columns"
+		},
+		{
+			"table": "admin_audit_logs",
+			"name": "actor_email",
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"entityType": "columns"
+		},
+		{
+			"table": "admin_audit_logs",
+			"name": "actor_name",
 			"type": "text",
 			"notNull": false,
 			"autoincrement": false,
@@ -11923,17 +11943,6 @@
 			"where": null,
 			"origin": "manual",
 			"entityType": "indexes"
-		},
-		{
-			"table": "admin_audit_logs",
-			"name": "fk_admin_audit_logs_actor_user_id_users_id_fk",
-			"columns": ["actor_user_id"],
-			"tableTo": "users",
-			"columnsTo": ["id"],
-			"onUpdate": "NO ACTION",
-			"onDelete": "SET NULL",
-			"nameExplicit": false,
-			"entityType": "fks"
 		},
 		{
 			"table": "media_artifacts",

@@ -117,6 +117,28 @@ export function secureRandomInt(min: number, max: number): number {
 /** Modular-crypt prefixes Bun.password emits and verifies: argon2id (the default), bcrypt and scrypt. */
 const HASH_PREFIX_REGEX = /^\$(?:argon2id|scrypt|2[ab])\$/;
 
+/** Argon2id PIN hashing allocates ~64 MiB per call; cap concurrent calls so request floods cannot exhaust RAM. */
+const PIN_CRYPTO_MAX_CONCURRENCY = 2;
+let activePinCrypto = 0;
+const pinCryptoWaiters: Array<() => void> = [];
+
+async function withPinCryptoSlot<T>(work: () => Promise<T>): Promise<T> {
+	if (activePinCrypto < PIN_CRYPTO_MAX_CONCURRENCY) {
+		activePinCrypto++;
+	} else {
+		await new Promise<void>((resolve) => {
+			pinCryptoWaiters.push(resolve);
+		});
+	}
+	try {
+		return await work();
+	} finally {
+		const next = pinCryptoWaiters.shift();
+		if (next) next();
+		else activePinCrypto--;
+	}
+}
+
 /** Whether the stored PIN is already a modular-crypt hash rather than a legacy plaintext value. */
 export function isProfilePinHashed(storedPin: string): boolean {
 	return HASH_PREFIX_REGEX.test(storedPin);
@@ -130,7 +152,7 @@ export function isProfilePinHashed(storedPin: string): boolean {
 export async function hashProfilePin(pin: string | undefined | null): Promise<string | undefined> {
 	if (!pin) return undefined;
 
-	return await password.hash(pin);
+	return await withPinCryptoSlot(() => password.hash(pin));
 }
 
 /**
@@ -142,7 +164,7 @@ export async function hashProfilePin(pin: string | undefined | null): Promise<st
 export async function verifyProfilePin(storedPin: string, providedPin: string): Promise<boolean> {
 	if (isProfilePinHashed(storedPin)) {
 		try {
-			return await password.verify(providedPin, storedPin);
+			return await withPinCryptoSlot(() => password.verify(providedPin, storedPin));
 		} catch (error) {
 			throw new DomainError("internal", "Profile PIN verification failed", { code: "internal", cause: error });
 		}

@@ -66,6 +66,7 @@ async function resolveCurrentProfile(
 	selectedProfileId: unknown,
 	unlockValue: unknown,
 	userId: string,
+	sessionId?: string,
 ): Promise<ResolvedProfile> {
 	const profileId = selectedProfileId ?? request.headers.get("x-profile-id");
 	let rawProfile: ProfileRow | null = null;
@@ -76,7 +77,7 @@ async function resolveCurrentProfile(
 	if (!ownedProfile) return { profile: null, locked: false };
 
 	const unlockToken = typeof unlockValue === "string" ? unlockValue : undefined;
-	if (isProfileLocked(ownedProfile, unlockToken, env.BETTER_AUTH_SECRET)) return { profile: null, locked: true };
+	if (isProfileLocked(ownedProfile, unlockToken, env.BETTER_AUTH_SECRET, sessionId)) return { profile: null, locked: true };
 
 	return { profile: ownedProfile, locked: false };
 }
@@ -180,7 +181,7 @@ export const sessionResolver = {
 	},
 
 	/** The principal behind a machine integration key. */
-	async fromApiKey(request: Request, apiKey: string, selectedProfileId: unknown, unlockValue: unknown): Promise<ResolvedSession> {
+	async fromApiKey(request: Request, apiKey: string, selectedProfileId: unknown): Promise<ResolvedSession> {
 		const principal = await apiKeysService.authenticate(apiKey);
 		if (!principal) return sessionResolver.anonymous();
 
@@ -195,7 +196,8 @@ export const sessionResolver = {
 		const user = principal.user;
 		if (isBlockedAccount(user, new Date()) || !isTwoFactorLoginAllowed(user)) return sessionResolver.anonymous();
 
-		const resolvedProfile = await resolveCurrentProfile(request, selectedProfileId, unlockValue, user.id);
+		// An API key has no browser session, so a profile_unlock cookie can never unlock a PIN profile for it.
+		const resolvedProfile = await resolveCurrentProfile(request, selectedProfileId, null, user.id);
 
 		return {
 			user,
@@ -269,7 +271,7 @@ export const sessionResolver = {
 		if (lockedProfile) {
 			resolvedProfile = { profile: lockedProfile, locked: false };
 		} else {
-			resolvedProfile = await resolveCurrentProfile(request, selectedProfileId, unlockValue, user.id);
+			resolvedProfile = await resolveCurrentProfile(request, selectedProfileId, unlockValue, user.id, viewerSession.id);
 		}
 
 		return {
