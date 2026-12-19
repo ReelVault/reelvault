@@ -2,11 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 import openapi from "@elysiajs/openapi";
 import Elysia from "elysia";
+import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { apiRouter } from "@/api/routes/api.routes";
 import { serverConfig } from "@/config/server/server.config";
 import { compressionMiddleware } from "./compression.middleware";
 import { createOpenApiSpecCache, openApiDocumentation, openapiMiddleware } from "./openapi.middleware";
 import { describeSpecParameters } from "./openapi-parameter-descriptions.utils";
+import { clearRateLimitBuckets } from "./rate-limit.middleware";
 
 const specUrl = `http://localhost${serverConfig.api.openapi.path}/json`;
 const STRONG_ETAG_PATTERN = /^"[0-9a-f]{64}"$/;
@@ -202,5 +204,24 @@ describe("primed OpenAPI document", () => {
 
 		expect(cache.prime({ routes: [] })).toBe(false);
 		expect(cache.current()).toBeUndefined();
+	});
+});
+
+describe("OpenAPI surface budget", () => {
+	test("refuses the request past the per-address budget with the shared rate-limit code", async () => {
+		clearRateLimitBuckets();
+		const app = new Elysia().use(domainErrorsMiddleware).use(openapiMiddleware);
+		const statuses: number[] = [];
+		let limitedCode: unknown;
+		for (let index = 0; index < 61; index++) {
+			const response = await app.handle(new Request(specUrl));
+			statuses.push(response.status);
+			if (response.status === 429) limitedCode = ((await response.json()) as { code?: unknown }).code;
+		}
+		clearRateLimitBuckets();
+
+		expect(statuses.slice(0, 60)).toEqual(Array.from({ length: 60 }, () => 200));
+		expect(statuses[60]).toBe(429);
+		expect(limitedCode).toBe("rate_limit.exceeded");
 	});
 });

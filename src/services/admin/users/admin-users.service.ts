@@ -336,7 +336,11 @@ class AdminUsersService {
 			// awaits: sequential — ordered teardown, then delete
 			const profiles = await profilesRepository.findByUserId(userId);
 			await revokeUserSessions([userId], context);
-			await betterAuthApi.removeUser({ userId, headers: context.headers });
+			// removeUser needs the caller's better-auth session; an API-key caller has
+			// none, and the host has already authorized the actor above, so the record
+			// is removed through the same internal cleanup directly.
+			if (context.sessionId) await betterAuthApi.removeUser({ userId, headers: context.headers });
+			else await betterAuthApi.removeUserRecord(userId);
 			// A principal cached between the revocation and the delete would outlive the account.
 			apiKeysService.invalidateAuthenticateCache();
 			// The cascade bypasses the repositories, so the caches of the deleted profiles are dropped here.

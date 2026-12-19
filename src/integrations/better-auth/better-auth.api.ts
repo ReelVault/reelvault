@@ -137,6 +137,17 @@ export const betterAuthApi = {
 		);
 	},
 
+	/**
+	 * Removes a user without a caller session. `removeUser` requires one, so a
+	 * caller the host authorized itself (an administrator's API key) would be
+	 * refused there; this runs the same internal cleanup (sessions, accounts,
+	 * hooks, cached sessions) the session-backed route ends in.
+	 */
+	async removeUserRecord(userId: string): Promise<void> {
+		const context = await auth.$context;
+		await mutateAuth(async () => await withAuthFailures(async () => await context.internalAdapter.deleteUser(userId)));
+	},
+
 	async enableTwoFactor(input: { password: string; headers: Headers }): Promise<Response> {
 		return await mutateAuth(
 			async () => await auth.api.enableTwoFactor({ body: { password: input.password }, headers: input.headers, asResponse: true }),

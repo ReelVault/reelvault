@@ -157,6 +157,31 @@ function getClientIp(request: Request, server: RateLimitContext["server"]): stri
 	return toRateLimitKey(ip);
 }
 
+/**
+ * The OpenAPI surface is mounted before this middleware in the app chain, so the
+ * global budget never sees it; it carries its own per-address bucket instead of
+ * being unthrottled. Generous for a human browsing the reference, bounded for a
+ * script.
+ */
+const OPENAPI_LIMIT = routeLimit("openapi", 60);
+
+/** Consumes the OpenAPI surface's budget; called by the OpenAPI middleware's hook for its own paths. */
+export function enforceOpenApiBudget(context: { request: Request; server: RateLimitContext["server"]; set: { headers: unknown } }): void {
+	const key = `${OPENAPI_LIMIT.name}:ip:${getClientIp(context.request, context.server)}`;
+	const result = rateLimiter.consume(key, OPENAPI_LIMIT.max, OPENAPI_LIMIT.windowMs, Date.now(), OPENAPI_LIMIT.name);
+	setRateLimitHeaders(context.set.headers, OPENAPI_LIMIT.max, result.remaining, result.resetMs);
+	if (!result.allowed) {
+		denyRateLimit({
+			scope: "route",
+			route: OPENAPI_LIMIT.name,
+			key,
+			windowMs: OPENAPI_LIMIT.windowMs,
+			request: context.request,
+			resetMs: result.resetMs,
+		});
+	}
+}
+
 export function isExemptFromGlobalLimit(request: Request): boolean {
 	if (request.method === "OPTIONS") return true;
 

@@ -154,6 +154,8 @@
 
 ### Fixes
 
+- **The API reference has its own request budget** - `/openapi` and `/openapi/json` are limited per client address like the rest of the server instead of being unthrottled.
+- **An administrator with an API key can delete accounts** - deleting a user no longer fails when the caller authenticated with an API key instead of a browser session.
 - **A health check says whether its fresh probe ran** - when `?fresh=true` is requested without administrator rights the answer now carries `X-Health-Fresh: false` (the cached result is returned as before), so a client can tell a live check from a cached one instead of assuming the flag was honored.
 - **Log lines keep their real timestamp** - plain-text log entries are dated from the log file instead of the moment the viewer reads them.
 - **The metrics endpoint reports the heap limit** - `/metrics` exposes the process heap limit beside the used heap, so heap usage can be alerted on.

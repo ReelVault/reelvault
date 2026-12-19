@@ -6,6 +6,7 @@ import { createHash } from "@/utils/crypto/crypto.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { isRecord } from "@/utils/types/type.utils";
 import { describeSpecParameters } from "./openapi-parameter-descriptions.utils";
+import { enforceOpenApiBudget } from "./rate-limit.middleware";
 
 const logger = createLogger("OpenApiMiddleware");
 
@@ -209,6 +210,15 @@ if (serverConfig.api.openapi.enabled) {
 	// per negotiated encoding, memoized on the spec) is one the compression hook
 	// passes through untouched.
 	openapiMiddleware
+		// The surface mounts before the rate limiter, so it pays its own budget here.
+		// Registered first: a throttled request is refused before the spec is served.
+		.use(
+			new Elysia({ name: "OpenApiBudget" }).onBeforeHandle({ as: "global" }, ({ path, request, server, set }) => {
+				if (path !== serverConfig.api.openapi.path && !path.startsWith(`${serverConfig.api.openapi.path}/`)) return;
+
+				enforceOpenApiBudget({ request, server, set });
+			}),
+		)
 		.use(
 			new Elysia({ name: "OpenApiSpecCache" })
 				.onBeforeHandle(({ path, request }) => {

@@ -250,3 +250,16 @@ describe("API key sockets", () => {
 		realtimeService.unregister("socket-rotated");
 	});
 });
+
+describe("API key administration", () => {
+	test("an administrator's API key can delete another account", async () => {
+		const adminId = await seedUser("admin");
+		const targetId = await seedUser("user");
+		const { key } = await createKey(adminId, "full");
+
+		const response = await send("DELETE", `/v1/admin/users/${targetId}`, { headers: { "x-api-key": key } });
+
+		expect(response.status).toBe(204);
+		expect(await client.select({ id: users.id }).from(users).where(eq(users.id, targetId))).toEqual([]);
+	});
+});
