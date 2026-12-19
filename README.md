@@ -223,7 +223,7 @@ This repository is the **server**. It is built with Bun, Elysia and SQLite.
 <details>
 <summary><b>Run it from source</b></summary>
 
-You need [Bun](https://bun.sh) 1.4.5 or newer, plus `ffmpeg` and `ffprobe` on your `PATH`.
+You need [Bun](https://bun.sh) 1.5.0 or newer, plus `ffmpeg` and `ffprobe` on your `PATH`.
 
 ```bash
 git clone https://github.com/ReelVault/reelvault.git

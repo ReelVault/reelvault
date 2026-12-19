@@ -4,12 +4,12 @@
 	"description": "ReelVault Media Server",
 	"type": "module",
 	"private": true,
-	"packageManager": "bun@1.4.5",
+	"packageManager": "bun@1.5.0",
 	"patchedDependencies": {
 		"elysia@1.4.32": "patches/elysia@1.4.32.patch"
 	},
 	"engines": {
-		"bun": ">=1.4.5"
+		"bun": ">=1.5.0"
 	},
 	"scripts": {
 		"dev": "NODE_ENV=development bun --watch src/index.ts",
@@ -58,7 +58,7 @@
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.6.10",
-		"@types/bun": "^1.4.5",
+		"@types/bun": "^1.5.0",
 		"drizzle-kit": "1.0.0-rc.6",
 		"jscpd": "5.4.3",
 		"knip": "^6.55.0",
