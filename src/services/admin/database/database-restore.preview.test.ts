@@ -15,7 +15,7 @@ import { useRestoreEnvironment } from "../../../../tests/helpers/restore-environ
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { writeBackupManifest } from "./backup-manifest.utils";
 import { databaseBackupService } from "./database-backup.service";
-import { DatabaseRestoreService } from "./database-restore.service";
+import { DatabaseRestoreService, type RestorePreview } from "./database-restore.service";
 
 useRestoreEnvironment();
 
@@ -51,7 +51,13 @@ function service(activeStreams = 0): DatabaseRestoreService {
 }
 
 async function seedBackup(
-	options: { futureTag?: boolean | undefined; omitLastTag?: boolean | undefined; extraTag?: string | undefined } = {},
+	options: {
+		futureTag?: boolean | undefined;
+		omitLastTag?: boolean | undefined;
+		extraTag?: string | undefined;
+		omitSecretFingerprint?: boolean | undefined;
+		foreignSecretFingerprint?: boolean | undefined;
+	} = {},
 ): Promise<string> {
 	const client = db.client();
 	await client.insert(schema.libraries).values({ id: "lib-1", name: "Movies", type: "movies" });
@@ -96,7 +102,16 @@ async function seedBackup(
 		}
 		snapshot.close();
 	}
-	await writeBackupManifest(backupPath, { migrationTags });
+	const manifest = await writeBackupManifest(backupPath, {
+		migrationTags,
+		includeSecretFingerprint: options.omitSecretFingerprint === true ? false : undefined,
+	});
+	if (options.foreignSecretFingerprint === true && manifest.secretFingerprint) {
+		// The tag of another server's secret describes a backup this server did not make; only that field changes.
+		const fingerprint = manifest.secretFingerprint;
+		const foreign = `${fingerprint.startsWith("0") ? "1" : "0"}${fingerprint.slice(1)}`;
+		await writeFile(join(backupsDir, `${BACKUP_NAME}.manifest.json`), JSON.stringify({ ...manifest, secretFingerprint: foreign }));
+	}
 
 	return BACKUP_NAME;
 }
@@ -178,6 +193,8 @@ describe("DatabaseRestoreService.preview", () => {
 
 		expect(preview.fileName).toBe(fileName);
 		expect(preview.manifestStatus).toBe("valid");
+		expect(preview.secretFingerprintMismatch).toBe(false);
+		expect(preview.missingSecretFingerprint).toBe(false);
 		expect(preview.tables.find((table) => table.table === "library_paths")?.rows).toBe(2);
 		expect(preview.tables.find((table) => table.table === "media_files")?.rows).toBe(1);
 		expect(preview.migration.direction).toBe("same");
@@ -265,6 +282,30 @@ describe("DatabaseRestoreService.preview", () => {
 	});
 });
 
+describe("DatabaseRestoreService.preview secret fingerprint", () => {
+	async function previewSeeded(options: Parameters<typeof seedBackup>[0] = {}): Promise<RestorePreview> {
+		backupsDir = await mkdtemp(join(tmpdir(), "rv-preview-backups-"));
+		systemSettingsStore.setRuntimeValue("paths.backups", backupsDir);
+		const fileName = await seedBackup(options);
+
+		return await service().preview(fileName, backupsDir, "reelvault.sqlite");
+	}
+
+	test("reports a backup sealed under another server secret", async () => {
+		const preview = await previewSeeded({ foreignSecretFingerprint: true });
+
+		expect(preview.secretFingerprintMismatch).toBe(true);
+		expect(preview.missingSecretFingerprint).toBe(false);
+	});
+
+	test("flags a backup whose manifest carries no secret fingerprint as unverifiable", async () => {
+		const preview = await previewSeeded({ omitSecretFingerprint: true });
+
+		expect(preview.secretFingerprintMismatch).toBe(false);
+		expect(preview.missingSecretFingerprint).toBe(true);
+	});
+});
+
 describe("DatabaseRestoreService.preview hashing and free space", () => {
 	test("previews the selected backup without hashing the other retained backups", async () => {
 		backupsDir = await mkdtemp(join(tmpdir(), "rv-preview-backups-"));
@@ -345,6 +386,7 @@ describe("DatabaseRestoreService.preview hashing and free space", () => {
 		const preview = await service().preview(fileName, backupsDir, "reelvault.sqlite");
 
 		expect(preview.manifestStatus).toBe("legacy");
+		expect(preview.missingSecretFingerprint).toBe(true);
 		expect(hashCalls - hashesBefore).toBe(0);
 	});
 

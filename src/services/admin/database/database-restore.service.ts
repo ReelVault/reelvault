@@ -54,6 +54,10 @@ export interface RestorePreview {
 		schemaVersion: string | null;
 		migrationTags: string[];
 	};
+	/** The manifest was sealed under another server secret: stored secrets in the backup cannot be decrypted after this restore. */
+	secretFingerprintMismatch: boolean;
+	/** No secret fingerprint to compare (legacy or uploaded backup): whether it matches this server is unknown. */
+	missingSecretFingerprint: boolean;
 	tables: Array<{ table: string; rows: number }>;
 	migration: {
 		direction: "upgrade" | "downgrade" | "same";
@@ -106,8 +110,20 @@ function migrationDirection(backupApplied: number, liveApplied: number): "upgrad
 	return "same";
 }
 
+/**
+ * Whether the backup's stored secrets were sealed under this server's secret. A manifest from an older
+ * format or an uploaded backup carries no fingerprint, so the answer is `missing` rather than a match.
+ */
+function secretFingerprintStatus(inspection: BackupManifestInspection): { mismatch: boolean; missing: boolean } {
+	const backupFingerprint = inspection.status === "valid" ? inspection.manifest?.secretFingerprint : undefined;
+	if (backupFingerprint === undefined) return { mismatch: false, missing: true };
+
+	return { mismatch: backupFingerprint !== secretFingerprint(env.BETTER_AUTH_SECRET), missing: false };
+}
+
 function toPreview(validation: RestoreValidation): RestorePreview {
 	const manifest = validation.inspection.manifest;
+	const secretStatus = secretFingerprintStatus(validation.inspection);
 
 	return {
 		fileName: validation.backup.fileName,
@@ -120,6 +136,8 @@ function toPreview(validation: RestoreValidation): RestorePreview {
 			schemaVersion: manifest?.schemaVersion ?? validation.migration.backupTags.at(-1) ?? null,
 			migrationTags: validation.migration.backupTags,
 		},
+		secretFingerprintMismatch: secretStatus.mismatch,
+		missingSecretFingerprint: secretStatus.missing,
 		tables: validation.tableCounts,
 		migration: validation.migration,
 		activeStreams: validation.activeStreams,
@@ -339,9 +357,7 @@ export class DatabaseRestoreService {
 
 	/** Warns when the backup's stored secrets were sealed with another server secret (then they cannot be decrypted after restore). */
 	private warnOnSecretMismatch(fileName: string, inspection: BackupManifestInspection): void {
-		if (inspection.status !== "valid") return;
-		const backupFingerprint = inspection.manifest?.secretFingerprint;
-		if (backupFingerprint === undefined || backupFingerprint === secretFingerprint(env.BETTER_AUTH_SECRET)) return;
+		if (!secretFingerprintStatus(inspection).mismatch) return;
 
 		this.logger.warn(
 			"The backup was made with a different BETTER_AUTH_SECRET; stored secrets in it cannot be decrypted after this restore",

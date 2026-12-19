@@ -141,6 +141,36 @@ test("boots with a warning when secrets.env holds a short BETTER_AUTH_SECRET", (
 	expect(result.stderr.toString()).toContain("secrets.env");
 });
 
+test("warns, naming no values, when the environment and secrets.env carry different BETTER_AUTH_SECRETs", () => {
+	const root = mkdtempSync(join(tmpdir(), "rv-secrets-boot-"));
+	tempDirs.push(root);
+	const persisted = "p".repeat(40);
+	const fromEnvironment = "e".repeat(40);
+	writeFileSync(join(root, "secrets.env"), `BETTER_AUTH_SECRET=${persisted}\n`, { mode: 0o600 });
+
+	const result = boot(root, { BETTER_AUTH_SECRET: fromEnvironment });
+
+	expect(result.exitCode).toBe(0);
+	const stderr = result.stderr.toString();
+	expect(stderr).toContain("BETTER_AUTH_SECRET is set in the environment and differs from");
+	expect(stderr).not.toContain(persisted);
+	expect(stderr).not.toContain(fromEnvironment);
+	// The environment value wins for this boot but is never copied over the persisted one.
+	expect(readFileSync(join(root, "secrets.env"), "utf8")).toBe(`BETTER_AUTH_SECRET=${persisted}\n`);
+});
+
+test("stays quiet when the environment and secrets.env carry the same BETTER_AUTH_SECRET", () => {
+	const root = mkdtempSync(join(tmpdir(), "rv-secrets-boot-"));
+	tempDirs.push(root);
+	const shared = "s".repeat(40);
+	writeFileSync(join(root, "secrets.env"), `BETTER_AUTH_SECRET=${shared}\n`, { mode: 0o600 });
+
+	const result = boot(root, { BETTER_AUTH_SECRET: shared });
+
+	expect(result.exitCode).toBe(0);
+	expect(result.stderr.toString()).not.toContain("differs from");
+});
+
 test("creates a missing data directory owner-only", () => {
 	const parent = mkdtempSync(join(tmpdir(), "rv-secrets-boot-"));
 	tempDirs.push(parent);

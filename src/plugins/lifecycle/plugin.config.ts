@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { ErrorCode } from "@reelvault/sdk/common";
 import { PLUGIN_ID_PATTERN } from "@reelvault/sdk/plugin";
 import { env } from "@/config/env.config";
@@ -26,6 +26,11 @@ interface EncryptedConfigValue {
 
 function isEncryptedConfigValue(value: unknown): value is EncryptedConfigValue {
 	return isRecord(value) && Object.keys(value).length === 1 && typeof value[ENCRYPTED_VALUE_KEY] === "string";
+}
+
+/** Associated data that ties a sealed config value to one plugin field. */
+function sealedConfigContext(pluginName: string, field: string): string {
+	return `plugin:${pluginName}:${field}`;
 }
 
 /** One config file read: the opened values plus the keys that were sealed on disk. */
@@ -74,7 +79,7 @@ export class PluginConfig {
 			if (!(await fileExists(configPath))) return { values: {}, sealedKeys: NO_SEALED_KEYS };
 
 			const config = await readJsonFile<unknown>(configPath, { silent: true, maxSize: MAX_CONFIG_BYTES });
-			if (isRecord(config)) return this.openSecrets(config);
+			if (isRecord(config)) return this.openSecrets(config, basename(pluginDir));
 
 			return { values: {}, sealedKeys: NO_SEALED_KEYS, code: PLUGIN_CONFIG_UNREADABLE, cause: "not a JSON object" };
 		} catch (error) {
@@ -83,12 +88,14 @@ export class PluginConfig {
 	}
 
 	/** Opens sealed values; a plaintext value from an earlier version passes through unchanged. */
-	private openSecrets(config: Record<string, unknown>): StoredConfig {
+	private openSecrets(config: Record<string, unknown>, pluginName: string): StoredConfig {
 		const values: Record<string, unknown> = {};
 		const sealedKeys = new Set<string>();
 		for (const [key, value] of Object.entries(config)) {
 			if (isEncryptedConfigValue(value)) {
-				values[key] = decryptSecret(value[ENCRYPTED_VALUE_KEY], this.masterSecret);
+				values[key] = decryptSecret(value[ENCRYPTED_VALUE_KEY], this.masterSecret, {
+					context: sealedConfigContext(pluginName, key),
+				});
 				sealedKeys.add(key);
 				continue;
 			}
@@ -100,11 +107,16 @@ export class PluginConfig {
 	}
 
 	/** Seals the declared secret fields; every other value stays readable on disk. */
-	private sealSecrets(config: Record<string, unknown>, secretKeys: ReadonlySet<string>): Record<string, unknown> {
+	private sealSecrets(config: Record<string, unknown>, secretKeys: ReadonlySet<string>, pluginName: string): Record<string, unknown> {
 		const sealed: Record<string, unknown> = {};
 		for (const [key, value] of Object.entries(config)) {
-			sealed[key] =
-				secretKeys.has(key) && typeof value === "string" ? { [ENCRYPTED_VALUE_KEY]: encryptSecret(value, this.masterSecret) } : value;
+			if (secretKeys.has(key) && typeof value === "string") {
+				const context = sealedConfigContext(pluginName, key);
+				sealed[key] = { [ENCRYPTED_VALUE_KEY]: encryptSecret(value, this.masterSecret, { context }) };
+				continue;
+			}
+
+			sealed[key] = value;
 		}
 
 		return sealed;
@@ -145,7 +157,7 @@ export class PluginConfig {
 			// A value sealed on disk stays sealed even when the field set no longer names it.
 			const sealKeys = new Set([...stored.sealedKeys, ...secretKeys]);
 
-			const serialized = `${JSON.stringify(this.sealSecrets(persistedConfig, sealKeys), null, 2)}\n`;
+			const serialized = `${JSON.stringify(this.sealSecrets(persistedConfig, sealKeys, pluginName), null, 2)}\n`;
 			if (serialized.length > MAX_CONFIG_BYTES) {
 				throw new DomainError("validation", `Plugin configuration exceeds the ${MAX_CONFIG_BYTES} byte limit`, {
 					code: "plugin.config_too_large",

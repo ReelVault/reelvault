@@ -76,6 +76,9 @@ function isRestorePreview(dryRun: boolean | undefined, confirmToken: string | un
 
 const confirmedRestorePreviewSchema = t.Object({
 	...AdminDatabaseRestorePreviewSchema.properties,
+	// Server-side fields the SDK preview schema does not carry yet; a client ignores what it does not know.
+	secretFingerprintMismatch: t.Boolean(),
+	missingSecretFingerprint: t.Boolean(),
 	confirmToken: t.String(),
 	expiresAt: t.String(),
 	operationId: t.String(),
@@ -261,7 +264,7 @@ export const adminDatabaseRoutes = adminShell()
 				operationId: "restoreAdminDatabase",
 				summary: "Restore from an existing backup",
 				description:
-					"Restore from an existing backup. The default dry run validates the backup and reports what a restore would change without touching the live database — manifest status, row counts, migration direction, active streams, disk space and the library path remap plan — and issues a single-use `confirmToken` bound to the backup and options. `dryRun: false` with that token queues the restore (202); a 1.6 client sending that token without `dryRun` queues it too. Refuses an invalid manifest, a newer schema or an invalid mapping with a stable error code; a missing, expired or stale token is refused with 409. The manifest's checksum, size and migration tags are verified before the swap; an invalid manifest is refused and a newer schema is refused rather than downgraded. An optional `pathRemap` array rewrites library and media paths in the staged copy only. The current database is backed up first. The server shuts down, a detached helper swaps the database file and relaunches — expect a restart. Refused while streams are active unless `force` is set.",
+					"Restore from an existing backup. The default dry run validates the backup and reports what a restore would change without touching the live database — manifest status, row counts, migration direction, active streams, disk space and the library path remap plan — and issues a single-use `confirmToken` bound to the backup and options. `secretFingerprintMismatch` marks a backup sealed under another server secret (its stored secrets cannot be decrypted after the restore); `missingSecretFingerprint` marks one with no fingerprint to compare (legacy or uploaded). `dryRun: false` with that token queues the restore (202); a 1.6 client sending that token without `dryRun` queues it too. Refuses an invalid manifest, a newer schema or an invalid mapping with a stable error code; a missing, expired or stale token is refused with 409. The manifest's checksum, size and migration tags are verified before the swap; an invalid manifest is refused and a newer schema is refused rather than downgraded. An optional `pathRemap` array rewrites library and media paths in the staged copy only. The current database is backed up first. The server shuts down, a detached helper swaps the database file and relaunches — expect a restart. Refused while streams are active unless `force` is set.",
 			},
 		},
 	)

@@ -18,6 +18,7 @@ import {
 import { dirname, join } from "node:path";
 import { type SchemaOptions, type TSchema, Type } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
+import { constantTimeEquals } from "@/utils/crypto/crypto.utils";
 import { DomainError, errorMessage } from "@/utils/errors/domain.errors";
 import { isRecord } from "@/utils/types/type.utils";
 
@@ -172,6 +173,16 @@ function bootstrapPersistedSecrets(): void {
 		const fromEnv = process.env[key]?.trim();
 		if (fromEnv) {
 			secretSources[key] = "environment";
+			const fromFileValue = fromFile[key];
+			// An explicit env value wins silently; when secrets.env holds another value, a later
+			// boot without the env entry would switch to it (or generate a fresh one) and
+			// invalidate every session and sealed value. Names only - never the values.
+			if (fromFileValue && !constantTimeEquals(fromEnv, fromFileValue)) {
+				console.warn(
+					`${key} is set in the environment and differs from ${secretsPath}: the environment value is used. ` +
+						`Remove one of the two - changing ${key} invalidates existing sessions and encrypted data.`,
+				);
+			}
 			continue; // explicit env wins; never copied into the file
 		}
 

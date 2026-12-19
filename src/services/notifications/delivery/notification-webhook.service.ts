@@ -12,6 +12,8 @@ import { guardedFetch } from "@/utils/http/url-guard.utils";
 
 const WEBHOOK_TIMEOUT_MS = 10_000;
 const MAX_ROUTED_TYPES = 64;
+/** Associated data binding the stored webhook secret to its one field. */
+const WEBHOOK_SECRET_CONTEXT = "webhook-secret";
 
 /** Test seam for the one outbound call; production always uses the SSRF guard. */
 export const webhookTransport = { fetch: guardedFetch };
@@ -77,7 +79,7 @@ function plaintextSecretFor(config: MemoizedWebhookConfig): string | null {
 		config.plaintextSecret = null;
 		return null;
 	}
-	config.plaintextSecret = decryptSecret(config.encryptedSecret, env.BETTER_AUTH_SECRET);
+	config.plaintextSecret = decryptSecret(config.encryptedSecret, env.BETTER_AUTH_SECRET, { context: WEBHOOK_SECRET_CONTEXT });
 	return config.plaintextSecret;
 }
 
@@ -112,7 +114,11 @@ export async function setWebhookConfig(
 		[WEBHOOK_TYPES_KEY]: types.join(","),
 	};
 	if (input.secret !== undefined) {
-		updates[WEBHOOK_SECRET_KEY] = input.secret.length > 0 ? encryptSecret(input.secret, env.BETTER_AUTH_SECRET) : "";
+		if (input.secret.length > 0) {
+			updates[WEBHOOK_SECRET_KEY] = encryptSecret(input.secret, env.BETTER_AUTH_SECRET, { context: WEBHOOK_SECRET_CONTEXT });
+		} else {
+			updates[WEBHOOK_SECRET_KEY] = "";
+		}
 	}
 	await systemSettingsService.updateSettings(updates, context);
 

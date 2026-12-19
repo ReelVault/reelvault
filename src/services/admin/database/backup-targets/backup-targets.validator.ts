@@ -63,36 +63,45 @@ function parseLocal(value: Record<string, unknown>, id: string, backupsDir: stri
 	return { ...commonFields(value, id), type: "local", dir };
 }
 
-const SEALED_SECRET_PREFIX = "v1.";
+const SEALED_SECRET_PREFIXES = ["v1.", "v2."] as const;
 /** Segment shapes of a sealed secret: 12-byte IV, body and 16-byte auth tag, base64url. */
 const SEALED_IV_PATTERN = /^[A-Za-z0-9_-]{16}$/;
 const SEALED_BODY_PATTERN = /^[A-Za-z0-9_-]+$/;
 const SEALED_TAG_PATTERN = /^[A-Za-z0-9_-]{22}$/;
 
+/** A stored value written by the sealing code, as opposed to a typed-in plaintext. */
+function hasSealedSecretPrefix(value: string): boolean {
+	return SEALED_SECRET_PREFIXES.some((prefix) => value.startsWith(prefix));
+}
+
+/** Associated data that ties a sealed S3 secret to its target row. */
+function backupTargetSecretContext(id: string): string {
+	return `backup-target:${id}`;
+}
+
 /** A stored secret is sealed; a plaintext one from an earlier version, or one just typed in, is used as it is. */
-function openSecret(stored: string): string {
-	if (!stored.startsWith(SEALED_SECRET_PREFIX)) return stored;
+function openSecret(stored: string, id: string): string {
+	if (!hasSealedSecretPrefix(stored)) return stored;
 	try {
-		return decryptSecret(stored, env.BETTER_AUTH_SECRET);
+		return decryptSecret(stored, env.BETTER_AUTH_SECRET, { context: backupTargetSecretContext(id) });
 	} catch {
 		return stored;
 	}
 }
 
 /**
- * The shape `encryptSecret` produces: `v1.` plus base64url IV (12 bytes), body
- * and auth tag (16 bytes) segments. A stored value with this shape that does
- * not decrypt was sealed under another master secret (e.g. after a
+ * The shape `encryptSecret` produces: a version prefix plus base64url IV (12
+ * bytes), body and auth tag (16 bytes) segments. A stored value with this shape
+ * that does not decrypt was sealed under another master secret (e.g. after a
  * `BETTER_AUTH_SECRET` rotation) or corrupted — never a typed-in plaintext.
  */
 function hasSealedSecretShape(value: string): boolean {
 	const parts = value.split(".");
 	if (parts.length !== 4) return false;
 	const [version, iv, body, authTag] = parts;
+	const knownVersion = version === "v1" || version === "v2";
 
-	return (
-		version === "v1" && SEALED_IV_PATTERN.test(iv ?? "") && SEALED_BODY_PATTERN.test(body ?? "") && SEALED_TAG_PATTERN.test(authTag ?? "")
-	);
+	return knownVersion && SEALED_IV_PATTERN.test(iv ?? "") && SEALED_BODY_PATTERN.test(body ?? "") && SEALED_TAG_PATTERN.test(authTag ?? "");
 }
 
 /**
@@ -100,13 +109,13 @@ function hasSealedSecretShape(value: string): boolean {
  * decryption failed would encrypt the ciphertext itself and permanently
  * destroy the key, so an undecryptable sealed value refuses the save instead.
  * The read path keeps returning the stored value so the settings stay editable
- * and the secret can be replaced; a `v1.`-prefixed plaintext that is not
+ * and the secret can be replaced; a version-prefixed plaintext that is not
  * ciphertext-shaped is a typed-in secret and still seals as itself.
  */
 function openSecretForSeal(stored: string, id: string): string {
-	if (!stored.startsWith(SEALED_SECRET_PREFIX)) return stored;
+	if (!hasSealedSecretPrefix(stored)) return stored;
 	try {
-		return decryptSecret(stored, env.BETTER_AUTH_SECRET);
+		return decryptSecret(stored, env.BETTER_AUTH_SECRET, { context: backupTargetSecretContext(id) });
 	} catch (error) {
 		if (!hasSealedSecretShape(stored)) return stored;
 		throw new DomainError("validation", "Stored backup target secret cannot be decrypted with the current server secret", {
@@ -119,9 +128,15 @@ function openSecretForSeal(stored: string, id: string): string {
 
 function sealTargetSecret(item: unknown): unknown {
 	if (!(isRecord(item) && item.type === "s3" && typeof item.secretAccessKey === "string")) return item;
-	if (item.secretAccessKey === REDACTED_SECRET || item.secretAccessKey === REDACTED_SETTING_VALUE) throw invalidTarget(targetId(item.id));
+	const id = targetId(item.id);
+	if (item.secretAccessKey === REDACTED_SECRET || item.secretAccessKey === REDACTED_SETTING_VALUE) throw invalidTarget(id);
 
-	return { ...item, secretAccessKey: encryptSecret(openSecretForSeal(item.secretAccessKey, targetId(item.id)), env.BETTER_AUTH_SECRET) };
+	return {
+		...item,
+		secretAccessKey: encryptSecret(openSecretForSeal(item.secretAccessKey, id), env.BETTER_AUTH_SECRET, {
+			context: backupTargetSecretContext(id),
+		}),
+	};
 }
 
 /**
@@ -205,7 +220,7 @@ function parseS3(value: Record<string, unknown>, id: string): BackupTarget {
 		bucket: value.bucket,
 		region: value.region,
 		accessKeyId: value.accessKeyId,
-		secretAccessKey: openSecret(value.secretAccessKey),
+		secretAccessKey: openSecret(value.secretAccessKey, id),
 		prefix,
 		pathStyle,
 	};

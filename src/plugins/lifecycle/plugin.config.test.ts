@@ -155,6 +155,20 @@ describe("plugin configuration secrets", () => {
 		await expect(config.load(pluginDirectory)).resolves.toEqual({ authHeader: "Bearer stored-token", titlePrefix: "Updated" });
 	});
 
+	test("refuses a sealed value copied from another plugin's config instead of handing it over", async () => {
+		const pluginsDirectory = await createPluginsDirectory();
+		const source = "org.reelvault.source";
+		const target = "org.reelvault.target";
+		await mkdir(join(pluginsDirectory, target), { recursive: true });
+		const config = new PluginConfig(pluginsDirectory);
+		await config.save(source, { apiKey: "copied-secret" }, undefined, [], new Set(["apiKey"]));
+		const stored = JSON.parse(await readFile(join(pluginsDirectory, source, "config.json"), "utf8")) as { apiKey: unknown };
+		await write(join(pluginsDirectory, target, "config.json"), JSON.stringify({ apiKey: stored.apiKey }));
+
+		await expect(config.load(join(pluginsDirectory, target))).resolves.toEqual({});
+		await expect(config.readError(join(pluginsDirectory, target))).resolves.toBe("plugin.config_unreadable");
+	});
+
 	test("refuses to overwrite a config it cannot open instead of dropping the sealed values", async () => {
 		const pluginsDirectory = await createPluginsDirectory();
 		const pluginName = "org.reelvault.unreadable-save";

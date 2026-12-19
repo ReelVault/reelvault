@@ -244,7 +244,7 @@ test("any S3 secret is sealed at rest and opens back to itself", () => {
 			const sealed = sealBackupTargetSecrets(JSON.stringify(targets));
 
 			for (const item of JSON.parse(sealed) as Array<{ secretAccessKey: string }>) {
-				expect(item.secretAccessKey.startsWith("v1.")).toBe(true);
+				expect(item.secretAccessKey.startsWith("v2.")).toBe(true);
 			}
 
 			const expected = targets.map((target) => target.secretAccessKey);

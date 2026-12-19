@@ -126,7 +126,7 @@ test("the signing secret is stored encrypted and never returned by a config read
 		.where(eq(schema.systemSettings.key, WEBHOOK_SECRET_KEY))
 		.get();
 	expect(row?.value).not.toContain("signing-secret");
-	expect(decryptSecret(String(row?.value), env.BETTER_AUTH_SECRET)).toBe("signing-secret");
+	expect(decryptSecret(String(row?.value), env.BETTER_AUTH_SECRET, { context: "webhook-secret" })).toBe("signing-secret");
 });
 
 test("an insecure webhook URL is refused", async () => {

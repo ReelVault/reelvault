@@ -83,4 +83,31 @@ describe("secret crypto utils", () => {
 		expect(deriveSecretKey("master").equals(deriveSecretKey("master"))).toBe(true);
 		expect(deriveSecretKey("master").equals(deriveSecretKey("other"))).toBe(false);
 	});
+
+	test("reads a v1 payload written before contexts existed", () => {
+		// Produced by the v1 writer (no associated data) with master-secret-used-for-derivation.
+		const legacy = "v1.VKTwB9MC_BP8DLCf.TviJcvNwxe2yozZ1.NQrUqfP4vAoC_Et9mcSyJA";
+
+		expect(decryptSecret(legacy, "master-secret-used-for-derivation")).toBe("legacy-value");
+		expect(decryptSecret(legacy, "master-secret-used-for-derivation", { context: "any-context" })).toBe("legacy-value");
+	});
+
+	test("binds a v2 payload to its context", () => {
+		const master = "master-secret-used-for-derivation";
+		const sealed = encryptSecret("context-bound", master, { context: "webhook-secret" });
+
+		expect(sealed.startsWith("v2.")).toBe(true);
+		expect(decryptSecret(sealed, master, { context: "webhook-secret" })).toBe("context-bound");
+		// Another field's context (or none) cannot authenticate the same ciphertext.
+		expect(() => decryptSecret(sealed, master, { context: "backup-target:one" })).toThrow(expect.objectContaining({ name: "Error" }));
+		expect(() => decryptSecret(sealed, master)).toThrow(expect.objectContaining({ name: "Error" }));
+	});
+
+	test("separates keys by HKDF info", () => {
+		const master = "master-secret-used-for-derivation";
+		const sealed = encryptSecret("scoped", master, { keyInfo: "reelvault:another-purpose:v1", context: "field" });
+
+		expect(decryptSecret(sealed, master, { keyInfo: "reelvault:another-purpose:v1", context: "field" })).toBe("scoped");
+		expect(() => decryptSecret(sealed, master, { context: "field" })).toThrow(expect.objectContaining({ name: "Error" }));
+	});
 });

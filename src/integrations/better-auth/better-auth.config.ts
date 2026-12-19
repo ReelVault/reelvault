@@ -7,6 +7,7 @@ import { AUTH_SESSION_LIFETIME_SECONDS, sessionLifetimeSeconds } from "@/config/
 import { env, parseAppPublicUrl } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
 import { revisionMemo } from "@/config/settings-revision.cache";
+import { openBackupCodes, sealBackupCodes } from "@/integrations/better-auth/backup-codes.utils";
 import { authSession, authUserCreated } from "@/integrations/better-auth/better-auth.ports";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -191,6 +192,11 @@ export const auth = betterAuth({
 		}),
 		twoFactor({
 			issuer: serverConfig.auth.appName,
+			// Backup codes get their own sealing key and field context instead of
+			// better-auth's default reuse of the raw auth secret.
+			backupCodeOptions: {
+				storeBackupCodes: { encrypt: sealBackupCodes, decrypt: openBackupCodes },
+			},
 		}),
 		openAPI(),
 	],

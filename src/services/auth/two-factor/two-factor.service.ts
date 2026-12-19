@@ -1,5 +1,5 @@
 import type { ErrorCode } from "@reelvault/sdk/common";
-import { countEncryptedBackupCodes } from "@/integrations/better-auth/backup-codes.reader";
+import { countEncryptedBackupCodes } from "@/integrations/better-auth/backup-codes.utils";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { twoFactorRepository } from "@/repositories/auth/two-factor.repository";
 import { usersRepository } from "@/repositories/users/users.repository";

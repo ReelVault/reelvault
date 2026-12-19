@@ -145,6 +145,7 @@
 - **Title history under `/me`** — a profile's viewings of one title moved from `/metadata/:id/history` to `/me/title-history/:metadataId`, and recording a viewing answers `204`.
 - **Discover lists** — `GET /discover` is replaced by `GET /discover/recommendations`, `/discover/trending` and `/discover/recently-added`, each returning `{ data }` and taking `limit`, `type` and `fields`; recommendations also take `include=reasons`.
 - **The server stays out of search engines** - Every response carries an `X-Robots-Tag` header that forbids indexing, following, archiving, snippets and image indexing, and `/robots.txt` disallows every crawler, so a self-hosted instance is reached only by its exact address.
+- **A restore preview reports whether stored secrets survive** - the preview adds `secretFingerprintMismatch` for a backup sealed under another server secret and `missingSecretFingerprint` when its manifest carries no fingerprint (legacy or uploaded), so an administrator sees it before confirming the restore instead of only in the server log.
 
 ### Additional measurements
 
@@ -385,6 +386,9 @@
 - **Password confirmations share one account budget** — changing the password, enabling or disabling two-factor and regenerating backup codes now draw on one per-account counter, so switching profiles or routes no longer multiplies the attempts a caller gets.
 - **A legacy PIN starting with `$` still unlocks its profile** — only real hash prefixes (`$argon2id$`, `$2a$`, `$2b$`, `$scrypt$`) count as hashed; any other stored value is compared as plaintext instead of failing forever.
 - **HSTS can be shortened or turned off** — `APP_HSTS_MAX_AGE` overrides the one-year `Strict-Transport-Security` lifetime (0 removes the header) for setups with a rotating self-signed certificate, and the remote-access proxy snippets follow it.
+- **Stored secrets are bound to their field** - sealed values are written in a new payload that authenticates the field they belong to as associated data, so a ciphertext copied into another field is refused instead of decrypting; older payloads stay readable and are re-sealed on the next write.
+- **Backup codes are sealed with a key of their own** - two-factor backup codes no longer reuse the session-signing secret directly: they are sealed under a dedicated key and bound to their field, existing codes keep working, and the remaining list is re-sealed in the new format after a code is used.
+- **A diverging auth secret is reported at boot** - when `BETTER_AUTH_SECRET` is set both in the environment and in `secrets.env` with different values, the server warns (naming no values) that the environment wins and that the other value's sessions and sealed data stop working.
 
 ### Performance
 

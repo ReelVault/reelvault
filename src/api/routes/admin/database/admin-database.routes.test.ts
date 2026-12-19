@@ -110,8 +110,16 @@ test("previewing a restore reports the remap plan without recording an audit ent
 	);
 
 	expect(response.status).toBe(200);
-	const preview = (await response.json()) as { fileName: string; pathRemap: { mappings: Array<{ from: string; to: string }> } };
+	const preview = (await response.json()) as {
+		fileName: string;
+		secretFingerprintMismatch: boolean;
+		missingSecretFingerprint: boolean;
+		pathRemap: { mappings: Array<{ from: string; to: string }> };
+	};
 	expect(preview.fileName).toBe(backup.fileName);
+	// The backup was just taken by this server: its fingerprint matches and is present.
+	expect(preview.secretFingerprintMismatch).toBe(false);
+	expect(preview.missingSecretFingerprint).toBe(false);
 	expect(preview.pathRemap.mappings).toEqual([{ from: "/old/movies", to: "/new/movies" }]);
 	expect((await selectAdminAuditLogs(db.client())).some((row) => row.resourceType === "database_restore")).toBe(false);
 });

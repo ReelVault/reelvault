@@ -56,6 +56,11 @@ const PLUGIN_REPOSITORY_UNAVAILABLE: ErrorCode = "plugin.repository_unavailable"
 
 type RepositoryRow = Awaited<ReturnType<typeof pluginCatalogRepositoryData.list>>[number];
 
+/** Associated data that ties a sealed repository token to its row. */
+function repositoryTokenContext(id: string): string {
+	return `plugin-repository:${id}`;
+}
+
 async function requireRepository(id: string): Promise<RepositoryRow> {
 	const row = await pluginCatalogRepositoryData.findById(id);
 	if (!row) throw new DomainError("not_found", `Plugin repository not found: ${id}`, { code: "plugin.repository_not_found" });
@@ -92,11 +97,13 @@ class PluginCatalogService {
 		if (!isHttpsUrl(values.url))
 			throw new DomainError("validation", "Repository URL must be an https URL", { code: "plugin.repository_url_invalid" });
 
-		const row = await pluginCatalogRepositoryData.create({
-			name: values.name,
-			url: values.url,
-			tokenEncrypted: values.token ? encryptSecret(values.token, env.BETTER_AUTH_SECRET) : null,
-		});
+		// The row id is the sealing context, so it must exist before the token is sealed.
+		const row = await pluginCatalogRepositoryData.create({ name: values.name, url: values.url, tokenEncrypted: null });
+		if (values.token) {
+			await pluginCatalogRepositoryData.update(row.id, {
+				tokenEncrypted: encryptSecret(values.token, env.BETTER_AUTH_SECRET, { context: repositoryTokenContext(row.id) }),
+			});
+		}
 		await this.refreshRepository(row.id).catch((error: unknown) => {
 			// Creation succeeds even if the first fetch fails — the error is
 			// recorded on the row so the UI can surface it.
@@ -121,7 +128,7 @@ class PluginCatalogService {
 		if (values.token === null) {
 			tokenEncrypted = null;
 		} else if (values.token !== undefined) {
-			tokenEncrypted = encryptSecret(values.token, env.BETTER_AUTH_SECRET);
+			tokenEncrypted = encryptSecret(values.token, env.BETTER_AUTH_SECRET, { context: repositoryTokenContext(id) });
 		}
 
 		const updated = await pluginCatalogRepositoryData.update(id, {
@@ -392,10 +399,10 @@ class PluginCatalogService {
 		}
 	}
 
-	private tokenFor(row: Pick<RepositoryRow, "tokenEncrypted">): string | undefined {
+	private tokenFor(row: Pick<RepositoryRow, "id" | "tokenEncrypted">): string | undefined {
 		if (!row.tokenEncrypted) return undefined;
 
-		return decryptSecret(row.tokenEncrypted, env.BETTER_AUTH_SECRET);
+		return decryptSecret(row.tokenEncrypted, env.BETTER_AUTH_SECRET, { context: repositoryTokenContext(row.id) });
 	}
 
 	private toView(row: RepositoryRow): PluginRepository {
