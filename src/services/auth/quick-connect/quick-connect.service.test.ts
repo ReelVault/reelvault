@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import type { User } from "@reelvault/sdk/common";
 import { rejectPluginHook } from "@reelvault/sdk/plugin";
 import { systemSettingsStore } from "@/config/system-settings.store";
@@ -405,6 +405,45 @@ describe("quickConnectService pending entries and PIN", () => {
 	});
 });
 
+interface IssuedPairing {
+	service: QuickConnectService;
+	pair: { code: string; secret: string };
+	tv: Request;
+}
+
+/** Authorizes a pairing code whose session row already exists, returning the live service. */
+async function authorizePairing(
+	sessionId: string,
+	issuer?: () => Promise<{ signedToken: string; cookies: string[]; sessionId?: string | undefined }>,
+): Promise<IssuedPairing> {
+	await insertSessions(client(), {
+		id: sessionId,
+		userId: mockUser.id,
+		token: `${sessionId}-token`,
+		expiresAt: new Date(Date.now() + 86_400_000),
+	});
+	const service = new QuickConnectService(issuer ?? (() => Promise.resolve({ signedToken: `${sessionId}.sig`, cookies: [], sessionId })));
+	const tv = requestFrom(TV_ADDRESS);
+	const pair = await service.initiate(PUBLIC_ORIGIN, tv);
+	await service.authorize(pair.code, mockUser, requestFrom(TV_ADDRESS), mockProfile);
+
+	return { service, pair, tv };
+}
+
+/** Runs with the clock past the 15-minute pairing TTL, then restores the real clock. */
+async function withExpiredPairing(run: () => Promise<void>): Promise<void> {
+	setSystemTime(new Date(Date.now() + 16 * 60_000));
+	try {
+		await run();
+	} finally {
+		setSystemTime();
+	}
+}
+
+async function sessionIds(): Promise<string[]> {
+	return (await selectSessions(client())).map((row) => row.id);
+}
+
 describe("quickConnectService session policy", () => {
 	test("a pairing issued inside a switch-locked profile records the session lock", async () => {
 		await insertSessions(client(), {
@@ -426,7 +465,9 @@ describe("quickConnectService session policy", () => {
 
 		expect(await selectProfileSessionLocks(client())).toMatchObject([{ sessionId: "qc-session-lock", profileId: "profile-lock" }]);
 	});
+});
 
+describe("quickConnectService pairing discard", () => {
 	test("ends the session of a pairing code that is never redeemed", async () => {
 		await insertSessions(client(), {
 			id: "qc-abandoned-session",
@@ -466,7 +507,90 @@ describe("quickConnectService session policy", () => {
 
 		expect((await selectSessions(client())).map((row) => row.id)).toContain("qc-redeemed-session");
 	});
+});
 
+describe("quickConnectService pairing expiry and races", () => {
+	test("ends the session of a pairing code discarded for its account", async () => {
+		const { service } = await authorizePairing("qc-session-user");
+
+		await service.removeForUser(mockUser.id);
+
+		expect(await sessionIds()).not.toContain("qc-session-user");
+	});
+
+	test("ends the session of a pairing code that expired before the TV polled", async () => {
+		const { service, pair, tv } = await authorizePairing("qc-session-expired-poll");
+
+		await withExpiredPairing(async () => {
+			await expect(service.check(pair.secret, tv)).rejects.toMatchObject({ code: "quick_connect.session_expired" });
+		});
+
+		expect(await sessionIds()).not.toContain("qc-session-expired-poll");
+	});
+
+	test("ends the session of a pairing code swept when the next code is created", async () => {
+		const { service } = await authorizePairing("qc-session-swept");
+
+		await withExpiredPairing(async () => {
+			await service.generate(mockUser, null);
+		});
+
+		expect(await sessionIds()).not.toContain("qc-session-swept");
+	});
+
+	test("ends the session of a pairing code dropped by its expired lookup", async () => {
+		const { service, pair } = await authorizePairing("qc-session-expired-lookup");
+
+		await withExpiredPairing(async () => {
+			await expect(service.getRequest(pair.code)).rejects.toMatchObject({ code: "quick_connect.code_invalid" });
+		});
+
+		expect(await sessionIds()).not.toContain("qc-session-expired-lookup");
+	});
+
+	test("ends the session of the oldest pairing code when the pending cap evicts it", async () => {
+		const { service } = await authorizePairing("qc-session-evicted");
+		for (let index = 0; index < 1000; index++) await service.initiate(PUBLIC_ORIGIN, requestFrom(TV_ADDRESS));
+
+		expect(await sessionIds()).not.toContain("qc-session-evicted");
+	});
+
+	test("a pairing discarded while its session is being created does not leave it behind", async () => {
+		await insertSessions(client(), {
+			id: "qc-session-race",
+			userId: mockUser.id,
+			token: "qc-session-race-token",
+			expiresAt: new Date(Date.now() + 86_400_000),
+		});
+		let release!: (issued: { signedToken: string; cookies: string[]; sessionId: string }) => void;
+		let issuerStarted!: () => void;
+		const started = new Promise<void>((resolve) => {
+			issuerStarted = resolve;
+		});
+		const pending = new Promise<{ signedToken: string; cookies: string[]; sessionId: string }>((resolve) => {
+			release = resolve;
+		});
+		const service = new QuickConnectService(() => {
+			issuerStarted();
+
+			return pending;
+		});
+		const tv = requestFrom(TV_ADDRESS);
+		const pair = await service.initiate(PUBLIC_ORIGIN, tv);
+		const authorizing = service.authorize(pair.code, mockUser, requestFrom(TV_ADDRESS), mockProfile);
+		await started;
+		// Expire the entry while authorize is between its claim and its session bookkeeping.
+		await withExpiredPairing(async () => {
+			await expect(service.check(pair.secret, tv)).rejects.toMatchObject({ code: "quick_connect.session_expired" });
+		});
+		release({ signedToken: "race.sig", cookies: [], sessionId: "qc-session-race" });
+
+		await expect(authorizing).rejects.toMatchObject({ code: "quick_connect.code_already_used" });
+		expect(await sessionIds()).not.toContain("qc-session-race");
+	});
+});
+
+describe("quickConnectService two-factor policy", () => {
 	test("refuses issuing a session for an account that two-factor enforcement requires to enroll", async () => {
 		systemSettingsStore.setRuntimeValue("auth.enforceTwoFactor", false);
 		systemSettingsStore.setRuntimeValue("auth.twoFactorMode", "all");

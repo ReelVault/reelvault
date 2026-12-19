@@ -366,6 +366,13 @@ export class QuickConnectService {
 				}
 				// The caller already holds the user row — skip the second read.
 				const { signedToken, cookies, sessionId } = await this.createSessionAndCookies(user.id, profile?.id, request, user, profile?.pin);
+				// The entry can be discarded while the session is being created (expiry, sweep,
+				// eviction, account/profile deletion). Never keep a session whose pairing entry
+				// is gone: end it and refuse, exactly like a consumed code.
+				if (this.entries.get(entry.secret) !== entry) {
+					if (sessionId) await revokeUserSession(user.id, sessionId, undefined, { keepPushDevices: true });
+					throw new DomainError("validation", "Quick connect code has already been used", { code: "quick_connect.code_already_used" });
+				}
 
 				entry.status = "authenticated";
 				entry.userId = user.id;

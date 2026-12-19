@@ -52,36 +52,6 @@ describe("maintenance commands", () => {
 		expect(result.exitCode).toBe(1);
 	});
 
-	test("db:backup writes a snapshot file that opens as SQLite and passes its integrity check", async () => {
-		const target = join(mkdtempSync(join(tmpdir(), "rv-cli-target-")), "snapshot.sqlite");
-		dataRoots.push(join(target, ".."));
-		const result = await runScript(["scripts/admin/database.script.ts", "backup", target]);
-
-		expect(result.exitCode).toBe(0);
-		const snapshot = new Database(target, { readonly: true });
-		try {
-			expect(snapshot.query("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
-		} finally {
-			snapshot.close();
-		}
-	});
-
-	test("db:backup without a target uses the server backup path: numbered name, manifest, owner-only", async () => {
-		const dataRoot = mkdtempSync(join(tmpdir(), "rv-cli-default-backup-"));
-		// The default path verifies the snapshot, so the database must be a real migrated one.
-		const migrated = await runScript(["scripts/admin/database.script.ts", "migrate"], dataRoot);
-		expect(migrated.exitCode).toBe(0);
-		const result = await runScript(["scripts/admin/database.script.ts", "backup"], dataRoot);
-
-		expect(result.exitCode).toBe(0);
-		const backupsDir = join(dataRoot, "backups");
-		const names = readdirSync(backupsDir);
-		const backupName = names.find((name) => RETAINED_BACKUP_NAME.test(name));
-		if (!backupName) throw new Error(`No retention-tracked backup name among: ${names.join(", ")}`);
-		expect(names).toContain(`${backupName}.manifest.json`);
-		expect(statSync(join(backupsDir, backupName)).mode & 0o777).toBe(0o600);
-	});
-
 	test("reset-password refuses an address that has no account", async () => {
 		const result = await runScript(["scripts/admin/reset-password.script.ts", "nobody@example.test"]);
 
@@ -130,5 +100,57 @@ describe("maintenance commands", () => {
 		expect(result.exitCode).toBe(0);
 		expect(result.output).toContain('"deletedCount": 0');
 		expect(result.output).toContain('"orphanCandidates": []');
+	});
+});
+
+describe("backup commands", () => {
+	test("db:backup writes a snapshot file that opens as SQLite and passes its integrity check", async () => {
+		const target = join(mkdtempSync(join(tmpdir(), "rv-cli-target-")), "snapshot.sqlite");
+		dataRoots.push(join(target, ".."));
+		const result = await runScript(["scripts/admin/database.script.ts", "backup", target]);
+
+		expect(result.exitCode).toBe(0);
+		const snapshot = new Database(target, { readonly: true });
+		try {
+			expect(snapshot.query("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
+		} finally {
+			snapshot.close();
+		}
+	});
+
+	test("db:backup without a target uses the server backup path: numbered name, manifest, owner-only", async () => {
+		const dataRoot = mkdtempSync(join(tmpdir(), "rv-cli-default-backup-"));
+		// The default path verifies the snapshot, so the database must be a real migrated one.
+		const migrated = await runScript(["scripts/admin/database.script.ts", "migrate"], dataRoot);
+		expect(migrated.exitCode).toBe(0);
+		const result = await runScript(["scripts/admin/database.script.ts", "backup"], dataRoot);
+
+		expect(result.exitCode).toBe(0);
+		const backupsDir = join(dataRoot, "backups");
+		const names = readdirSync(backupsDir);
+		const backupName = names.find((name) => RETAINED_BACKUP_NAME.test(name));
+		if (!backupName) throw new Error(`No retention-tracked backup name among: ${names.join(", ")}`);
+		expect(names).toContain(`${backupName}.manifest.json`);
+		expect(statSync(join(backupsDir, backupName)).mode & 0o777).toBe(0o600);
+	});
+
+	test("db:backup without a target honors the stored backups folder", async () => {
+		const dataRoot = mkdtempSync(join(tmpdir(), "rv-cli-stored-backup-"));
+		const migrated = await runScript(["scripts/admin/database.script.ts", "migrate"], dataRoot);
+		expect(migrated.exitCode).toBe(0);
+		const configuredRoot = mkdtempSync(join(tmpdir(), "rv-cli-configured-"));
+		dataRoots.push(configuredRoot);
+		const configuredDir = join(configuredRoot, "backups");
+		const settings = new Database(join(dataRoot, "cli.sqlite"));
+		settings.run("INSERT INTO system_settings (key, value, created_at, updated_at) VALUES (?, ?, unixepoch(), unixepoch())", [
+			"paths.backups",
+			configuredDir,
+		]);
+		settings.close();
+
+		const result = await runScript(["scripts/admin/database.script.ts", "backup"], dataRoot);
+
+		expect(result.exitCode).toBe(0);
+		expect(readdirSync(configuredDir).some((name) => RETAINED_BACKUP_NAME.test(name))).toBe(true);
 	});
 });

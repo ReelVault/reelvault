@@ -134,10 +134,11 @@ test("arbitrary bytes never escape the work root and fail as a domain error", as
 			await Bun.write(archivePath, new Blob([bytes]));
 			const outcome = await extractArchive(archivePath, workRoot, 1024 * 1024).then(
 				() => "resolved",
-				(error: unknown) => (error instanceof DomainError ? "domain" : `raw: ${String(error)}`),
+				(error: unknown) => (error instanceof DomainError ? error.code : `raw: ${String(error)}`),
 			);
-			// Whatever the bytes claim, the answer is a clean outcome or a domain error - never a raw decoder error.
-			expect(["resolved", "domain"]).toContain(outcome);
+			// Whatever the bytes claim, the answer is a clean outcome or a domain error with a
+			// known archive code - never a raw decoder error.
+			expect(["resolved", "plugin.archive_invalid", "plugin.archive_truncated"]).toContain(outcome);
 			// Nothing may be written beside the archive or the work root, whatever the bytes claimed.
 			expect(await readdir(root)).toEqual(["package.bin", "work"]);
 		},

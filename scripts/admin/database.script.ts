@@ -36,6 +36,7 @@ import { findMediaStatsDrift } from "@/repositories/media/media-stats.repository
 import { inspectBackupManifest, writeBackupManifest } from "@/services/admin/database/backup-manifest.utils";
 import { databaseBackupService } from "@/services/admin/database/database-backup.service";
 import { migrateWithBackup } from "@/services/admin/database/migration-safety.service";
+import { systemSettingsService } from "@/services/admin/settings/system-settings.service";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { restrictToOwnerSync } from "@/utils/filesystem/file.utils";
 import { quickCheckProblems } from "./database-integrity.script";
@@ -193,6 +194,9 @@ try {
 			// retention-tracked name, owner-only modes, a manifest, offsite
 			// replication and rotation exactly like an automatic backup.
 			if (target === undefined) {
+				// The stored settings decide the backups folder and the offsite
+				// targets; without this load both are only definition defaults.
+				await systemSettingsService.init();
 				const backup = await databaseBackupService.createBackup();
 				console.log(`Backup written to ${backup.filePath}`);
 				break;

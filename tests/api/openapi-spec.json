@@ -78951,7 +78951,7 @@
         "operationId": "getHealth",
         "summary": "Check API health status and subsystem diagnostics",
         "security": [],
-        "description": "Check API health status and subsystem diagnostics. Use ?fresh=true (admin only) to bypass cache.",
+        "description": "Check API health status and subsystem diagnostics. Use ?fresh=true (admin only) to bypass the cache and run live probes; a browser navigation never runs them unless it sends X-Health-Fresh: true.",
         "parameters": [
           {
             "name": "fresh",

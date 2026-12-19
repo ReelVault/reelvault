@@ -117,6 +117,40 @@ export async function recoverPendingRestoreSwap(rootDir: string, dbFileName: str
 	return true;
 }
 
+/**
+ * The database could not be opened at all: when the on-disk marker names a
+ * pre-restore safety copy, rewrite it as a revert request so the restart brings
+ * the previous database back instead of looping on the broken one. Runs before
+ * the connection exists; the next start performs the swap.
+ * Returns whether the request was written.
+ */
+export async function requestRevertOnOpenFailure(rootDir: string, dbFileName: string): Promise<boolean> {
+	const markerPath = join(rootDir, RESTORE_MARKER_FILE_NAME);
+	const markerFile = Bun.file(markerPath);
+	if (!(await markerFile.exists())) return false;
+
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(await markerFile.text());
+	} catch {
+		// An unreadable marker is left for the boot report, which owns its message.
+		return false;
+	}
+	if (!isRecord(parsed) || parsed.revertRequested === true || parsed.reverted === true) return false;
+	if (!(isNonEmptyString(parsed.path) && isNonEmptyString(parsed.preRestoreBackupPath))) return false;
+	if (resolve(parsed.path) !== resolve(join(rootDir, dbFileName))) return false;
+
+	try {
+		await writeFile(markerPath, `${JSON.stringify({ ...parsed, revertRequested: true })}\n`, { mode: 0o600 });
+
+		return true;
+	} catch (error) {
+		logger.error("Could not record the restore revert request after a database open failure", { error });
+
+		return false;
+	}
+}
+
 interface RevertRequest {
 	path: string;
 	preRestoreBackupPath: string;

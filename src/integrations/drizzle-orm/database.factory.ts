@@ -12,7 +12,7 @@ import { MigrationRunner } from "./database-migrations.runner";
 import { WriteCoordinator } from "./database-write.coordinator";
 import { DatabaseQueryLogger, instrumentSqliteClient } from "./query-logger.logger";
 import { relations } from "./relations.schema";
-import { recoverPendingRestoreSwap, recoverRequestedRestoreRevert } from "./restore-marker.recovery";
+import { recoverPendingRestoreSwap, recoverRequestedRestoreRevert, requestRevertOnOpenFailure } from "./restore-marker.recovery";
 
 export { MIGRATIONS_TABLE_NAME, pageCacheKiBForMemoryKiB };
 
@@ -253,11 +253,14 @@ function isDatabaseOpenFailure(error: unknown): boolean {
  * factory opens at import time, before any error handler runs, so a corrupt
  * file or a dead mount used to surface as a raw SQLite stack.
  */
-function createBootDatabaseFactory(): DatabaseFactory {
+async function createBootDatabaseFactory(): Promise<DatabaseFactory> {
 	try {
 		return new DatabaseFactory();
 	} catch (error) {
 		if (!isDatabaseOpenFailure(error)) throw error;
+		// An unopenable restored database must not restart-loop: leave the one-shot
+		// revert request so the next start swaps the pre-restore backup back.
+		await requestRevertOnOpenFailure(env.ROOT_DIR, env.DB_FILE_NAME);
 		console.error(
 			`The database at ${join(env.ROOT_DIR, env.DB_FILE_NAME)} could not be opened: ${errorMessage(error)}\n` +
 				"Restore a backup with `bun run db:restore <backup.sqlite>` (a release runs `./start.sh db:restore <backup.sqlite>`), " +
@@ -267,4 +270,4 @@ function createBootDatabaseFactory(): DatabaseFactory {
 	}
 }
 
-export const databaseFactory = createBootDatabaseFactory();
+export const databaseFactory = await createBootDatabaseFactory();

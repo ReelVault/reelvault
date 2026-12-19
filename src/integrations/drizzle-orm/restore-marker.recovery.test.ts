@@ -3,7 +3,12 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { RESTORE_MARKER_FILE_NAME, recoverPendingRestoreSwap, recoverRequestedRestoreRevert } from "./restore-marker.recovery";
+import {
+	RESTORE_MARKER_FILE_NAME,
+	recoverPendingRestoreSwap,
+	recoverRequestedRestoreRevert,
+	requestRevertOnOpenFailure,
+} from "./restore-marker.recovery";
 
 const DB_FILE_NAME = "reelvault.sqlite";
 const STAGED_BYTES = "staged-database-bytes";
@@ -214,6 +219,48 @@ test("ignores a marker that carries no revert request", async () => {
 		expect(await recoverRequestedRestoreRevert(layout.root, DB_FILE_NAME)).toBe(false);
 		expect(await readFile(layout.dbPath, "utf8")).toBe("live-database-bytes");
 		expect(existsSync(layout.markerPath)).toBe(true);
+	} finally {
+		cleanup(layout);
+	}
+});
+
+test("an unopenable restored database leaves a revert request the next boot fulfills", async () => {
+	const layout = makeLayout();
+	try {
+		const backupPath = join(layout.root, "backups", "pre-restore.sqlite");
+		await Bun.write(backupPath, "pre-restore-bytes");
+		await writeFile(layout.dbPath, "unopenable-restored-bytes");
+		await writeMarker(layout, {
+			outcome: "failed",
+			preRestoreBackup: "pre-restore.sqlite",
+			preRestoreBackupPath: backupPath,
+		});
+
+		// The open failure writes the request...
+		expect(await requestRevertOnOpenFailure(layout.root, DB_FILE_NAME)).toBe(true);
+		expect(JSON.parse(await readFile(layout.markerPath, "utf8"))).toMatchObject({ revertRequested: true });
+		// ...and the next boot swaps the safety copy back before opening the database.
+		expect(await recoverRequestedRestoreRevert(layout.root, DB_FILE_NAME)).toBe(true);
+		expect(await readFile(layout.dbPath, "utf8")).toBe("pre-restore-bytes");
+		// A failure after the revert never requests a second one.
+		expect(await requestRevertOnOpenFailure(layout.root, DB_FILE_NAME)).toBe(false);
+	} finally {
+		cleanup(layout);
+	}
+});
+
+test("no revert is requested on an open failure without a pre-restore backup path", async () => {
+	const layout = makeLayout();
+	try {
+		await writeFile(layout.dbPath, "unopenable-restored-bytes");
+		await writeMarker(layout, { outcome: "failed", preRestoreBackup: "pre-restore.sqlite" });
+
+		expect(await requestRevertOnOpenFailure(layout.root, DB_FILE_NAME)).toBe(false);
+		expect(JSON.parse(await readFile(layout.markerPath, "utf8"))).toEqual({
+			path: layout.dbPath,
+			outcome: "failed",
+			preRestoreBackup: "pre-restore.sqlite",
+		});
 	} finally {
 		cleanup(layout);
 	}

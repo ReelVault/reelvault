@@ -26,7 +26,7 @@ import { runWithPluginRequestContext } from "@/plugins/lifecycle/host/plugin-req
 import { dispatchNotificationToChannels, registerNotificationChannel } from "@/plugins/runtime/notification-channel.registry";
 import { closePluginRooms } from "@/plugins/runtime/plugin.rooms";
 import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers";
-import type { PluginHookName } from "@/system/extensions/plugin.hooks";
+import { type PluginHookName, pluginHookBus } from "@/system/extensions/plugin.hooks";
 import { type PluginOperationRegistration, pluginOperationBus } from "@/system/extensions/plugin.operations";
 import { type ErasedPluginPlaybackAuthorization, pluginPlaybackBus } from "@/system/extensions/plugin.playback";
 import { pluginServicesBus } from "@/system/extensions/plugin.services";
@@ -318,6 +318,40 @@ describe("createPluginHost", () => {
 		expect(sendToUserStub.calls[0]?.[1]).toBe("plugin:org.reelvault.hosted:progress");
 		expect(sendToProfileStub.calls[0]?.[1]).toBe("plugin:org.reelvault.hosted:progress");
 		expect(sendToSessionStub.calls[0]?.[1]).toBe("plugin:org.reelvault.hosted:progress");
+	});
+});
+
+describe("createPluginHost hooks", () => {
+	test("the beforeUserDelete host hook reaches the bus and stays read-only", async () => {
+		const realScope = new PluginScope();
+		realScope.bindPluginId("org.reelvault.hosted");
+		realScope.setDeclaredCapabilities(["eventHandler"]);
+		const hooksHost = createPluginHost("org.reelvault.hosted", pluginLogger, {}, realScope, {
+			apiVersion: 2,
+			capabilities: ["eventHandler"],
+		});
+		const seen: unknown[] = [];
+		try {
+			hooksHost.hooks.beforeUserDelete(({ candidate }) => {
+				seen.push(candidate);
+			});
+			const candidate = {
+				userId: "user-1",
+				email: "user@example.com",
+				name: "User",
+				role: "user" as const,
+				profiles: [{ id: "profile-1", name: "Kid" }],
+			};
+
+			const result = await pluginHookBus.run("beforeUserDelete", candidate);
+
+			expect(seen).toEqual([candidate]);
+			expect(Object.isFrozen(seen[0])).toBe(true);
+			// Read-only: the hook's (typed) empty return leaves the candidate unchanged for the caller.
+			expect(result).toEqual(candidate);
+		} finally {
+			await realScope.cleanup();
+		}
 	});
 });
 
