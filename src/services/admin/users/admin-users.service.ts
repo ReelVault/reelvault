@@ -25,7 +25,7 @@ import type { AdminAuditContext } from "@/services/admin/audit/audit-context.typ
 import { runBeforeUserCreate, runBeforeUserDelete } from "@/services/auth/auth.hooks";
 import { type ActionViewer, adminUserActions } from "@/services/auth/permissions/admin-actions.service";
 import { quickConnectService } from "@/services/auth/quick-connect/quick-connect.service";
-import { sessionPolicyCutoffs } from "@/services/auth/sessions/session-policy.service";
+import { type SessionPolicyInput, sessionPolicyCutoffs } from "@/services/auth/sessions/session-policy.service";
 import { endProfileStreams, revokeUserSession, revokeUserSessions } from "@/services/auth/sessions/session-revocation.service";
 import { toSessionView } from "@/services/auth/sessions/sessions.service";
 import { runBeforeProfileCreate } from "@/services/users/profiles/profile.hooks";
@@ -50,6 +50,7 @@ import { assertExists, assertFound, assertPresent, DomainError } from "@/utils/e
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { assertDateRange } from "@/utils/time/time.utils";
+import { cleanupDeletedAccountFiles } from "./account-file-cleanup.service";
 import { type AdminUserUpdate, applyAccountState, assertNotLastAdmin, assertSessionPolicyUpdate } from "./admin-account-state.service";
 
 interface AdminUserProfileUpdate {
@@ -111,8 +112,14 @@ class AdminUsersService {
 			const pagination = resolvePageParams(query, { defaultLimit: 25 });
 			const { total, data } = await usersRepository.findForAdministration(query, pagination);
 
+			const now = new Date();
+			const policyByUser = new Map(data.map((user) => [user.id, sessionPolicyCutoffs(user, now)]));
 			const [activity, isLastAdmin] = await Promise.all([
-				sessionsRepository.findActivitySummaryByUserIds(data.map((user) => user.id)),
+				sessionsRepository.findActivitySummaryByUserIds(
+					data.map((user) => user.id),
+					policyByUser,
+					now,
+				),
 				isLastAdminFor(viewer),
 			]);
 			const fields = parseFields({ fields: query.fields });
@@ -127,8 +134,12 @@ class AdminUsersService {
 		});
 	}
 
-	private async activityOf(userId: string): Promise<SessionActivity | undefined> {
-		return (await sessionsRepository.findActivitySummaryByUserIds([userId])).get(userId);
+	private async activityOf(user: SessionPolicyInput & { id: string }): Promise<SessionActivity | undefined> {
+		const now = new Date();
+
+		return (
+			await sessionsRepository.findActivitySummaryByUserIds([user.id], new Map([[user.id, sessionPolicyCutoffs(user, now)]]), now)
+		).get(user.id);
 	}
 
 	/** The user's sessions that have not expired, newest first. Tokens are never returned. */
@@ -186,7 +197,7 @@ class AdminUsersService {
 			assertFound(user, "User", userId);
 			const isLastAdmin = await isLastAdminFor(viewer);
 
-			return toAdminUserWithActions(user, await this.activityOf(userId), { viewer, isLastAdmin });
+			return toAdminUserWithActions(user, await this.activityOf(user), { viewer, isLastAdmin });
 		});
 	}
 
@@ -362,7 +373,11 @@ class AdminUsersService {
 				profilePreferencesRepository.invalidateProfile(profile.id);
 				invalidateProfileResponseBodies(profile.id);
 			}
+			// awaits: sequential — the account teardown finishes before the file sweeps read the database
 			await quickConnectService.removeForUser(userId);
+			// The account is gone: run the maintenance sweeps that would otherwise clean its
+			// files on their daily or TTL pass, while the deleted profile ids are still known.
+			await cleanupDeletedAccountFiles(profiles.map((profile) => profile.avatarUrl));
 			pluginEventBus.publish("user.deleted", { userId });
 			recordAuditSafe(
 				{

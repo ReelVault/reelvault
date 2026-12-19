@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { rejectPluginHook } from "@reelvault/sdk/plugin";
 import { eq } from "drizzle-orm";
+import { serverConfig } from "@/config/server/server.config";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { getOrSetSession, invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -15,6 +18,7 @@ import { PLUGIN_HOOK_NAMES, pluginHookBus } from "@/system/extensions/plugin.hoo
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { connectSocketDouble, unregisterSocketDoubles } from "../../../../tests/helpers/realtime-socket.helper";
 import {
+	insertImages,
 	insertProfilePolicies,
 	insertProfilePreferenceOverrides,
 	insertProfiles,
@@ -576,6 +580,24 @@ describe("admin user list activity", () => {
 
 		const user = page.data.find((item) => item.id === "user-1");
 		expect(user).toMatchObject({ id: "user-1", activeSessionCount: 1 });
+	});
+
+	test("does not count a policy-ended session of a listed user", async () => {
+		const now = new Date();
+		await client().update(schema.users).set({ sessionIdleSeconds: 3_600 }).where(eq(schema.users.id, "user-1"));
+		await insertSessions(client(), {
+			id: "session-idle",
+			userId: "user-1",
+			token: "token-idle",
+			createdAt: now,
+			updatedAt: new Date(now.getTime() - 2 * 3_600_000),
+			expiresAt: new Date(now.getTime() + 3_600_000),
+		});
+
+		const page = await adminUsersService.getAll({ status: "active" });
+
+		const user = page.data.find((item) => item.id === "user-1");
+		expect(user).toMatchObject({ id: "user-1", activeSessionCount: 0 });
 	});
 });
 
@@ -1172,5 +1194,93 @@ describe("two administrators changing each other at the same moment", () => {
 		const administrators = (await selectUsers(client())).filter((user) => user.role === "admin");
 		expect(administrators).toHaveLength(1);
 		expect(outcomes.filter((outcome) => outcome.status === "rejected")).toHaveLength(1);
+	});
+});
+
+describe("admin user activity policy", () => {
+	test("does not count a session the account policy already ended in the detail view", async () => {
+		const now = new Date();
+		await client().update(schema.users).set({ sessionIdleSeconds: 3_600 }).where(eq(schema.users.id, "user-1"));
+		await insertSessions(client(), {
+			id: "session-idle",
+			userId: "user-1",
+			token: "token-idle",
+			createdAt: now,
+			updatedAt: new Date(now.getTime() - 2 * 3_600_000),
+			expiresAt: new Date(now.getTime() + 3_600_000),
+		});
+
+		const user = await adminUsersService.getById("user-1");
+
+		expect(user).toMatchObject({ activeSessionCount: 0 });
+	});
+});
+
+describe("admin user deletion file cleanup", () => {
+	test("reaps the deleted account's files instead of leaving them to the daily sweeps", async () => {
+		const avatarPath = join(serverConfig.paths.images, "profiles", "avatar-deleted-account.webp");
+		mkdirSync(dirname(avatarPath), { recursive: true });
+		writeFileSync(avatarPath, Buffer.from([1, 2, 3]));
+		const old = new Date(Date.now() - 3_600_000);
+		utimesSync(avatarPath, old, old);
+		await insertImages(client(), {
+			id: "avatar-deleted-account",
+			stableKey: "profile:profile-deleted-account:avatar",
+			localPath: avatarPath,
+			contentType: "image/webp",
+		});
+		await insertProfiles(client(), {
+			id: "profile-deleted-account",
+			userId: "blocked-1",
+			name: "Blocked",
+			avatarUrl: "/v1/images/avatar-deleted-account",
+		});
+		// The auth adapter is the only piece the test database cannot answer for.
+		stubs.push(
+			stubMethod(betterAuthApi, "removeUserRecord", async (userId: string) => {
+				await client().delete(schema.users).where(eq(schema.users.id, userId));
+			}),
+		);
+
+		await adminUsersService.delete("blocked-1", { actorUserId: "admin-1", headers: new Headers() });
+
+		expect(existsSync(avatarPath)).toBe(false);
+	});
+});
+
+describe("admin user session policy", () => {
+	test("hides a session the account policy already ended", async () => {
+		const now = new Date();
+		await client().update(schema.users).set({ sessionIdleSeconds: 3_600 }).where(eq(schema.users.id, "user-1"));
+		await insertSessions(client(), {
+			id: "session-idle",
+			userId: "user-1",
+			token: "token-idle",
+			createdAt: now,
+			updatedAt: new Date(now.getTime() - 2 * 3_600_000),
+			expiresAt: new Date(now.getTime() + 3_600_000),
+		});
+
+		const page = await adminUsersService.getSessions("user-1", { page: 1, limit: 10 });
+
+		expect(page.total).toBe(0);
+		expect(page.data).toEqual([]);
+	});
+
+	test("reports the account policy's expiry for a listed session", async () => {
+		const createdAt = new Date(Math.floor((Date.now() - 30 * 60_000) / 1000) * 1000);
+		await client().update(schema.users).set({ sessionLifetimeSeconds: 3_600 }).where(eq(schema.users.id, "user-1"));
+		await insertSessions(client(), {
+			id: "session-policy",
+			userId: "user-1",
+			token: "token-policy",
+			createdAt,
+			updatedAt: createdAt,
+			expiresAt: new Date(Date.now() + 7 * 86_400_000),
+		});
+
+		const page = await adminUsersService.getSessions("user-1", { page: 1, limit: 10 });
+
+		expect(page.data[0]).toMatchObject({ id: "session-policy", expiresAt: new Date(createdAt.getTime() + 3_600_000).toISOString() });
 	});
 });

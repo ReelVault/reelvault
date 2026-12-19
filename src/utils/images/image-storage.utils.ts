@@ -105,8 +105,18 @@ export function createImageStoragePath({
 
 /**
  * Stable sort by provider score, best first. `Array.prototype.sort` is stable,
- * so equal and missing scores preserve the provider's own ordering.
+ * so equal or missing scores preserve the provider's own ordering.
  */
 export function rankImageOptions<T extends { score?: number | undefined }>(options: readonly T[]): T[] {
 	return [...options].toSorted((left, right) => (right.score ?? Number.NEGATIVE_INFINITY) - (left.score ?? Number.NEGATIVE_INFINITY));
+}
+
+/** The path the server serves locally stored images under; profile avatars and library icons embed it. */
+export const LOCAL_IMAGE_URL_PREFIX = "/v1/images/";
+
+/** The image id a local image URL names, or undefined for an external URL. */
+export function imageIdFromLocalUrl(url: string | null | undefined): string | undefined {
+	if (url === null || url === undefined || !url.startsWith(LOCAL_IMAGE_URL_PREFIX)) return undefined;
+
+	return url.slice(LOCAL_IMAGE_URL_PREFIX.length);
 }

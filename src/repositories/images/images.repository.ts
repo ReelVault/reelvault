@@ -21,7 +21,7 @@ import { createLoopYielder } from "@/utils/async/event-loop.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { assertExists, DomainError } from "@/utils/errors/domain.errors";
 import { normalizePath } from "@/utils/filesystem/path.utils";
-import type { CatalogImageType } from "@/utils/images/image-storage.utils";
+import { type CatalogImageType, LOCAL_IMAGE_URL_PREFIX } from "@/utils/images/image-storage.utils";
 
 /** A processed image file ready to be stored under its stable key. */
 export interface PersistedImageInput {
@@ -39,9 +39,6 @@ export interface ImageOwnerTarget {
 	ownerStableKey: string;
 	currentLocalPath?: string | undefined;
 }
-
-/** Public image URL prefix embedded in `profiles.avatar_url`. */
-const AVATAR_URL_IMAGE_PREFIX = "/v1/images/";
 
 /** Keyset page size for image sweep queries (optimization candidates, orphan scan). */
 const IMAGE_SWEEP_PAGE_SIZE = 1000;
@@ -420,14 +417,13 @@ const overrides = {
 				if (!profile) throw new DomainError("not_found", `Profile ${profileId} does not exist`, { code: "profile.not_found" });
 
 				const persisted = await upsertImage(image, tx);
-				const avatarUrl = `${AVATAR_URL_IMAGE_PREFIX}${persisted.id}`;
+				const avatarUrl = `${LOCAL_IMAGE_URL_PREFIX}${persisted.id}`;
 				await profilesRepository.update({ primaryId: profileId, values: { avatarUrl }, tx });
 
 				// The replaced avatar row (and file) would otherwise leak forever —
 				// profiles are not part of the generic owner-collection path.
 				let previousImageId: string | undefined;
-				if (profile.avatarUrl?.startsWith(AVATAR_URL_IMAGE_PREFIX))
-					previousImageId = profile.avatarUrl.slice(AVATAR_URL_IMAGE_PREFIX.length);
+				if (profile.avatarUrl?.startsWith(LOCAL_IMAGE_URL_PREFIX)) previousImageId = profile.avatarUrl.slice(LOCAL_IMAGE_URL_PREFIX.length);
 
 				if (previousImageId && previousImageId !== persisted.id) {
 					await deleteImageIfUnreferenced(previousImageId, tx);
@@ -552,7 +548,7 @@ function isImageReferenced(imageId: string) {
 		OR EXISTS(SELECT 1 FROM ${schema.episodes} WHERE ${schema.episodes.imageId} = ${imageId})
 		OR EXISTS(SELECT 1 FROM ${schema.people} WHERE ${schema.people.imageId} = ${imageId})
 		OR EXISTS(SELECT 1 FROM ${schema.companies} WHERE ${schema.companies.imageId} = ${imageId})
-		OR EXISTS(SELECT 1 FROM ${schema.profiles} WHERE ${schema.profiles.avatarUrl} = ${AVATAR_URL_IMAGE_PREFIX} || ${imageId})
+		OR EXISTS(SELECT 1 FROM ${schema.profiles} WHERE ${schema.profiles.avatarUrl} = ${LOCAL_IMAGE_URL_PREFIX} || ${imageId})
 		OR EXISTS(SELECT 1 FROM ${schema.libraries} WHERE ${schema.libraries.imageId} = ${imageId})
 	)`;
 }

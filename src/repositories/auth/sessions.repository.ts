@@ -1,5 +1,5 @@
 import type { PaginationQuery } from "@reelvault/sdk/common";
-import { and, desc, eq, gt, gte, inArray, ne, sql } from "drizzle-orm";
+import { and, desc, eq, gt, gte, inArray, ne } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -31,6 +31,14 @@ function activeSessionWhere(userId: string, now: Date, policy?: SessionPolicyWin
 	}
 
 	return and(...conditions);
+}
+
+/** Whether a session row is inside the policy window; the boundary rule matches the resolver (equal is valid). */
+function isWithinPolicyWindow(session: { createdAt: Date; updatedAt: Date }, policy?: SessionPolicyWindow): boolean {
+	if (policy === undefined) return true;
+	if (session.createdAt < policy.createdAfter) return false;
+
+	return policy.updatedAfter === null || session.updatedAt >= policy.updatedAfter;
 }
 
 export const sessionsRepository = {
@@ -179,30 +187,35 @@ export const sessionsRepository = {
 		return deleted.filter((row) => row.expiresAt > now).map((row) => row.id);
 	},
 
-	/** Activity per user in one query; users without sessions are absent from the map. */
-	async findActivitySummaryByUserIds(userIds: readonly string[]): Promise<Map<string, SessionActivity>> {
+	/**
+	 * Activity per user in one query; users without sessions are absent from the map.
+	 * With `policyByUser`, a session counts as active only while it is also inside that
+	 * account's policy window, the same rule the session resolver enforces.
+	 */
+	async findActivitySummaryByUserIds(
+		userIds: readonly string[],
+		policyByUser?: ReadonlyMap<string, SessionPolicyWindow>,
+		now: Date = new Date(),
+	): Promise<Map<string, SessionActivity>> {
 		const summary = new Map<string, SessionActivity>();
 		if (userIds.length === 0) return summary;
 
-		const nowSeconds = Math.floor(Date.now() / 1000);
 		const rows = await databaseFactory
 			.getClient()
 			.select({
 				userId: sessionsRepository.table.userId,
-				lastUsedSeconds: sql<number | null>`max(${sessionsRepository.table.updatedAt})`.mapWith(Number),
-				activeSessionCount: sql<number>`sum(case when ${sessionsRepository.table.expiresAt} > ${nowSeconds} then 1 else 0 end)`.mapWith(
-					Number,
-				),
+				createdAt: sessionsRepository.table.createdAt,
+				updatedAt: sessionsRepository.table.updatedAt,
+				expiresAt: sessionsRepository.table.expiresAt,
 			})
 			.from(sessionsRepository.table)
-			.where(inArray(sessionsRepository.table.userId, [...userIds]))
-			.groupBy(sessionsRepository.table.userId);
+			.where(inArray(sessionsRepository.table.userId, [...userIds]));
 
 		for (const row of rows) {
-			summary.set(row.userId, {
-				lastActiveAt: row.lastUsedSeconds === null ? null : new Date(row.lastUsedSeconds * 1000),
-				activeSessionCount: row.activeSessionCount,
-			});
+			const activity = summary.get(row.userId) ?? { lastActiveAt: null, activeSessionCount: 0 };
+			if (activity.lastActiveAt === null || row.updatedAt > activity.lastActiveAt) activity.lastActiveAt = row.updatedAt;
+			if (row.expiresAt > now && isWithinPolicyWindow(row, policyByUser?.get(row.userId))) activity.activeSessionCount += 1;
+			summary.set(row.userId, activity);
 		}
 
 		return summary;

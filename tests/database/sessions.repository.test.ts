@@ -60,3 +60,34 @@ describe("sessionsRepository.deleteExpired", () => {
 		expect(remaining).toEqual([{ id: "active" }]);
 	});
 });
+
+describe("sessionsRepository.findActivePageByUserId", () => {
+	test("keeps only the sessions inside the account policy window", async () => {
+		await seedUser("session-owner");
+		const now = new Date();
+		const expiresAt = new Date(now.getTime() + 3_600_000);
+		const old = new Date(now.getTime() - 2 * 3_600_000);
+		const row = (id: string, createdAt: Date, updatedAt: Date) => ({
+			id,
+			token: `${id}-token`,
+			userId: "session-owner",
+			createdAt,
+			updatedAt,
+			expiresAt,
+		});
+		await testDatabase
+			.client()
+			.insert(sessions)
+			.values([row("fresh", now, now), row("too-old", old, now), row("idle", now, old)]);
+
+		const page = await sessionsRepository.findActivePageByUserId("session-owner", undefined, {
+			createdAfter: new Date(now.getTime() - 3_600_000),
+			updatedAfter: new Date(now.getTime() - 3_600_000),
+		});
+
+		// Each condition is load-bearing: without the lifetime one `too-old` returns,
+		// without the idle one `idle` does.
+		expect(page.data.map((session) => session.id)).toEqual(["fresh"]);
+		expect(page.total).toBe(1);
+	});
+});

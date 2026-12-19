@@ -45,8 +45,6 @@ interface PluginRouteContext {
 	params: { pluginId: string; "*"?: string };
 	request: Request;
 	set: { status?: number | keyof StatusMap; headers: HTTPHeaders };
-	/** Elysia's already-parsed body; undefined when it left the body unparsed. */
-	body: unknown;
 	user: { id?: string; role?: string; name?: string | undefined } | null | undefined;
 	profile?: { id: string; name?: string | undefined } | null | undefined;
 	profileLocked?: boolean | undefined;
@@ -131,7 +129,7 @@ export const pluginsRoutes = new Elysia({ prefix: "/plugins", tags: ["Plugins"] 
 
 type SuccessfulPluginRouteResult = Extract<PluginRouteDispatchResult, { type: "success" }>;
 
-async function handlePluginRouteDispatch({ params, request, set, body, user, profile, profileLocked, apiKey }: PluginRouteContext) {
+async function handlePluginRouteDispatch({ params, request, set, user, profile, profileLocked, apiKey }: PluginRouteContext) {
 	// Read once here, after auth and this route's budget: the route parses no body.
 	const rawBody = await readRawBody(request, serverConfig.plugins.runtime.maxRouteBodyBytes);
 	const headersObj: Record<string, string> = {};
@@ -152,7 +150,7 @@ async function handlePluginRouteDispatch({ params, request, set, body, user, pro
 		path: params["*"] === undefined ? "/" : `/${params["*"]}`,
 		query: Object.fromEntries(getSearchParams(request.url)),
 		headers: headersObj,
-		body: requestJsonBody(request.headers.get("content-type"), body, rawBody),
+		body: requestJsonBody(request.headers.get("content-type"), rawBody),
 		rawBody,
 		user: {
 			id: user?.id ?? "",
@@ -344,13 +342,12 @@ async function readRawBody(request: Request, maxBytes: number): Promise<Uint8Arr
 }
 
 /**
- * The JSON body a plugin receives. Elysia's default parser already parsed the JSON content types it
- * recognizes, so only a body it left unparsed is decoded again: a content type that merely contains
- * `application/json` is parsed as something else (text) by Elysia and keeps its JSON interpretation.
+ * The JSON body a plugin receives. The route parses nothing itself, so this is the one place a
+ * JSON-shaped body is interpreted: any content type that mentions `application/json` is decoded
+ * from the raw bytes, and every other type keeps `body` empty with only `rawBody` filled.
  */
-function requestJsonBody(contentType: string | null, parsedBody: unknown, rawBody: Uint8Array | undefined): unknown {
+function requestJsonBody(contentType: string | null, rawBody: Uint8Array | undefined): unknown {
 	if (!contentType?.includes("application/json")) return undefined;
-	if (contentType.startsWith("application/json") && parsedBody !== undefined) return parsedBody;
 	if (!rawBody) return undefined;
 
 	try {
