@@ -50,6 +50,16 @@ A download can be cancelled with `POST /admin/update/cancel` and body `{ "target
 
 After `update.install_rollback_failed`, or after any interrupted install, check the versions each component reports in `GET /admin/update`: `serverVersion` and `webVersion`. Bring the component that is ahead back to the other's version, with its single-component rollback where `serverRollbackAvailable` or `webRollbackAvailable` is true, or by installing the matching release.
 
+## Offline rollback when the server does not start
+
+When the new version cannot boot, the API-based rollback above is unreachable. The release archive ships `rollback.sh` next to `start.sh` for exactly that case:
+
+1. Stop the server (for a service install: `systemctl stop reelvault`).
+2. From the folder that holds `start.sh`, run `./rollback.sh`.
+3. Start the server again: `./start.sh`.
+
+The script restores the previous `server/`, `web/`, `bun/`, `bin/` and launcher (`start.sh`/`start.bat`) from `.previous/`, keeping the replaced files in `.update-discard/`. It never writes to `data/`, and it refuses while the pid recorded in `data/reelvault.pid` is alive. The database is left as it is: an update that already migrated it can make the older server refuse to start with a newer-schema error. In that case restore the pre-update backup the script lists (newest first) with `./start.sh db:restore <backup.sqlite>` while the server is stopped, as described in the maintenance guide.
+
 ## Manual installs
 
 - `server/` and `web/` must be swapped together, from the same release pair.

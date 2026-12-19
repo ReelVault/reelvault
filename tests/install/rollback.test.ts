@@ -62,6 +62,84 @@ test("refuses while the recorded server process is alive", async () => {
 	expect(await readdir(join(root, ".previous"))).toEqual(["server"]);
 });
 
+test("treats a live process it may not signal as alive", async () => {
+	const root = await archiveRoot();
+	const dataDir = join(root, "data");
+	await mkdir(dataDir, { recursive: true });
+	await mkdir(join(root, ".previous", "server"), { recursive: true });
+	// pid 1 is always alive; as a non-root user `kill -0 1` fails with EPERM, which must not mean "dead".
+	await writeFile(join(dataDir, "reelvault.pid"), "1\n");
+
+	const result = runRollback(root, dataDir);
+
+	expect(result.exitCode).not.toBe(0);
+	expect(result.stderr.toString()).toContain("the server process 1 is still running");
+});
+
+/** Any pid the OS does not currently have. */
+function deadPid(): number {
+	for (let pid = 999_999; pid > 1; pid -= 1) {
+		if (Bun.spawnSync({ cmd: ["ps", "-p", String(pid)] }).exitCode !== 0) return pid;
+	}
+	throw new Error("no dead pid found");
+}
+
+test("proceeds when the recorded pid is dead", async () => {
+	const root = await archiveRoot();
+	const dataDir = join(root, "data");
+	await mkdir(dataDir, { recursive: true });
+	await mkdir(join(root, ".previous", "server"), { recursive: true });
+	await writeFile(join(dataDir, "reelvault.pid"), `${deadPid()}\n`);
+
+	const result = runRollback(root, dataDir);
+
+	expect(result.exitCode).toBe(0);
+	expect(await readdir(join(root, "server"))).toEqual([]);
+});
+
+test("restores the launcher an interrupted swap left behind", async () => {
+	const root = await archiveRoot();
+	const dataDir = join(root, "data");
+	await mkdir(join(root, ".previous"), { recursive: true });
+	await writeFile(join(root, ".previous", "start.sh"), "old launcher");
+
+	const result = runRollback(root, dataDir);
+
+	expect(result.exitCode).toBe(0);
+	expect(await Bun.file(join(root, "start.sh")).text()).toBe("old launcher");
+});
+
+test("puts the replaced launcher aside when the new one is live", async () => {
+	const root = await archiveRoot();
+	const dataDir = join(root, "data");
+	await mkdir(join(root, ".previous"), { recursive: true });
+	await writeFile(join(root, "start.sh"), "new launcher");
+	await writeFile(join(root, ".previous", "start.sh"), "old launcher");
+
+	const result = runRollback(root, dataDir);
+
+	expect(result.exitCode).toBe(0);
+	expect(await Bun.file(join(root, "start.sh")).text()).toBe("old launcher");
+	const discarded = await readdir(join(root, ".update-discard"));
+	expect(discarded).toHaveLength(1);
+	expect(await Bun.file(join(root, ".update-discard", discarded[0] ?? "")).text()).toBe("new launcher");
+});
+
+test("leaves the data directory untouched", async () => {
+	const root = await archiveRoot();
+	const dataDir = join(root, "data");
+	await mkdir(join(dataDir, "backups"), { recursive: true });
+	await writeFile(join(dataDir, "reelvault.sqlite"), "database");
+	await writeFile(join(dataDir, "backups", "backup.sqlite"), "backup");
+	await mkdir(join(root, ".previous", "server"), { recursive: true });
+
+	const result = runRollback(root, dataDir);
+
+	expect(result.exitCode).toBe(0);
+	expect(await Bun.file(join(dataDir, "reelvault.sqlite")).text()).toBe("database");
+	expect((await readdir(dataDir)).toSorted()).toEqual(["backups", "reelvault.sqlite"]);
+});
+
 test("refuses when no previous version exists", async () => {
 	const root = await archiveRoot();
 
