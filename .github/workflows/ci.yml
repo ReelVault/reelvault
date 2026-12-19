@@ -206,7 +206,10 @@ jobs:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}
           CHANGED_BASE: ${{ steps.changed.outputs.base }}
-          EVENT_NAME: ${{ github.event_name }}
+          # Coverage is on for full runs, and on a pull request only with the
+          # `coverage` label: instrumentation roughly doubles test time, and a
+          # shared-input PR runs the whole suite against the same 40s shard budget.
+          COVERAGE: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'coverage') }}
         run: |
           set -euo pipefail
           if [ -f test-timings.json ]; then
@@ -219,7 +222,8 @@ jobs:
           coverage=()
           if [ -n "${CHANGED_BASE:-}" ]; then
             selected=(--changed="$CHANGED_BASE" --pass-with-no-tests)
-          elif [ "$EVENT_NAME" != "pull_request" ]; then
+          fi
+          if [ "$COVERAGE" = "true" ]; then
             coverage=(--coverage --coverage-reporter=lcov --coverage-dir="coverage/shard-$SHARD")
           fi
           # The shard's file list comes from the recorded times, not bun's --shard: on one
@@ -271,6 +275,10 @@ jobs:
     needs: tests
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # The PR coverage comment is the only write; the floor itself only reads.
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -311,6 +319,37 @@ jobs:
       - name: Check the merged coverage floor
         if: github.event_name != 'pull_request'
         run: bun scripts/coverage-check.script.ts --merge shards --expect 16
+
+      # With the `coverage` label a pull request runs the tests with coverage and
+      # gets its diff-selected numbers as one advisory comment - never a failure,
+      # because the selection is partial. The floor itself stays on full runs.
+      # Fork PRs get a read-only token, so they are skipped rather than red.
+      - name: Publish the PR coverage report
+        if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'coverage') && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          bun scripts/coverage-check.script.ts --merge shards --report-only > coverage-report.txt 2>&1 || true
+          {
+            echo '<!-- reelvault-coverage -->'
+            echo '### Coverage of this pull request (advisory)'
+            echo
+            echo 'Diff-selected tests only, so a file outside the diff is not measured. The floor blocks on main and the merge queue.'
+            echo
+            echo '```'
+            cat coverage-report.txt
+            echo '```'
+          } > coverage-comment.md
+          comment_id=$(gh api --paginate "repos/$GH_REPO/issues/$PR_NUMBER/comments" \
+            --jq '.[] | select(.body | startswith("<!-- reelvault-coverage -->")) | .id' | head -1)
+          if [ -n "$comment_id" ]; then
+            jq -Rs '{ body: . }' < coverage-comment.md | gh api "repos/$GH_REPO/issues/comments/$comment_id" -X PATCH --input -
+          else
+            gh pr comment "$PR_NUMBER" --body-file coverage-comment.md
+          fi
 
       # A cache is scoped to the ref that wrote it: a merge_group entry would never be restored.
       - name: Save test timings

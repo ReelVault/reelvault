@@ -38,6 +38,19 @@ const SECURITY_FILE_FLOORS: ReadonlyMap<string, number> = new Map([
 /** Only the server sources count; the benchmark kit and the test fixtures do not. */
 const COVERED_PREFIX = "src/";
 
+/**
+ * `--report-only` prints the same numbers but never fails on a floor: a pull
+ * request selects its tests from the diff, so a floor can be legitimately
+ * unmeasured there. The floors stay blocking on main and the merge queue.
+ */
+const REPORT_ONLY = process.argv.includes("--report-only");
+
+function reportFloorFailure(message: string): void {
+	console.error(message);
+	if (!REPORT_ONLY) process.exit(1);
+	console.log("Report only: the floors are enforced on main and the merge queue, not on a selected pull-request run.");
+}
+
 interface FileCoverage {
 	file: string;
 	/** Line number → hit count. */
@@ -188,8 +201,7 @@ function checkFunctionFloor(files: readonly FileCoverage[]): void {
 	const percentage = (covered / total) * 100;
 	console.log(`Function coverage of ${COVERED_PREFIX}: ${percentage.toFixed(2)}% (${covered}/${total} functions)`);
 	if (percentage < FUNCTION_COVERAGE_FLOOR) {
-		console.error(`Function coverage ${percentage.toFixed(2)}% is below the ${FUNCTION_COVERAGE_FLOOR}% floor.`);
-		process.exit(1);
+		reportFloorFailure(`Function coverage ${percentage.toFixed(2)}% is below the ${FUNCTION_COVERAGE_FLOOR}% floor.`);
 	}
 }
 
@@ -201,7 +213,8 @@ function checkSecurityFileFloors(files: readonly FileCoverage[]): void {
 	for (const [file, floor] of SECURITY_FILE_FLOORS) {
 		const entry = byFile.get(file);
 		if (!entry) {
-			failures.push(`${file}: no coverage record`);
+			// A selected PR run can skip the file's tests entirely; only a full run must report it.
+			if (!REPORT_ONLY) failures.push(`${file}: no coverage record`);
 			continue;
 		}
 		const percentage = linePercentage(entry);
@@ -209,8 +222,7 @@ function checkSecurityFileFloors(files: readonly FileCoverage[]): void {
 	}
 	if (failures.length === 0) return;
 
-	console.error(`Security files below their per-file line floor:\n  ${failures.join("\n  ")}`);
-	process.exit(1);
+	reportFloorFailure(`Security files below their per-file line floor:\n  ${failures.join("\n  ")}`);
 }
 
 function checkFloor(files: readonly FileCoverage[]): void {
@@ -221,8 +233,7 @@ function checkFloor(files: readonly FileCoverage[]): void {
 
 	console.log(`Line coverage of ${COVERED_PREFIX}: ${report}% (${covered}/${lines} lines in ${files.length} files)`);
 	if (percentage < LINE_COVERAGE_FLOOR) {
-		console.error(`Coverage ${report}% is below the ${LINE_COVERAGE_FLOOR}% floor.`);
-		process.exit(1);
+		reportFloorFailure(`Coverage ${report}% is below the ${LINE_COVERAGE_FLOOR}% floor.`);
 	}
 	checkFunctionFloor(files);
 	checkSecurityFileFloors(files);

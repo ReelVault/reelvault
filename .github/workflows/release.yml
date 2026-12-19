@@ -19,6 +19,10 @@ concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
 
+env:
+  # Pinned static FFmpeg release; the archive smoke boot needs both binaries.
+  FFMPEG_VERSION: "n8.1.2-2"
+
 permissions:
   contents: read
   actions: read
@@ -149,6 +153,37 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: ./scripts/release.sh "$VERSION"
+
+      # The smoke boot runs the assembled archive, and the server refuses to
+      # start without FFmpeg/FFprobe; the runner image ships neither.
+      - name: Cache FFmpeg
+        id: ffmpeg-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.local/ffmpeg
+          key: ${{ runner.os }}-${{ runner.arch }}-ffmpeg-${{ env.FFMPEG_VERSION }}
+
+      - name: Install FFmpeg
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        env:
+          FFMPEG_ARCH: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/ffmpeg/bin"
+          for tool in ffmpeg ffprobe; do
+            curl -fsSL "https://github.com/shaka-project/static-ffmpeg-binaries/releases/download/$FFMPEG_VERSION/$tool-linux-$FFMPEG_ARCH" \
+              -o "$HOME/.local/ffmpeg/bin/$tool"
+          done
+          chmod +x "$HOME/.local/ffmpeg/bin/ffmpeg" "$HOME/.local/ffmpeg/bin/ffprobe"
+
+      - name: Add FFmpeg to PATH
+        run: echo "$HOME/.local/ffmpeg/bin" >> "$GITHUB_PATH"
+
+      # The artifact users get must start, answer and stop before it is published.
+      - name: Smoke-boot the Linux server archive
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: ./scripts/smoke-release.sh "dist/release/ReelVault-Server-${VERSION}-linux-x64.tar.gz" "$VERSION"
 
       - name: Publish GitHub release
         env:

@@ -1,0 +1,134 @@
+name: Load tests (advisory)
+
+# Nightly performance smoke over a fixed, small load subset, on the simulated
+# low-end host. It is advisory on purpose: shared runners are noisy, so a
+# regression is published (summary + artifacts + baseline compare) and never
+# blocks a pull request or a release. The deterministic query audits stay the
+# only blocking performance gate (in the CI Pipeline).
+on:
+  schedule:
+    - cron: "43 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: load-tests
+  cancel-in-progress: false
+
+env:
+  # Pinned static FFmpeg release; the streaming suites spawn it.
+  FFMPEG_VERSION: "n8.1.2-2"
+
+jobs:
+  load:
+    name: Load tests (low-end profile)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          filter: blob:none
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - name: Cache node_modules
+        uses: actions/cache@v6
+        with:
+          path: node_modules
+          key: ${{ runner.os }}-${{ runner.arch }}-node_modules-${{ hashFiles('bun.lock', 'package.json', 'patches/*.patch') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-node_modules-
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Cache FFmpeg
+        id: ffmpeg-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.local/ffmpeg
+          key: ${{ runner.os }}-${{ runner.arch }}-ffmpeg-${{ env.FFMPEG_VERSION }}
+
+      - name: Install FFmpeg
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        env:
+          FFMPEG_ARCH: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/ffmpeg/bin"
+          for tool in ffmpeg ffprobe; do
+            curl -fsSL "https://github.com/shaka-project/static-ffmpeg-binaries/releases/download/$FFMPEG_VERSION/$tool-linux-$FFMPEG_ARCH" \
+              -o "$HOME/.local/ffmpeg/bin/$tool"
+          done
+          chmod +x "$HOME/.local/ffmpeg/bin/ffmpeg" "$HOME/.local/ffmpeg/bin/ffprobe"
+
+      - name: Add FFmpeg to PATH
+        run: echo "$HOME/.local/ffmpeg/bin" >> "$GITHUB_PATH"
+
+      # The most recent saved baseline on this branch, so the compare is against
+      # the same runner class. A missing baseline only skips the compare.
+      - name: Restore the previous baseline
+        uses: actions/cache/restore@v6
+        with:
+          path: benchmark-results/load-baseline.json
+          key: load-baseline-${{ github.run_id }}
+          restore-keys: load-baseline-
+
+      # Fixed subset: the mixed HTTP traffic, the mixed-load actors, memory,
+      # realtime and streaming - the suites whose regression a user would feel.
+      # No --strict: verdicts are published, never enforced.
+      - name: Run the load subset
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          mkdir -p benchmark-results
+          args=(--hardware low-end --concurrency 4 --json=benchmark-results/load-results.json)
+          if [ -f benchmark-results/load-baseline.json ]; then
+            args+=(--compare-baseline=benchmark-results/load-baseline.json)
+          fi
+          args+=(--save-baseline=benchmark-results/load-baseline-next.json)
+          bun run benchmark http scenarios memory realtime streaming "${args[@]}" 2>&1 | tee benchmark-results/load-tests.log
+
+      # A cache entry is immutable: the next run restores this one through the key
+      # prefix, so the saved baseline keeps the restored file's path.
+      - name: Save the baseline for the next run
+        if: ${{ !cancelled() && hashFiles('benchmark-results/load-baseline-next.json') != '' }}
+        run: mv benchmark-results/load-baseline-next.json benchmark-results/load-baseline.json
+      - name: Cache the baseline
+        if: ${{ !cancelled() && hashFiles('benchmark-results/load-baseline.json') != '' }}
+        uses: actions/cache/save@v6
+        with:
+          path: benchmark-results/load-baseline.json
+          key: load-baseline-${{ github.run_id }}
+
+      - name: Upload results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: load-results
+          if-no-files-found: warn
+          retention-days: 30
+          path: |
+            benchmark-results/load-results.json
+            benchmark-results/load-baseline.json
+            benchmark-results/load-tests.log
+
+      - name: Publish the verdict summary
+        if: ${{ !cancelled() && hashFiles('benchmark-results/load-results.json') != '' }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## Load tests (advisory, low-end profile)"
+            echo
+            echo "Compared against the previous baseline when one was restored; a regression here is a lead, not a gate."
+            echo
+            echo "| suite unit | ok |"
+            echo "|---|---|"
+            jq -r '.files[] as $f | $f.results[] | "| \($f.file): \(.name) | \(.ok) |"' benchmark-results/load-results.json
+          } >> "$GITHUB_STEP_SUMMARY"
