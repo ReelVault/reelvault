@@ -155,6 +155,7 @@
 
 ### Fixes
 
+- **The sessions list only shows sessions that still work** - a session already ended by the account's lifetime or idle limit is no longer listed, and each listed session's `expiresAt` is the earliest of those limits and Better Auth's own sliding expiry.
 - **Plugin and worker error fields carry stable codes** - the `error` field of a bulk plugin action, a worker job, a worker operation and a scheduled task's last run is a catalogued code (the plugin's own code when it has one), never a raw exception message; the 1.6 compat reply forwards the same.
 - **The legacy metadata refresh keeps its 1.6 request budget** - the compat route is limited to five requests per minute like the 1.6 route it replaces, instead of being bounded only by the global limiter.
 - **A two-factor challenge is not announced as a login** - the `user.logged-in` event and its audit entry fire only once a sign-in actually completes, instead of also when a password sign-in merely starts a two-factor challenge and again after it is verified.

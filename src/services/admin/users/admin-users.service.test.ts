@@ -581,15 +581,20 @@ describe("admin user list activity", () => {
 
 describe("admin user sessions", () => {
 	test("lists active sessions with ISO timestamps", async () => {
+		// SQLite stores whole seconds, so the seed is rounded the same way to keep the
+		// expected ISO strings exact.
+		const createdAt = new Date(Math.floor((Date.now() - 3_600_000) / 1000) * 1000);
+		const updatedAt = new Date(createdAt.getTime() + 30_000);
+		const expiresAt = new Date(createdAt.getTime() + 7 * 86_400_000);
 		await insertSessions(client(), {
 			id: "session-1",
 			userId: "user-1",
 			token: "token-1",
 			ipAddress: "10.0.0.5",
 			userAgent: "Test Browser",
-			createdAt: new Date("2026-01-02T03:04:05Z"),
-			updatedAt: new Date("2026-01-02T04:05:06Z"),
-			expiresAt: new Date("2027-01-02T03:04:05Z"),
+			createdAt,
+			updatedAt,
+			expiresAt,
 		});
 
 		const page = await adminUsersService.getSessions("user-1", { page: 1, limit: 10 });
@@ -599,9 +604,9 @@ describe("admin user sessions", () => {
 				id: "session-1",
 				ipAddress: "10.0.0.5",
 				userAgent: "Test Browser",
-				createdAt: "2026-01-02T03:04:05.000Z",
-				updatedAt: "2026-01-02T04:05:06.000Z",
-				expiresAt: "2027-01-02T03:04:05.000Z",
+				createdAt: createdAt.toISOString(),
+				updatedAt: updatedAt.toISOString(),
+				expiresAt: expiresAt.toISOString(),
 			},
 		]);
 	});

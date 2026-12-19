@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
@@ -134,6 +136,34 @@ describe("SessionsService.list", () => {
 			"session-1": true,
 			"session-2": false,
 		});
+	});
+
+	test("hides a session the account's idle policy already ended", async () => {
+		const client = db.client();
+		await client.update(schema.users).set({ sessionIdleSeconds: 3_600 }).where(eq(schema.users.id, "user-1"));
+		await client.update(schema.sessions).set({ updatedAt: new Date() }).where(eq(schema.sessions.userId, "user-1"));
+		await client
+			.update(schema.sessions)
+			.set({ updatedAt: new Date(Date.now() - 2 * 3_600_000) })
+			.where(eq(schema.sessions.id, "session-2"));
+
+		const result = await sessionsService.list(headers, "session-1", "user-1");
+
+		expect(result.data.map((session) => session.id)).toEqual(["session-1"]);
+		expect(result.total).toBe(1);
+	});
+
+	test("reports the account policy's expiry instead of Better Auth's sliding one", async () => {
+		const client = db.client();
+		const createdAt = new Date(Math.floor((Date.now() - 30 * 60_000) / 1000) * 1000);
+		await client.update(schema.users).set({ sessionLifetimeSeconds: 3_600 }).where(eq(schema.users.id, "user-1"));
+		await client.update(schema.sessions).set({ createdAt }).where(eq(schema.sessions.id, "session-1"));
+
+		const result = await sessionsService.list(headers, "session-1", "user-1");
+
+		expect(result.data.find((session) => session.id === "session-1")?.expiresAt).toBe(
+			new Date(createdAt.getTime() + 3_600_000).toISOString(),
+		);
 	});
 });
 

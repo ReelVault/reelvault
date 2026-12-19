@@ -1,5 +1,5 @@
 import type { PaginationQuery } from "@reelvault/sdk/common";
-import { and, desc, eq, gt, inArray, ne, sql } from "drizzle-orm";
+import { and, desc, eq, gt, gte, inArray, ne, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -13,13 +13,34 @@ export interface SessionActivity {
 	activeSessionCount: number;
 }
 
+/**
+ * The age cutoffs of an account's session policy: a row older than its lifetime,
+ * or idler than its idle window, can no longer resolve and is not "active".
+ */
+export interface SessionPolicyWindow {
+	createdAfter: Date;
+	updatedAfter: Date | null;
+}
+
+/** The rows that are still usable: unexpired by Better Auth and inside the account policy. */
+function activeSessionWhere(userId: string, now: Date, policy?: SessionPolicyWindow) {
+	const conditions = [eq(schema.sessions.userId, userId), gt(schema.sessions.expiresAt, now)];
+	if (policy !== undefined) {
+		conditions.push(gte(schema.sessions.createdAt, policy.createdAfter));
+		if (policy.updatedAfter !== null) conditions.push(gte(schema.sessions.updatedAt, policy.updatedAfter));
+	}
+
+	return and(...conditions);
+}
+
 export const sessionsRepository = {
 	table: schema.sessions,
 
-	async findActivePageByUserId(userId: string, query?: PaginationQuery) {
+	async findActivePageByUserId(userId: string, query?: PaginationQuery, policy?: SessionPolicyWindow) {
 		const pagination = parsePagination(query ?? {});
-		const where = and(eq(sessionsRepository.table.userId, userId), gt(sessionsRepository.table.expiresAt, new Date()));
-		// The count only depends on userId (expiry is a rolling window) — the 10 s
+		const now = new Date();
+		const where = activeSessionWhere(userId, now, policy);
+		// The count only depends on userId and the policy window (expiry is a rolling window) — the 10 s
 		// cache matches every other paginated list; sessions expire at minute scale.
 		const { data, total } = await findOffsetPage({
 			access: { tableName: "sessions_active", primaryKeyColumn: sessionsRepository.table.id },
@@ -44,7 +65,7 @@ export const sessionsRepository = {
 					.orderBy(page.orderBy)
 					.limit(page.limit)
 					.offset(page.offset),
-			count: () => sessionsRepository.countActiveByUserId(userId),
+			count: () => sessionsRepository.countActiveByUserId(userId, policy, now),
 		});
 
 		return createPageResponse({ total, pagination, data });
@@ -87,13 +108,8 @@ export const sessionsRepository = {
 			.where(and(eq(sessionsRepository.table.id, sessionId), eq(sessionsRepository.table.userId, userId)));
 	},
 
-	async countActiveByUserId(userId: string): Promise<number> {
-		return await databaseFactory
-			.getClient()
-			.$count(
-				sessionsRepository.table,
-				and(eq(sessionsRepository.table.userId, userId), gt(sessionsRepository.table.expiresAt, new Date())),
-			);
+	async countActiveByUserId(userId: string, policy?: SessionPolicyWindow, now: Date = new Date()): Promise<number> {
+		return await databaseFactory.getClient().$count(sessionsRepository.table, activeSessionWhere(userId, now, policy));
 	},
 
 	/** The owner of a session, or `undefined` when no such session exists. */

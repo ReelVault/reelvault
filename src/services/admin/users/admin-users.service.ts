@@ -25,6 +25,7 @@ import type { AdminAuditContext } from "@/services/admin/audit/audit-context.typ
 import { runBeforeUserCreate, runBeforeUserDelete } from "@/services/auth/auth.hooks";
 import { type ActionViewer, adminUserActions } from "@/services/auth/permissions/admin-actions.service";
 import { quickConnectService } from "@/services/auth/quick-connect/quick-connect.service";
+import { sessionPolicyCutoffs } from "@/services/auth/sessions/session-policy.service";
 import { endProfileStreams, revokeUserSession, revokeUserSessions } from "@/services/auth/sessions/session-revocation.service";
 import { toSessionView } from "@/services/auth/sessions/sessions.service";
 import { runBeforeProfileCreate } from "@/services/users/profiles/profile.hooks";
@@ -136,11 +137,13 @@ class AdminUsersService {
 			const user = await usersRepository.findById(userId);
 			assertFound(user, "User", userId);
 
-			const page = await sessionsRepository.findActivePageByUserId(userId, query);
+			// The same policy window the session resolver enforces, so the admin list
+			// never shows a session that can no longer authenticate.
+			const page = await sessionsRepository.findActivePageByUserId(userId, query, sessionPolicyCutoffs(user, new Date()));
 
 			return {
 				...page,
-				data: page.data.map((session) => toSessionView(session)),
+				data: page.data.map((session) => toSessionView(session, user)),
 			};
 		});
 	}

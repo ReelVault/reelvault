@@ -5,30 +5,39 @@ import { realtimeService } from "@/modules/realtime/realtime.service";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { sessionsRepository } from "@/repositories/auth/sessions.repository";
 import { pushDevicesRepository } from "@/repositories/notifications/push-devices.repository";
+import { usersRepository } from "@/repositories/users/users.repository";
 import { recordSecurityEvent } from "@/services/admin/audit/security-audit.utils";
 import { assertPresent, assertUserId, DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+import { effectiveSessionExpiryMs, type SessionPolicyInput, sessionPolicyCutoffs } from "./session-policy.service";
 import { revokeOtherUserSessions } from "./session-revocation.service";
 
 const logger = createLogger("SessionsService");
 
-/** The public view of a session row: dates as ISO strings, tokens never included. */
-export function toSessionView(session: {
-	id: string;
-	ipAddress: string | null;
-	userAgent: string | null;
-	createdAt: Date;
-	updatedAt: Date;
-	expiresAt: Date;
-}) {
+/**
+ * The public view of a session row: dates as ISO strings, tokens never included.
+ * With the owner's policy, `expiresAt` is when the session actually stops working
+ * (the earliest of Better Auth's sliding expiry and the account limits).
+ */
+export function toSessionView(
+	session: {
+		id: string;
+		ipAddress: string | null;
+		userAgent: string | null;
+		createdAt: Date;
+		updatedAt: Date;
+		expiresAt: Date;
+	},
+	user?: SessionPolicyInput,
+) {
 	return {
 		id: session.id,
 		ipAddress: session.ipAddress ?? null,
 		userAgent: session.userAgent ?? null,
 		createdAt: session.createdAt.toISOString(),
 		updatedAt: session.updatedAt.toISOString(),
-		expiresAt: session.expiresAt.toISOString(),
+		expiresAt: new Date(user === undefined ? session.expiresAt.getTime() : effectiveSessionExpiryMs(session, user)).toISOString(),
 	};
 }
 
@@ -41,8 +50,16 @@ export const sessionsService = {
 			assertUserId(userId);
 			assertPresent(headers, "Request headers are required to list sessions");
 
-			const sessions = await sessionsRepository.findActivePageByUserId(userId, query);
-			const data = sessions.data.map((session) => ({ ...toSessionView(session), isCurrent: session.id === currentSessionId }));
+			const now = new Date();
+			const user = await usersRepository.findById(userId);
+			// Only sessions that can still resolve are listed: Better Auth's expiry alone
+			// misses the account lifetime/idle limits the session resolver enforces.
+			const sessions = await sessionsRepository.findActivePageByUserId(
+				userId,
+				query,
+				user === undefined ? undefined : sessionPolicyCutoffs(user, now),
+			);
+			const data = sessions.data.map((session) => ({ ...toSessionView(session, user), isCurrent: session.id === currentSessionId }));
 
 			return { ...sessions, data };
 		});

@@ -51,12 +51,40 @@ export function isSessionWithinPolicy(
 	user: SessionPolicyInput,
 	now: Date,
 ): boolean {
-	const { lifetimeSeconds, idleSeconds } = resolveSessionLimits(user);
-	const ageMs = now.getTime() - new Date(session.createdAt).getTime();
-	const idleMs = now.getTime() - new Date(session.updatedAt).getTime();
-
-	if (ageMs > lifetimeSeconds * 1000) return false;
-	if (idleSeconds !== null && idleMs > idleSeconds * 1000) return false;
+	const { createdAfter, updatedAfter } = sessionPolicyCutoffs(user, now);
+	if (new Date(session.createdAt).getTime() < createdAfter.getTime()) return false;
+	if (updatedAfter !== null && new Date(session.updatedAt).getTime() < updatedAfter.getTime()) return false;
 
 	return true;
+}
+
+/** The age cutoffs a session must still beat under `user`'s policy at `now`; shared by the validity check and list queries. */
+export interface SessionPolicyCutoffs {
+	createdAfter: Date;
+	updatedAfter: Date | null;
+}
+
+export function sessionPolicyCutoffs(user: SessionPolicyInput, now: Date): SessionPolicyCutoffs {
+	const { lifetimeSeconds, idleSeconds } = resolveSessionLimits(user);
+
+	return {
+		createdAfter: new Date(now.getTime() - lifetimeSeconds * 1000),
+		updatedAfter: idleSeconds === null ? null : new Date(now.getTime() - idleSeconds * 1000),
+	};
+}
+
+/**
+ * The moment a session stops being usable: its stored expiry or the account
+ * policy (lifetime from `createdAt`, idle from `updatedAt`), whichever is first.
+ * Better Auth's `expiresAt` alone is a sliding value, not the account limit.
+ */
+export function effectiveSessionExpiryMs(
+	session: { createdAt: Date | string; updatedAt: Date | string; expiresAt: Date | string },
+	user: SessionPolicyInput,
+): number {
+	const { lifetimeSeconds, idleSeconds } = resolveSessionLimits(user);
+	const lifetimeEnd = new Date(session.createdAt).getTime() + lifetimeSeconds * 1000;
+	const idleEnd = idleSeconds === null ? Number.POSITIVE_INFINITY : new Date(session.updatedAt).getTime() + idleSeconds * 1000;
+
+	return Math.min(new Date(session.expiresAt).getTime(), lifetimeEnd, idleEnd);
 }

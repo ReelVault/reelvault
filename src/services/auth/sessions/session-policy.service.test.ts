@@ -1,7 +1,13 @@
 import { afterEach, expect, setSystemTime, test } from "bun:test";
 import { resetBootConfigSnapshot } from "@/config/server/boot.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { isSessionWithinPolicy, resolveSessionLimits, serverSessionLifetimeSeconds } from "./session-policy.service";
+import {
+	effectiveSessionExpiryMs,
+	isSessionWithinPolicy,
+	resolveSessionLimits,
+	serverSessionLifetimeSeconds,
+	sessionPolicyCutoffs,
+} from "./session-policy.service";
 
 const NOW = new Date("2026-06-01T12:00:00.000Z");
 
@@ -65,4 +71,25 @@ test("a per-user lifetime cannot outlive the server ceiling", () => {
 
 	expect(isSessionWithinPolicy(session, {}, NOW)).toBe(false);
 	expect(isSessionWithinPolicy(session, { sessionLifetimeSeconds: 3 * 86_400 }, NOW)).toBe(false);
+});
+
+test("the cutoffs and the effective expiry agree with the validity check", () => {
+	setSystemTime(NOW);
+	systemSettingsStore.setRuntimeValue("auth.sessionLifetimeDays", 7);
+	resetBootConfigSnapshot();
+	const user = { sessionLifetimeSeconds: 600, sessionIdleSeconds: 120 };
+	const session = {
+		createdAt: new Date("2026-06-01T11:55:00.000Z"),
+		updatedAt: new Date("2026-06-01T11:59:30.000Z"),
+		expiresAt: new Date("2026-06-02T00:00:00.000Z"),
+	};
+
+	expect(sessionPolicyCutoffs(user, NOW)).toEqual({
+		createdAfter: new Date("2026-06-01T11:50:00.000Z"),
+		updatedAfter: new Date("2026-06-01T11:58:00.000Z"),
+	});
+	// The idle window ends first (11:59:30 + 120 s), before the lifetime and the stored expiry.
+	expect(new Date(effectiveSessionExpiryMs(session, user)).toISOString()).toBe("2026-06-01T12:01:30.000Z");
+	expect(isSessionWithinPolicy(session, user, new Date("2026-06-01T12:01:00.000Z"))).toBe(true);
+	expect(isSessionWithinPolicy(session, user, new Date("2026-06-01T12:02:00.000Z"))).toBe(false);
 });

@@ -53,14 +53,14 @@ interface PluginRouteContext {
 	apiKey?: { scope: ApiKeyScope } | null | undefined;
 }
 
-/** Raw bytes captured before Elysia parses JSON, keyed by request (garbage collected with it). */
-const rawBodies = new WeakMap<Request, Uint8Array | undefined>();
-
 // Plugin-owned routes can do arbitrary work; bound them per profile so a
 // single account cannot hammer any plugin endpoint. The global limiter
 // only exempts playback segments, so this is additive.
 const pluginRouteOptions = {
 	rateLimit: { name: "plugin-route", max: 300, windowMs: MINUTE, perParam: "pluginId" },
+	// The handler reads the raw body itself, after this route's auth and budget
+	// ran: Elysia's parser would otherwise consume it in onRequest, before both.
+	parse: "none" as const,
 	// Plugin-owned payload: the plugin's declared response schema validates it.
 	response: t.Unknown(),
 };
@@ -74,19 +74,7 @@ const PLUGIN_ROUTE_OPERATIONS = [
 	{ method: "DELETE", root: "deleteExtPluginRoot", wildcard: "deleteExtPluginWildcard" },
 ] as const;
 
-const extApp = new Elysia({ prefix: "/ext", tags: ["Plugins"] })
-	.use(commonModel)
-	.use(authMiddleware)
-	.use(rateLimitMiddleware)
-	.onRequest(async ({ request }) => {
-		// Elysia runs an onRequest hook for every route of the app, not only this plugin's. Cloning
-		// and draining the body of an unrelated upload stalls it once it outgrows the stream buffer
-		// (about 1 MiB), so only the plugin dispatch routes read their body here.
-		if (request.body && isPluginDispatchPath(getNormalizedPathname(request))) {
-			// Clone first: Elysia parses JSON from the original stream after this hook.
-			rawBodies.set(request, await readRawBody(request.clone(), serverConfig.plugins.runtime.maxRouteBodyBytes));
-		}
-	});
+const extApp = new Elysia({ prefix: "/ext", tags: ["Plugins"] }).use(commonModel).use(authMiddleware).use(rateLimitMiddleware);
 
 // Each method is registered on its own, not with `.all`: Elysia matches a request's method before it
 // tries any-method routes, and the bundled web UI's GET catch-all would otherwise take every plugin GET.
@@ -144,8 +132,8 @@ export const pluginsRoutes = new Elysia({ prefix: "/plugins", tags: ["Plugins"] 
 type SuccessfulPluginRouteResult = Extract<PluginRouteDispatchResult, { type: "success" }>;
 
 async function handlePluginRouteDispatch({ params, request, set, body, user, profile, profileLocked, apiKey }: PluginRouteContext) {
-	// Bytes were read once in onRequest, before Elysia's JSON parser saw the body.
-	const rawBody = rawBodies.get(request);
+	// Read once here, after auth and this route's budget: the route parses no body.
+	const rawBody = await readRawBody(request, serverConfig.plugins.runtime.maxRouteBodyBytes);
 	const headersObj: Record<string, string> = {};
 	for (const [key, value] of request.headers.entries()) {
 		const name = key.toLowerCase();
@@ -296,13 +284,6 @@ async function* boundedChunks(source: PluginHttpStream, signal: AbortSignal): As
 /** A source that fails while being cancelled must not mask the original abort. */
 function ignoreCleanupFailure(): void {
 	// Cleanup is best effort; the stream is already ending.
-}
-
-/** `/v1/ext/<pluginId>/...` — the routes that hand a raw body to a plugin (never `/v1/admin/plugins/...`). */
-const PLUGIN_DISPATCH_PATH = /^(?:\/v1)?\/ext\//;
-
-function isPluginDispatchPath(pathname: string): boolean {
-	return PLUGIN_DISPATCH_PATH.test(pathname);
 }
 
 /** A declared content-length the native reader may trust up to the cap; anything else streams. */

@@ -152,19 +152,20 @@ test("delivers an application/json body to the plugin as a parsed value", async 
 	expect(await response.json()).toEqual({ count: 7 });
 });
 
-test("parses an application/json body once, so the raw-byte fallback does not run", async () => {
-	// Catches the mutation "re-parse the raw bytes for application/json instead of passing Elysia's body".
-	// The stub makes a re-parse of the exact request text visible by value, so the check does not depend
-	// on how the runtime implements Request.json().
+test("delivers an application/json body parsed once together with its exact raw bytes", async () => {
+	// Catches two mutations: "skip the JSON parse of the raw bytes" (the plugin would get
+	// undefined) and "drop the raw bytes for a JSON body" (a webhook verifier would lose the
+	// signed text). The body is read after auth, so there is no pre-parsed Elysia value to trust.
 	const rawText = JSON.stringify({ count: 7 });
-	const reparseMarker = { reparsedRawBytes: true };
-	let received: unknown;
+	let received: { body: unknown; rawBody: string | undefined } | undefined;
 	stubDispatch((input: PluginRouteDispatchInput) => {
-		received = input.body;
+		received = {
+			body: input.body,
+			rawBody: input.rawBody === undefined ? undefined : new TextDecoder().decode(input.rawBody),
+		};
+
 		return { type: "success" as const, status: 200, body: null };
 	});
-	const originalParse = JSON.parse;
-	stubs.push(stubMethod(JSON, "parse", (text: string) => (text === rawText ? reparseMarker : originalParse(text))));
 
 	await signedRequest("/ext/org.example.menu/items", {
 		method: "POST",
@@ -172,12 +173,12 @@ test("parses an application/json body once, so the raw-byte fallback does not ru
 		body: rawText,
 	});
 
-	expect(received).toEqual({ count: 7 });
+	expect(received).toEqual({ body: { count: 7 }, rawBody: rawText });
 });
 
-test("falls back to the raw bytes when Elysia leaves a JSON body unparsed", async () => {
-	// Catches the mutation "drop the raw-byte fallback": Elysia never parses a GET body, so the handler
-	// sees no parsed body and must still receive the JSON parsed from the bytes onRequest captured.
+test("parses a JSON body sent on a GET, which Elysia's parser never read", async () => {
+	// Catches the mutation "drop the raw-byte path": the handler is the only body reader
+	// now, so a GET body must still arrive as the JSON parsed from the bytes.
 	let received: unknown;
 	stubDispatch((input: PluginRouteDispatchInput) => {
 		received = input.body;
@@ -194,8 +195,9 @@ test("falls back to the raw bytes when Elysia leaves a JSON body unparsed", asyn
 });
 
 test("keeps the raw-byte JSON parse for a content type that only mentions JSON", async () => {
-	// Catches the mutation "trust Elysia's body whenever the content type contains application/json":
-	// Elysia parses text/plain as text, so the handler must still read the raw bytes as JSON.
+	// Catches the mutation "only parse when the content type starts with application/json":
+	// Elysia used to parse text/plain as text, so a type that merely mentions JSON must still
+	// be read as JSON by the handler.
 	let received: unknown;
 	stubDispatch((input: PluginRouteDispatchInput) => {
 		received = input.body;
@@ -228,6 +230,29 @@ test("rejects a malformed JSON body instead of handing the plugin undefined", as
 	expect(response.status).toBe(400);
 	expect(payload).toMatchObject({ statusCode: 400, code: "validation.invalid_request" });
 	expect(dispatched).toBe(false);
+});
+
+test("refuses an over-budget request without waiting for its body", async () => {
+	// The body is read in the handler, after the route budget: a refused request must
+	// not wait on the stream. A pre-auth read (the old onRequest hook) would hang here.
+	stubDispatch(() => ({ type: "success" as const, status: 200, body: null }));
+	for (let index = 0; index < 300; index += 1) await signedRequest("/ext/org.example.menu/items", { method: "POST" });
+
+	const stalled = new ReadableStream({
+		pull: () =>
+			new Promise<void>(() => {
+				// Never settles: the request must be refused without waiting for this body.
+			}),
+	});
+	const headers = new Headers({ cookie: SESSION_COOKIE, origin: "http://localhost", "content-type": "application/json" });
+	const answered = await Promise.race([
+		app.handle(new Request("http://localhost/ext/org.example.menu/items", { method: "POST", headers, body: stalled })),
+		Bun.sleep(1_000).then(() => "timeout" as const),
+	]);
+
+	expect(answered).not.toBe("timeout");
+	if (answered === "timeout") return;
+	expect(answered.status).toBe(429);
 });
 
 test("does not interpret a body without a JSON content type as JSON", async () => {
