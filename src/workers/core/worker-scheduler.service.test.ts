@@ -704,6 +704,22 @@ describe("WorkerSchedulerService.listWorkerSummaries", () => {
 			},
 		});
 	});
+
+	test("reports a stored last-execution message as a stable code, never the message", async () => {
+		defs = [def("w-err")];
+		activeStubs.push(stubMethod(workerJobRepository, "getStats", () => Promise.resolve([])));
+		await workerSchedulesRepository.updateExecution("w-err", {
+			status: "failed",
+			startedAt: new Date("2026-01-01T00:00:00.000Z"),
+			completedAt: new Date("2026-01-01T00:01:00.000Z"),
+			durationMs: 60_000,
+			error: "ffmpeg exited 1: /mnt/media/private title.mkv",
+		});
+
+		const summaries = await new WorkerSchedulerService().listWorkerSummaries();
+
+		expect(summaries[0]?.lastExecution?.error).toBe("worker.execution_failed");
+	});
 });
 
 /** HH:MM of the given epoch minute in the machine's local time — the daily

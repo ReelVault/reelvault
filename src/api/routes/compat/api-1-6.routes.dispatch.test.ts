@@ -6,6 +6,7 @@ import { clearRateLimitBuckets, rateLimitMiddleware, routeLimit } from "@/api/mi
 import { buildJsonResponse } from "@/api/utils/etag.utils";
 import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
 import { sessionResolver } from "@/services/auth/sessions/session-resolver.service";
+import { metadataRefreshQueueService } from "@/services/catalog/metadata/refresh/metadata-refresh-queue.service";
 import { stubNoProfileSessionLocks, stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { OuterBodyRequiredError } from "./api-1-6.errors";
@@ -499,6 +500,14 @@ const credentialedApp = new Elysia()
 	.use(credentialedInner)
 	.use(createLegacyApiRoutes((request) => credentialedInner.handle(request)));
 
+/** Runs `request` `count` times and answers with the statuses in order. */
+async function repeatedStatuses(request: () => Promise<Response>, count: number): Promise<number[]> {
+	const statuses: number[] = [];
+	for (let attempt = 0; attempt < count; attempt++) statuses.push((await request()).status);
+
+	return statuses;
+}
+
 const CREDENTIALED_COOKIE = "better-auth.session_token=compat-dispatch-test";
 
 function credentialedRequest(method: string, path: string, body?: unknown): Request {
@@ -600,13 +609,11 @@ describe("compat dispatch through the real auth and rate-limit middleware", () =
 
 	test("a compat `run` rewrite counts the inner route's per-route limit", async () => {
 		const toggle = () => credentialedApp.handle(credentialedRequest("POST", "/v1/me/watchlist/toggle", { metadataId: "movie-1" }));
-		const first = await toggle();
-		const second = await toggle();
-		const third = await toggle();
+		const answers: [Response, Response, Response] = [await toggle(), await toggle(), await toggle()];
 
-		expect([first.status, second.status, third.status]).toEqual([200, 200, 429]);
-		expect(await first.json()).toEqual({ added: true });
-		expect((await third.json()).code).toBe("rate_limit.exceeded");
+		expect(answers.map((answer) => answer.status)).toEqual([200, 200, 429]);
+		expect(await answers[0].json()).toEqual({ added: true });
+		expect((await answers[2].json()).code).toBe("rate_limit.exceeded");
 	});
 
 	test("a compat route to a public inner GET stays anonymous for a credentialed caller", async () => {
@@ -615,6 +622,27 @@ describe("compat dispatch through the real auth and rate-limit middleware", () =
 		expect(response.status).toBe(200);
 		expect(await response.json()).toEqual({ capabilities: [], userId: null });
 		expect(sessionResolutions?.calls).toHaveLength(1);
+	});
+});
+
+describe("legacy run route budgets", () => {
+	const stubs: MethodStub[] = [];
+
+	beforeEach(() => {
+		clearRateLimitBuckets();
+		stubs.push(stubSignedInSession("admin-1", "admin"), stubNoProfileSessionLocks());
+	});
+
+	afterEach(() => {
+		for (const stub of stubs.splice(0).toReversed()) stub.restore();
+		clearRateLimitBuckets();
+	});
+
+	test("the legacy metadata refresh spends its own budget when the admin peek skips the guard dispatch", async () => {
+		stubs.push(stubMethod(metadataRefreshQueueService, "queue", () => Promise.resolve({ operationId: "operation-1" })));
+		const request = () => credentialedApp.handle(credentialedRequest("POST", "/v1/admin/refresh-metadata", { metadataId: "movie-1" }));
+
+		expect(await repeatedStatuses(request, 6)).toEqual([202, 202, 202, 202, 202, 429]);
 	});
 });
 

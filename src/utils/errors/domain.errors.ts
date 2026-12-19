@@ -97,6 +97,27 @@ export function errorMessage(error: unknown): string {
 	return String(error);
 }
 
+/**
+ * A stable, catalogued code for an error exposed to an API client: a
+ * `DomainError`'s own code, else the fallback. Exception messages and stacks
+ * stay in the logs.
+ */
+export function publicErrorCode(error: unknown, fallback: ErrorCode = "internal"): ErrorCode {
+	if (error instanceof DomainError) return error.code;
+
+	return fallback;
+}
+
+/**
+ * The same for an error string stored earlier (worker rows): a catalogued code
+ * is kept, any raw message becomes the fallback. Empty means no error.
+ */
+export function publicStoredErrorCode(stored: string | null | undefined, fallback: ErrorCode): ErrorCode | undefined {
+	if (isNullish(stored) || stored.length === 0) return undefined;
+
+	return isErrorCode(stored) ? stored : fallback;
+}
+
 /** Params with undefined values dropped, as the API envelope and the SDK types expect; undefined when none are left. */
 export function definedParams(params: DomainErrorParams | undefined): Record<string, string | number | boolean | null> | undefined {
 	if (!params) return undefined;

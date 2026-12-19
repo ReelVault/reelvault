@@ -2,6 +2,7 @@ import type { WorkerJob as WorkerJobContract, WorkerOperation as WorkerOperation
 import type { WorkerItemStats, WorkerItemSummary } from "@/repositories/workers/worker-jobs.types";
 import type { StoredScanProgress } from "@/repositories/workers/worker-operation/scan-progress.types";
 import type { WorkerOperation } from "@/repositories/workers/worker-operation.types";
+import { publicStoredErrorCode } from "@/utils/errors/domain.errors";
 import { safeParseJson } from "@/utils/text/json.utils";
 import { pickDefined } from "@/utils/types/type.utils";
 
@@ -26,7 +27,7 @@ export function toJobContract(item: WorkerItemSummary, dependsOnTaskIds: string[
 			referenceId: item.referenceId,
 			runnerId: item.runnerId,
 			result: item.result ? safeParseJson(item.result) : undefined,
-			error: item.error,
+			error: publicStoredErrorCode(item.error, "worker.execution_failed"),
 			startedAt: item.startedAt?.toISOString(),
 			completedAt: item.completedAt?.toISOString(),
 		}),
@@ -79,7 +80,7 @@ export function toOperationContract(operation: WorkerOperation): WorkerOperation
 		...pickDefined({
 			referenceType: operation.referenceType,
 			referenceId: operation.referenceId,
-			error: operation.error,
+			error: publicStoredErrorCode(operation.error, "worker.execution_failed"),
 			startedAt: operation.startedAt?.toISOString(),
 			completedAt: operation.completedAt?.toISOString(),
 		}),

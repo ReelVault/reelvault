@@ -1,4 +1,5 @@
 import { peekAllowsAdminAccess } from "@/api/middleware/auth/auth.middleware";
+import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import {
 	type MetadataRefreshQueueInput,
 	metadataRefreshQueueService,
@@ -141,7 +142,14 @@ export const ADMIN_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 	moved("POST", "/admin/ffmpeg-capabilities/refresh", "/admin/system/ffmpeg/refresh"),
 	moved("GET", "/admin/network/remote-access", "/admin/system/remote-access"),
 	moved("GET", "/admin/filesystem/browse", "/admin/directories"),
-	{ method: "POST", from: "/admin/refresh-metadata", run: refreshMetadataLegacy },
+	// The peek can skip the guard dispatch, so the route keeps the budget its 1.6
+	// registration carried (the 1.7 target has its own limiter only when dispatched).
+	{
+		method: "POST",
+		from: "/admin/refresh-metadata",
+		run: refreshMetadataLegacy,
+		route: { rateLimit: routeLimit("admin-metadata-refresh", 5) },
+	},
 	moved("GET", "/admin/logs/files", "/admin/log-files"),
 	// Settings previews are dry runs of the real action.
 	moved("POST", "/admin/announcement", "/admin/announcement", { as: "PUT" }),

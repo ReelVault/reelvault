@@ -119,6 +119,7 @@ export function createLegacyApiRoutes(dispatch: Dispatch): Elysia<"/v1"> {
 				...(route?.query === undefined ? {} : { query: route.query }),
 				...(route?.params === undefined ? {} : { params: route.params }),
 				...(route?.deduplicate === true ? { deduplicate: {} } : {}),
+				...(route?.rateLimit === undefined ? {} : { rateLimit: route.rateLimit }),
 			},
 		);
 	}

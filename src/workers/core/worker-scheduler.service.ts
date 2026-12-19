@@ -15,7 +15,7 @@ import { workerSchedulesRepository } from "@/repositories/workers/worker-schedul
 import { backupAlertService } from "@/services/admin/database/backup-alert.service";
 import { mapConcurrent } from "@/utils/async/promise.utils";
 import { RecurringTimer } from "@/utils/async/recurring-timer.utils";
-import { DomainError } from "@/utils/errors/domain.errors";
+import { DomainError, publicStoredErrorCode } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { pickDefined } from "@/utils/types/type.utils";
 import { clearPrimedForCancelledPending } from "@/workers/utils/metadata-refresh-cancel.utils";
@@ -418,7 +418,7 @@ export class WorkerSchedulerService {
 					...pickDefined({
 						completedAt: scheduleRow.lastCompletedAt?.toISOString(),
 						durationMs: scheduleRow.lastDurationMs ?? undefined,
-						error: scheduleRow.lastError,
+						error: publicStoredErrorCode(scheduleRow.lastError, "worker.execution_failed"),
 					}),
 				};
 			}

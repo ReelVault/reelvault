@@ -10,7 +10,7 @@ import { adminLog } from "@/services/admin/admin.logger";
 import { recordUpdateAudit } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { pluginAdminService } from "@/services/plugins/plugin-admin.service";
-import { DomainError, errorMessage } from "@/utils/errors/domain.errors";
+import { DomainError, publicErrorCode } from "@/utils/errors/domain.errors";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 
 type PluginAction = "enable" | "disable" | "reload";
@@ -47,7 +47,7 @@ export async function setPluginsEnabled(body: PluginBulkStateBody, context?: Adm
 				results.push({
 					id: pluginId,
 					status: "error",
-					error: errorMessage(error),
+					error: publicErrorCode(error),
 					...(error instanceof DomainError && isErrorCode(error.code) ? { code: error.code } : {}),
 				});
 			}

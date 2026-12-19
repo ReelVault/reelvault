@@ -393,7 +393,9 @@ function buildOkHeaders(asset: StaticAsset, variant: StaticAssetVariant, policy:
 	headers.set("Cache-Control", asset.cacheControl);
 	headers.set("ETag", variant.etag);
 	headers.set("Accept-Ranges", "bytes");
-	headers.set("Vary", "Origin, Accept-Encoding");
+	// Static routes answer below the CORS layer, so no ACAO header can vary by
+	// Origin here: only the negotiated encoding does.
+	headers.set("Vary", "Accept-Encoding");
 	for (const [name, value] of securityHeaderEntries(policy, secure)) headers.set(name, value);
 	if (variant.encoding) headers.set("Content-Encoding", variant.encoding);
 	headers.set("Content-Length", String(variant.size));
@@ -425,7 +427,9 @@ function buildRangeHeaders(asset: StaticAsset, policy: string, secure: boolean):
 		"Cache-Control": asset.cacheControl,
 		ETag: asset.identity.etag,
 		"Accept-Ranges": "bytes",
-		Vary: "Origin, Accept-Encoding",
+		// Prebuilt for the Bun static routes, where no CORS layer runs: the
+		// representation varies by encoding only.
+		Vary: "Accept-Encoding",
 	};
 	for (const [name, value] of securityHeaderEntries(policy, secure)) headers[name] = value;
 

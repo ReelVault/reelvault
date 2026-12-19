@@ -32,8 +32,16 @@ describe("setPluginsEnabled", () => {
 
 		expect(result.results).toHaveLength(3);
 		expect(result.results[0]).toEqual({ id: "org.example.a", status: "ok" });
-		expect(result.results[1]).toMatchObject({ id: "org.example.broken", status: "error", code: "not_found" });
+		expect(result.results[1]).toMatchObject({ id: "org.example.broken", status: "error", code: "not_found", error: "not_found" });
 		expect(result.results[2]).toEqual({ id: "org.example.b", status: "ok" });
+	});
+
+	test("reports a third-party failure as a stable code, never its message", async () => {
+		stubs.push(stubMethod(pluginManager, "setEnabled", () => Promise.reject(new Error("ENOENT: /home/operator/plugins/broken/index.js"))));
+
+		const result = await setPluginsEnabled({ ids: ["org.example.broken"], patch: { enabled: true } });
+
+		expect(result.results).toEqual([{ id: "org.example.broken", status: "error", error: "internal" }]);
 	});
 });
 
