@@ -6,6 +6,7 @@ import { clearRateLimitBuckets, rateLimitMiddleware, routeLimit } from "@/api/mi
 import { buildJsonResponse } from "@/api/utils/etag.utils";
 import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
 import { sessionResolver } from "@/services/auth/sessions/session-resolver.service";
+import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import { metadataRefreshQueueService } from "@/services/catalog/metadata/refresh/metadata-refresh-queue.service";
 import { stubNoProfileSessionLocks, stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
@@ -643,6 +644,20 @@ describe("legacy run route budgets", () => {
 		const request = () => credentialedApp.handle(credentialedRequest("POST", "/v1/admin/refresh-metadata", { metadataId: "movie-1" }));
 
 		expect(await repeatedStatuses(request, 6)).toEqual([202, 202, 202, 202, 202, 429]);
+	});
+
+	test("the legacy single-title image refresh keeps its 1.6 budget of ten", async () => {
+		stubs.push(stubMethod(metadataService, "refreshImages", () => Promise.resolve({ success: true })));
+		const request = () => credentialedApp.handle(credentialedRequest("POST", "/v1/metadata/movie-1/refresh-images", {}));
+
+		expect(await repeatedStatuses(request, 11)).toEqual([200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 429]);
+	});
+
+	test("the legacy bulk image refresh keeps its 1.6 budget of thirty", async () => {
+		stubs.push(stubMethod(metadataService, "refreshImagesMany", () => Promise.resolve({ results: [] })));
+		const request = () => credentialedApp.handle(credentialedRequest("POST", "/v1/metadata/bulk-refresh-images", { ids: ["movie-1"] }));
+
+		expect(await repeatedStatuses(request, 31)).toEqual([...Array.from({ length: 30 }, () => 200), 429]);
 	});
 });
 

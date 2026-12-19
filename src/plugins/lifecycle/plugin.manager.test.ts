@@ -289,6 +289,19 @@ describe("PluginManager enable and disable", () => {
 	});
 });
 
+describe("PluginManager install failure reporting", () => {
+	test("a package that fails to load reports a stable code, not the exception message", async () => {
+		const manager = new PluginManager();
+		readControl().failSetup.add("org.reelvault.broken@1.0.0");
+
+		const result = await manager.installFromDirectory(await writePackage("org.reelvault.broken", "1.0.0"), { source: "test" });
+
+		expect(result.state).toBe("failed");
+		expect(result.errorCode).toBe("plugin.load_failed");
+		expect(result.error).toBe("plugin.load_failed");
+	});
+});
+
 describe("PluginManager unload and uninstall", () => {
 	test("disabling a plugin whose onUnload throws still reports it disabled and surfaces the error", async () => {
 		const manager = new PluginManager();

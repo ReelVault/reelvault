@@ -2,7 +2,6 @@ import type { InstallCatalogPluginResponse } from "@reelvault/sdk/common";
 import { type InstalledPluginRecord, installDirection } from "@/plugins/lifecycle/plugin.installer";
 import { pluginErrorCode } from "@/plugins/lifecycle/plugin.status";
 import { pluginUiSettingsService } from "@/plugins/lifecycle/plugin-ui-settings.service";
-import { errorMessage } from "@/utils/errors/domain.errors";
 import { type PluginManagerState, runLifecycle } from "./state.utils";
 import { getStatus } from "./status.reader";
 
@@ -51,13 +50,11 @@ export async function installFromDirectory(
 
 			return { ...outcome, state: "enabled" };
 		} catch (error) {
-			// The recorded failure is what the admin sees, so report that rather than the raw error.
+			// The admin sees a stable code, never the raw message (that stays in the
+			// registry and the logs): the recorded failure's code, or the thrown error's.
 			const failure = (await getStatus(state)).find((status) => status.id === result.id);
-			const failed = {
-				...outcome,
-				error: failure?.error ?? errorMessage(error),
-				errorCode: failure?.errorCode ?? pluginErrorCode(error),
-			};
+			const errorCode = failure?.errorCode ?? pluginErrorCode(error);
+			const failed = { ...outcome, error: errorCode, errorCode };
 
 			const restored = await rollBackUpgrade(state, result.id);
 			if (restored) return { ...failed, version: restored.version, state: "rolled_back" };

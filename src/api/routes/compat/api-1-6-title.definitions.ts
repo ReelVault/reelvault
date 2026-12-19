@@ -1,4 +1,5 @@
 import { peekAllowsAdminAccess } from "@/api/middleware/auth/auth.middleware";
+import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import { isRecord } from "@/utils/types/type.utils";
 import {
@@ -324,6 +325,16 @@ export const TITLE_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 		reply: arrayOfDataReply,
 	},
 	{ method: "POST", from: "/me/watchlist/toggle", run: toggleWatchlist },
-	{ method: "POST", from: "/metadata/:metadataId/refresh-images", run: refreshImagesLegacy },
-	{ method: "POST", from: "/metadata/bulk-refresh-images", run: bulkRefreshImagesLegacy },
+	{
+		method: "POST",
+		from: "/metadata/:metadataId/refresh-images",
+		run: refreshImagesLegacy,
+		route: { rateLimit: routeLimit("metadata-refresh-images", 10) },
+	},
+	{
+		method: "POST",
+		from: "/metadata/bulk-refresh-images",
+		run: bulkRefreshImagesLegacy,
+		route: { rateLimit: routeLimit("metadata-bulk-refresh-images", 30) },
+	},
 ];
