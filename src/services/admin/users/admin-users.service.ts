@@ -536,24 +536,23 @@ class AdminUsersService {
 			const policyChanged = body.policyId !== undefined && body.policyId !== profile.policyId;
 
 			let updated = profile;
-			if (hasEntry(payload)) {
-				updated = (await profilesRepository.updateAndRead(profile.id, payload)) ?? profile;
-			}
+			if (hasEntry(payload)) updated = (await profilesRepository.updateAndRead(profile.id, payload)) ?? profile;
 			// A live socket cached the profile's PIN/policy state at handshake; make it re-handshake from the new row.
 			if (policyChanged || payload.pin !== undefined) realtimeService.disconnectProfile(profile.id);
+			const updatedProfile = toAdminUserProfile(updated);
 			recordAuditSafe(
 				{
 					action: "update",
 					resourceType: "profile",
 					resourceId: profileId,
 					before: toAdminUserProfile(profile),
-					after: toAdminUserProfile(updated),
+					after: updatedProfile,
 					context,
 				},
 				this.logger,
 			);
 
-			return toAdminUserProfile(updated);
+			return updatedProfile;
 		});
 	}
 

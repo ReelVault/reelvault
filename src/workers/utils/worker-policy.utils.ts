@@ -31,7 +31,18 @@ function compileCronField(field: string, min: number, max: number): CompiledCron
 	return (value: number) => parts.some(({ start, end, step }) => value >= start && value <= end && (value - start) % step === 0);
 }
 
-type CompiledCron = [CompiledCronField, CompiledCronField, CompiledCronField, CompiledCronField, CompiledCronField];
+/**
+ * Everything `nextCronMatch` reads from one expression, derived once at compile
+ * time: the per-field valid values (ascending minutes/hours, membership sets for
+ * the day-level fields) instead of re-deriving them on every tick.
+ */
+interface CompiledCron {
+	readonly validMinutes: readonly number[];
+	readonly validHours: readonly number[];
+	readonly validDays: ReadonlySet<number>;
+	readonly validMonths: ReadonlySet<number>;
+	readonly validWeekdays: ReadonlySet<number>;
+}
 
 /** The compiled matcher for one cron field; a missing field or range falls back to the full range. */
 function compiledCronField(fields: readonly string[], index: number): CompiledCronField {
@@ -40,19 +51,23 @@ function compiledCronField(fields: readonly string[], index: number): CompiledCr
 	return compileCronField(fields[index] ?? "", range?.[0] ?? 0, range?.[1] ?? 59);
 }
 
+function sortedValidValues(field: CompiledCronField, min: number, max: number): number[] {
+	return [...extractValidValues(field, min, max)].toSorted((a, b) => a - b);
+}
+
 function compileCron(expression: string): CompiledCron {
 	const cached = cronCache.get(expression);
 	if (cached !== null) return cached;
 
 	assertCronExpression(expression);
 	const fields = expression.trim().split(cronFieldSeparator);
-	const compiled: CompiledCron = [
-		compiledCronField(fields, 0),
-		compiledCronField(fields, 1),
-		compiledCronField(fields, 2),
-		compiledCronField(fields, 3),
-		compiledCronField(fields, 4),
-	];
+	const compiled: CompiledCron = {
+		validMinutes: sortedValidValues(compiledCronField(fields, 0), 0, 59),
+		validHours: sortedValidValues(compiledCronField(fields, 1), 0, 23),
+		validDays: extractValidValues(compiledCronField(fields, 2), 1, 31),
+		validMonths: extractValidValues(compiledCronField(fields, 3), 1, 12),
+		validWeekdays: extractValidValues(compiledCronField(fields, 4), 0, 6),
+	};
 	cronCache.set(expression, compiled);
 
 	return compiled;
@@ -81,13 +96,15 @@ export function assertCronExpression(expression: string): void {
  * stay wall-clock aligned (epoch-minute multiples).
  */
 export function computeNextRunAt(triggers: TaskTrigger[], cron: string | undefined, from: Date): Date | null {
-	const candidates = triggers.map((trigger) => nextTriggerCandidate(trigger, from)).filter((candidate) => candidate !== null);
+	let earliest: number | null = null;
+	for (const trigger of triggers) {
+		const candidate = nextTriggerCandidate(trigger, from);
+		if (candidate && (earliest === null || candidate.getTime() < earliest)) earliest = candidate.getTime();
+	}
 	const cronMatch = cron ? nextCronMatch(from, cron) : null;
-	if (cronMatch) candidates.push(cronMatch);
+	if (cronMatch && (earliest === null || cronMatch.getTime() < earliest)) earliest = cronMatch.getTime();
 
-	if (candidates.length === 0) return null;
-
-	return new Date(Math.min(...candidates.map((candidate) => candidate.getTime())));
+	return earliest === null ? null : new Date(earliest);
 }
 
 function nextTriggerCandidate(trigger: TaskTrigger, from: Date): Date | null {
@@ -140,12 +157,7 @@ function nextTriggerCandidate(trigger: TaskTrigger, from: Date): Date | null {
 
 function nextCronMatch(from: Date, cron: string): Date | null {
 	const rawFields = cron.trim().split(cronFieldSeparator);
-	const [minuteField, hourField, dayField, monthField, weekdayField] = compileCron(cron);
-	const validMinutes = [...extractValidValues(minuteField, 0, 59)].toSorted((a, b) => a - b);
-	const validHours = [...extractValidValues(hourField, 0, 23)].toSorted((a, b) => a - b);
-	const validDays = extractValidValues(dayField, 1, 31);
-	const validMonths = extractValidValues(monthField, 1, 12);
-	const validWeekdays = extractValidValues(weekdayField, 0, 6);
+	const { validMinutes, validHours, validDays, validMonths, validWeekdays } = compileCron(cron);
 	if (validMinutes.length === 0 || validHours.length === 0) return null;
 
 	// Day-level scan (covers leap years) then the first valid time within the day —

@@ -167,11 +167,11 @@ describe("normalizeTaskTriggers", () => {
 	});
 });
 
-describe("computeNextRunAt", () => {
-	const triggers = (type: string, extra: Record<string, unknown>) => [
-		{ id: "t", type, ...extra } as unknown as Parameters<typeof computeNextRunAt>[0][number],
-	];
+const triggers = (type: string, extra: Record<string, unknown>) => [
+	{ id: "t", type, ...extra } as unknown as Parameters<typeof computeNextRunAt>[0][number],
+];
 
+describe("computeNextRunAt", () => {
 	test("advances interval triggers to the next wall-clock multiple", () => {
 		// 60-min interval: any time inside 03:00-03:59 → next fire at 04:00.
 		const from = new Date(2026, 8, 15, 3, 17);
@@ -228,7 +228,9 @@ describe("computeNextRunAt", () => {
 		expect(computeNextRunAt(triggers("daily", { timeOfDay: "24:00" }), undefined, from)).toBeNull();
 		expect(computeNextRunAt(triggers("weekly", { timeOfDay: "12:60", dayOfWeek: 3 }), undefined, from)).toBeNull();
 	});
+});
 
+describe("computeNextRunAt cron matching", () => {
 	// Cron fields: a listed or stepped minute is the next fire time; the step's end and off-step minutes are skipped.
 	test.each([
 		{ label: "a weekday at a fixed time", from: new Date(2026, 6, 23, 12, 0), expr: "0 3 * * 5", next: new Date(2026, 6, 24, 3, 0) },
@@ -280,5 +282,42 @@ describe("computeNextRunAt", () => {
 		const from = new Date(2026, 8, 15, 4, 17);
 
 		expect(computeNextRunAt([], "*/1 4 * * *", from)).toEqual(new Date(2026, 8, 15, 4, 18));
+	});
+
+	// The derived valid-value sets are cached beside the expression; each case below
+	// fails if one field's set is derived from the wrong field or the wrong range.
+	test("prefers a cron candidate that fires before every trigger candidate", () => {
+		const from = new Date(2026, 8, 15, 3, 0);
+		const next = computeNextRunAt(triggers("interval", { intervalMinutes: 60 }), "30 3 * * *", from);
+
+		expect(next).toEqual(new Date(2026, 8, 15, 3, 30));
+	});
+
+	test("honours a stepped hour range at its boundary", () => {
+		const from = new Date(2026, 8, 15, 2, 59);
+
+		expect(computeNextRunAt([], "*/7 2-4 * * *", from)).toEqual(new Date(2026, 8, 15, 3, 0));
+	});
+
+	test("restricted day-of-month matches only its own days", () => {
+		const from = new Date(2026, 0, 30, 23, 0);
+
+		expect(computeNextRunAt([], "0 0 31 * *", from)).toEqual(new Date(2026, 0, 31, 0, 0));
+	});
+
+	test("a month field restricts the day scan", () => {
+		const from = new Date(2026, 4, 31, 0, 0);
+
+		expect(computeNextRunAt([], "0 0 1 6 *", from)).toEqual(new Date(2026, 5, 1, 0, 0));
+	});
+
+	test("keeps the derived values of two expressions apart", () => {
+		const from = new Date(2026, 8, 15, 3, 0);
+		const first = computeNextRunAt([], "0 4 * * *", from);
+		const second = computeNextRunAt([], "0 5 * * *", from);
+
+		expect(first).toEqual(new Date(2026, 8, 15, 4, 0));
+		expect(second).toEqual(new Date(2026, 8, 15, 5, 0));
+		expect(computeNextRunAt([], "0 4 * * *", from)).toEqual(first);
 	});
 });

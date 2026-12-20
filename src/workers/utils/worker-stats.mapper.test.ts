@@ -101,6 +101,40 @@ describe("worker operation contract mapping", () => {
 	test("keeps a stored catalogue code", () => {
 		expect(toOperationContract(storedOperation({ error: "worker.cancelled" })).error).toBe("worker.cancelled");
 	});
+
+	// Same pin as the job contract: the field-by-field optional block keeps its
+	// contract order and never sends an undefined key.
+	test("appends the optional operation keys in contract order", () => {
+		const contract = toOperationContract(storedOperation({ error: "worker.cancelled", completedAt: timestamp }));
+
+		expect(Object.keys(contract)).toEqual([
+			"id",
+			"type",
+			"status",
+			"cancelRequested",
+			"scanPhase",
+			"totalFiles",
+			"analyzedFiles",
+			"changedFiles",
+			"skippedFiles",
+			"failedFiles",
+			"totalItems",
+			"pendingItems",
+			"runningItems",
+			"completedItems",
+			"failedItems",
+			"cancelledItems",
+			"progressPercent",
+			"etaMs",
+			"createdAt",
+			"updatedAt",
+			"referenceType",
+			"referenceId",
+			"error",
+			"startedAt",
+			"completedAt",
+		]);
+	});
 });
 
 describe("worker item contract mapping", () => {
@@ -120,5 +154,67 @@ describe("worker item contract mapping", () => {
 
 	test("reports a stored exception message as a stable code, never the message", () => {
 		expect(toJobContract(storedJob({ error: "TypeError: cannot read properties of undefined" })).error).toBe("worker.execution_failed");
+	});
+
+	// The optional block is written field by field now; this pins the keys the
+	// contract carries (and their order) for both the empty and the full row.
+	test("keeps the optional contract keys in order and omits the unset ones", () => {
+		const bare = toJobContract(storedJob({ operationId: null }));
+		const full = toJobContract(
+			storedJob({
+				operationId: "operation-1",
+				dedupeKey: "dedupe",
+				referenceType: "mediaFile",
+				referenceId: "media-1",
+				runnerId: "runner-1",
+				result: '{"ok":true}',
+				error: "worker.cancelled",
+				startedAt: timestamp,
+				completedAt: timestamp,
+			}),
+		);
+
+		expect(Object.keys(bare)).toEqual([
+			"id",
+			"workerId",
+			"dependsOnTaskIds",
+			"status",
+			"priority",
+			"attempts",
+			"maxAttempts",
+			"progressPercent",
+			"failure",
+			"runAt",
+			"createdAt",
+			"updatedAt",
+		]);
+		expect(Object.keys(full)).toEqual([
+			"id",
+			"workerId",
+			"dependsOnTaskIds",
+			"status",
+			"priority",
+			"attempts",
+			"maxAttempts",
+			"progressPercent",
+			"failure",
+			"runAt",
+			"createdAt",
+			"updatedAt",
+			"operationId",
+			"dedupeKey",
+			"referenceType",
+			"referenceId",
+			"runnerId",
+			"result",
+			"error",
+			"startedAt",
+			"completedAt",
+		]);
+	});
+
+	test("drops a stored result that parses to null but keeps a falsy one", () => {
+		expect(toJobContract(storedJob({ result: "null" }))).not.toHaveProperty("result");
+		expect(toJobContract(storedJob({ result: "0" })).result).toBe(0);
 	});
 });

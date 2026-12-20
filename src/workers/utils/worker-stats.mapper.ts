@@ -4,10 +4,10 @@ import type { StoredScanProgress } from "@/repositories/workers/worker-operation
 import type { WorkerOperation } from "@/repositories/workers/worker-operation.types";
 import { publicStoredErrorCode } from "@/utils/errors/domain.errors";
 import { safeParseJson } from "@/utils/text/json.utils";
-import { pickDefined } from "@/utils/types/type.utils";
+import { isNotNullish } from "@/utils/types/type.utils";
 
 export function toJobContract(item: WorkerItemSummary, dependsOnTaskIds: string[] = []): WorkerJobContract {
-	return {
+	const contract: WorkerJobContract = {
 		id: item.id,
 		workerId: item.workerId,
 		dependsOnTaskIds: item.dependsOnJobId ? [item.dependsOnJobId] : dependsOnTaskIds,
@@ -20,18 +20,24 @@ export function toJobContract(item: WorkerItemSummary, dependsOnTaskIds: string[
 		runAt: item.runAt.toISOString(),
 		createdAt: item.createdAt.toISOString(),
 		updatedAt: item.updatedAt.toISOString(),
-		...pickDefined({
-			operationId: item.operationId,
-			dedupeKey: item.dedupeKey,
-			referenceType: item.referenceType,
-			referenceId: item.referenceId,
-			runnerId: item.runnerId,
-			result: item.result ? safeParseJson(item.result) : undefined,
-			error: publicStoredErrorCode(item.error, "worker.execution_failed"),
-			startedAt: item.startedAt?.toISOString(),
-			completedAt: item.completedAt?.toISOString(),
-		}),
 	};
+	// Direct conditional reads keep the contract's key order and omit nullish
+	// fields exactly like the pickDefined block they replace.
+	if (isNotNullish(item.operationId)) contract.operationId = item.operationId;
+	if (isNotNullish(item.dedupeKey)) contract.dedupeKey = item.dedupeKey;
+	if (isNotNullish(item.referenceType)) contract.referenceType = item.referenceType;
+	if (isNotNullish(item.referenceId)) contract.referenceId = item.referenceId;
+	if (isNotNullish(item.runnerId)) contract.runnerId = item.runnerId;
+	if (item.result) {
+		const result = safeParseJson(item.result);
+		if (isNotNullish(result)) contract.result = result;
+	}
+	const error = publicStoredErrorCode(item.error, "worker.execution_failed");
+	if (error !== undefined) contract.error = error;
+	if (item.startedAt) contract.startedAt = item.startedAt.toISOString();
+	if (item.completedAt) contract.completedAt = item.completedAt.toISOString();
+
+	return contract;
 }
 
 export function applyStats(stats: WorkerQueueStats, row: WorkerItemStats): void {
@@ -56,7 +62,7 @@ export function applyStats(stats: WorkerQueueStats, row: WorkerItemStats): void 
 }
 
 export function toOperationContract(operation: WorkerOperation): WorkerOperationContract & StoredScanProgress {
-	return {
+	const contract: WorkerOperationContract & StoredScanProgress = {
 		id: operation.id,
 		type: operation.type,
 		status: operation.status,
@@ -77,12 +83,13 @@ export function toOperationContract(operation: WorkerOperation): WorkerOperation
 		etaMs: operation.etaMs,
 		createdAt: operation.createdAt.toISOString(),
 		updatedAt: operation.updatedAt.toISOString(),
-		...pickDefined({
-			referenceType: operation.referenceType,
-			referenceId: operation.referenceId,
-			error: publicStoredErrorCode(operation.error, "worker.execution_failed"),
-			startedAt: operation.startedAt?.toISOString(),
-			completedAt: operation.completedAt?.toISOString(),
-		}),
 	};
+	if (isNotNullish(operation.referenceType)) contract.referenceType = operation.referenceType;
+	if (isNotNullish(operation.referenceId)) contract.referenceId = operation.referenceId;
+	const error = publicStoredErrorCode(operation.error, "worker.execution_failed");
+	if (error !== undefined) contract.error = error;
+	if (operation.startedAt) contract.startedAt = operation.startedAt.toISOString();
+	if (operation.completedAt) contract.completedAt = operation.completedAt.toISOString();
+
+	return contract;
 }

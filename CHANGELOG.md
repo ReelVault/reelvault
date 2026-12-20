@@ -481,6 +481,9 @@
 
 ### Performance
 
+- **Cron matching compiles each expression once** — the derived value sets are cached per expression: `*/5 * * * *` **9.9 → 6.3 ns** and `30 3 * * 1` **2.7 → 0.47 ns** per match.
+- **Worker stats mappers assign fields directly** — the contract mappers drop the intermediate source object and keys array: **513 → 265 ns** and **265 → 164 ns**.
+- **Admin user updates map the profile once** — **146 → 82 ns** per update.
 - **Control-character scanning walks code units instead of code points** — 40 mixed calls **21.8 → 6.4 µs** (≈3×; a reviewer replica measured 2.6×), with identical answers across every code point, astral characters and lone surrogates.
 - **Row-count filter signatures are built in one loop** — **95 → 35 ns** per signature (−64%), with the same key order and the same dropped-key collisions.
 - **Page envelopes are built as one literal** — **27 → 9 ns** per list response, with byte-identical JSON and key order.
