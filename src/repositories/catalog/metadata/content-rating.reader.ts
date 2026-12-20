@@ -49,6 +49,32 @@ export async function findCardContentRatings(
 	return ratings;
 }
 
+/** The media-file identity a one-file rating guard needs, with its title's rating. */
+export interface MediaFileIdentityRating {
+	metadataId: string;
+	contentRating: string | null;
+}
+
+/**
+ * One-file access probe: the media-file identity with the rating of its title in
+ * the same statement. The library join is the existence probe
+ * `findIdentityWithLibrary` documents (a file whose library is gone reads as
+ * absent), and a title row that no longer exists reads as unrated, exactly as
+ * {@link findCardContentRatings} reports it by leaving the id out of its map.
+ */
+export async function findMediaFileIdentityWithRating(mediaFileId: string): Promise<MediaFileIdentityRating | undefined> {
+	const [row] = await databaseFactory
+		.getClient()
+		.select({ metadataId: schema.mediaFiles.metadataId, contentRating: schema.metadata.contentRating })
+		.from(schema.mediaFiles)
+		.innerJoin(schema.libraries, eq(schema.mediaFiles.libraryId, schema.libraries.id))
+		.leftJoin(schema.metadata, eq(schema.metadata.id, schema.mediaFiles.metadataId))
+		.where(eq(schema.mediaFiles.id, mediaFileId))
+		.limit(1);
+
+	return row;
+}
+
 /** Every distinct non-empty rating in the catalog with its title count, most common first. */
 export async function countContentRatings(): Promise<Array<{ value: string; titleCount: number }>> {
 	// The policy compares trimmed ratings; the editor's suggestions must name the

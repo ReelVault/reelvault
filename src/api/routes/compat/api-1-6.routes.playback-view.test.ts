@@ -10,15 +10,17 @@ import { mediaChaptersRepository } from "@/repositories/media/media-chapters.rep
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { Api16PlaybackViewResponseSchema } from "@/services/compat/api-1-6-playback-view.schema";
 import { subtitleDelayService } from "@/services/playback/preferences/subtitle-delay.service";
+import { resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import { insertMovieMediaFile, insertSeriesEpisode } from "../../../../tests/helpers/media.fixture";
 import { PLAYBACK_VIEW_MOVIE_BODY, seedPlaybackViewMovie } from "../../../../tests/helpers/playback-view.fixture";
 import { insertImages, insertMediaMarkers, insertProfilePolicies, updateMediaFileDuration } from "../../../../tests/helpers/rows.fixture";
+import { countStatements } from "../../../../tests/helpers/statement-count.helper";
 import { useStreamRouteFixtures } from "../../../../tests/helpers/stream-route.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { createLegacyApiRoutes } from "./api-1-6.routes";
 
-const { client } = useTestDatabase();
+const { client, sqlite } = useTestDatabase();
 const { stubs } = useStreamRouteFixtures(client);
 const app = new Elysia()
 	.use(domainErrorsMiddleware)
@@ -297,6 +299,55 @@ test("the playback view refuses an unknown include section", async () => {
 
 	expect(response.status).toBe(400);
 	expect(await response.json()).toMatchObject({ code: "validation.invalid_include" });
+});
+
+/** One profile policy on the active profile, with the caches warmed as the route's own policy resolution would. */
+async function restrictActiveProfileTo(policyId: string, allowedRatings: string[]): Promise<void> {
+	await insertProfilePolicies(client(), {
+		id: policyId,
+		name: policyId,
+		rules: { "content.restrictRatings": true, "content.allowedRatings": allowedRatings, "content.includeUnrated": false },
+	});
+	await client().update(schema.profiles).set({ policyId }).where(eq(schema.profiles.id, "profile-1"));
+	profilesRepository.invalidateCached("profile-1");
+	await resolveProfilePolicy("profile-1");
+}
+
+test("a restricted profile's playback view refusal runs one joined statement before the content read", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	await restrictActiveProfileTo("policy-rating-ceiling", ["G"]);
+	const mediaFileId = await insertMovieMediaFile(client(), "/movie-view-rating-refused.mkv", "movie-rating-refused");
+	await client().update(schema.metadata).set({ contentRating: "R" }).where(eq(schema.metadata.id, "movie-rating-refused"));
+
+	const { result: response, statements } = await countStatements(sqlite(), () => legacyView(mediaFileId));
+
+	expect(response.status).toBe(404);
+	expect(await response.json()).toMatchObject({
+		code: "entity.not_found",
+		params: { entityType: "Metadata", entityId: "movie-rating-refused" },
+	});
+	// Session resolution, then the one joined refusal read: no content statement runs.
+	expect(statements).toHaveLength(2);
+	const refusalStatements = statements.filter((statement) => statement.includes('"media_files"'));
+	expect(refusalStatements).toHaveLength(1);
+	expect(refusalStatements[0]).toContain('inner join "libraries"');
+	expect(refusalStatements[0]).toContain('left join "metadata"');
+});
+
+test("a restricted profile's allowed playback view reads the joined statement before the content", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	await restrictActiveProfileTo("policy-rating-allowed", ["G"]);
+	const mediaFileId = await insertMovieMediaFile(client(), "/movie-view-rating-allowed.mkv", "movie-rating-allowed");
+	await client().update(schema.metadata).set({ contentRating: "G" }).where(eq(schema.metadata.id, "movie-rating-allowed"));
+
+	const { result: response, statements } = await countStatements(sqlite(), () => legacyView(mediaFileId));
+
+	expect(response.status).toBe(200);
+	// Session resolution, the joined refusal read, then the playback content and its library read.
+	expect(statements).toHaveLength(4);
+	const mediaStatements = statements.filter((statement) => statement.includes('"media_files"'));
+	expect(mediaStatements).toHaveLength(2);
+	expect(mediaStatements[0]).toContain('left join "metadata"');
 });
 
 test("the legacy playback view refuses a caller without a session", async () => {

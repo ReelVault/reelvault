@@ -481,6 +481,7 @@
 
 ### Performance
 
+- **The 1.6 playback-view refusal answers with one joined read** - identity and title rating resolve in a single statement before any content read: a refused restricted profile runs **2 -> 1** statements (median 42.1 -> 30.4 us), an allowed guard **2 -> 1** (22.6 -> 17.6 us) and the full allowed view **4 -> 3** (273.0 -> 265.8 us), with the unrestricted control unchanged; responses byte-identical.
 - **The ffmpeg capability probe is cached across boots** - the result is keyed by the ffmpeg binary identity, kernel, platform and GPU device nodes and revalidated before use: a warm boot skips the 125-136 ms probe, boot->listen **794 -> 645 ms** on the dev catalog; a changed binary, kernel or GPU forces a full probe, and a failed revalidation always re-probes.
 - **Long-request timeouts no longer stick to idle connections** - the 255 s raise for playlist/segment responses is restored in a finally: an idle keep-alive socket closes at the configured idle timeout (probe with a 2 s idle: **8.0 -> 4.0 s**) while a long request still gets its full 255 s.
 - **Startup-trigger jobs run after listen instead of blocking boot** - the scheduler first pass (~8 ms here, 3-109 ms on slower catalogs) is deferred and drained at shutdown, and a failed first pass retries on the next tick instead of exiting; no measurable boot win on the dev catalog (paired -0.3 ms / +3 ms rerun, noise).

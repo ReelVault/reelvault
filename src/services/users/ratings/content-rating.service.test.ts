@@ -15,8 +15,11 @@ import {
 	insertProfiles,
 	insertUsers,
 } from "../../../../tests/helpers/rows.fixture";
+import { countStatements } from "../../../../tests/helpers/statement-count.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
+import { type ResolvedProfilePolicy, resolveProfilePolicy } from "../profiles/profile-policy.service";
 import {
+	assertMediaFileAllowedForProfile,
 	assertTitleAllowedForProfile,
 	assertTitlesAllowedForProfile,
 	assertViewerProfileKnown,
@@ -25,7 +28,7 @@ import {
 	ratingFilterForProfile,
 } from "./content-rating.service";
 
-const { client } = useTestDatabase();
+const { client, sqlite } = useTestDatabase();
 
 afterEach(() => {
 	clearPolicyState();
@@ -297,34 +300,34 @@ describe("write ceiling", () => {
 	});
 });
 
+async function seedFiles(): Promise<void> {
+	await insertLibraries(client(), { id: "library-1", name: "Movies", type: "movies" });
+	await insertMetadata(client(), [
+		{ id: "title-g", stableKey: "title-g", title: "G", type: "movie", releaseDate: "2020-01-01", contentRating: "G" },
+		{ id: "title-r", stableKey: "title-r", title: "R", type: "movie", releaseDate: "2020-01-01", contentRating: "R" },
+		{ id: "title-unrated", stableKey: "title-unrated", title: "Unrated", type: "movie", releaseDate: "2020-01-01" },
+	]);
+	await insertMovies(client(), [
+		{ id: "movie-g", stableKey: "movie-g", metadataId: "title-g" },
+		{ id: "movie-r", stableKey: "movie-r", metadataId: "title-r" },
+		{ id: "movie-unrated", stableKey: "movie-unrated", metadataId: "title-unrated" },
+	]);
+	await insertMediaFiles(client(), [
+		{ id: "file-g", libraryId: "library-1", metadataId: "title-g", movieId: "movie-g", filePath: "/media/g.mkv", fileName: "g.mkv" },
+		{ id: "file-r", libraryId: "library-1", metadataId: "title-r", movieId: "movie-r", filePath: "/media/r.mkv", fileName: "r.mkv" },
+		{
+			id: "file-unrated",
+			libraryId: "library-1",
+			metadataId: "title-unrated",
+			movieId: "movie-unrated",
+			filePath: "/media/unrated.mkv",
+			fileName: "unrated.mkv",
+		},
+	]);
+}
+
 describe("media file refusals", () => {
 	const upToPg = { allowedRatings: new Set(["G", "PG"]), includeUnrated: false };
-
-	async function seedFiles(): Promise<void> {
-		await insertLibraries(client(), { id: "library-1", name: "Movies", type: "movies" });
-		await insertMetadata(client(), [
-			{ id: "title-g", stableKey: "title-g", title: "G", type: "movie", releaseDate: "2020-01-01", contentRating: "G" },
-			{ id: "title-r", stableKey: "title-r", title: "R", type: "movie", releaseDate: "2020-01-01", contentRating: "R" },
-			{ id: "title-unrated", stableKey: "title-unrated", title: "Unrated", type: "movie", releaseDate: "2020-01-01" },
-		]);
-		await insertMovies(client(), [
-			{ id: "movie-g", stableKey: "movie-g", metadataId: "title-g" },
-			{ id: "movie-r", stableKey: "movie-r", metadataId: "title-r" },
-			{ id: "movie-unrated", stableKey: "movie-unrated", metadataId: "title-unrated" },
-		]);
-		await insertMediaFiles(client(), [
-			{ id: "file-g", libraryId: "library-1", metadataId: "title-g", movieId: "movie-g", filePath: "/media/g.mkv", fileName: "g.mkv" },
-			{ id: "file-r", libraryId: "library-1", metadataId: "title-r", movieId: "movie-r", filePath: "/media/r.mkv", fileName: "r.mkv" },
-			{
-				id: "file-unrated",
-				libraryId: "library-1",
-				metadataId: "title-unrated",
-				movieId: "movie-unrated",
-				filePath: "/media/unrated.mkv",
-				fileName: "unrated.mkv",
-			},
-		]);
-	}
 
 	test("each media file is judged by its own title's rating", async () => {
 		await seedFiles();
@@ -376,6 +379,65 @@ describe("media file refusals", () => {
 
 		expect([...refusals.keys()]).toEqual(["dup-file"]);
 		expect(refusals.get("dup-file")?.params).toMatchObject({ entityType: "Metadata", entityId: "title-r" });
+	});
+});
+
+describe("one-file media guard", () => {
+	/** Two profiles over the seeded files: one refusing unrated titles, one keeping them. */
+	async function seedGuardProfiles(): Promise<{ strict: ResolvedProfilePolicy; keeping: ResolvedProfilePolicy }> {
+		await seedFiles();
+		await insertUsers(client(), { id: "user-1", name: "Viewer", email: "viewer@example.com", emailVerified: true });
+		await insertProfilePolicies(client(), [
+			{
+				id: "policy-strict",
+				name: "Strict",
+				rules: { "content.restrictRatings": true, "content.allowedRatings": ["G", "PG"], "content.includeUnrated": false },
+			},
+			{
+				id: "policy-keeping",
+				name: "Keeping",
+				rules: { "content.restrictRatings": true, "content.allowedRatings": ["G", "PG"], "content.includeUnrated": true },
+			},
+		]);
+		await insertProfiles(client(), [
+			{ id: "profile-strict", userId: "user-1", name: "Strict", policyId: "policy-strict" },
+			{ id: "profile-keeping", userId: "user-1", name: "Keeping", policyId: "policy-keeping" },
+		]);
+
+		return { strict: await resolveProfilePolicy("profile-strict"), keeping: await resolveProfilePolicy("profile-keeping") };
+	}
+
+	test("a refusal is settled with one joined statement", async () => {
+		const { strict } = await seedGuardProfiles();
+
+		const { statements } = await countStatements(sqlite(), async () => {
+			await expect(assertMediaFileAllowedForProfile("profile-strict", "file-r", strict)).rejects.toMatchObject({
+				category: "not_found",
+				code: "entity.not_found",
+				params: { entityType: "Metadata", entityId: "title-r" },
+			});
+		});
+
+		expect(statements).toHaveLength(1);
+		expect(statements[0]).toContain('inner join "libraries"');
+		expect(statements[0]).toContain('left join "metadata"');
+	});
+
+	test("a listed title is admitted with the same single statement", async () => {
+		const { strict } = await seedGuardProfiles();
+
+		const { statements } = await countStatements(sqlite(), () => assertMediaFileAllowedForProfile("profile-strict", "file-g", strict));
+
+		expect(statements).toHaveLength(1);
+	});
+
+	test("an unrated title keeps the policy's unrated decision through the joined read", async () => {
+		const { strict, keeping } = await seedGuardProfiles();
+
+		await expect(assertMediaFileAllowedForProfile("profile-strict", "file-unrated", strict)).rejects.toMatchObject({
+			params: { entityType: "Metadata", entityId: "title-unrated" },
+		});
+		await expect(assertMediaFileAllowedForProfile("profile-keeping", "file-unrated", keeping)).resolves.toBeUndefined();
 	});
 });
 

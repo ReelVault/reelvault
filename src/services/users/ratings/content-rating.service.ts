@@ -1,5 +1,9 @@
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
-import { findCardContentRatings, type RatedCardKey } from "@/repositories/catalog/metadata/content-rating.reader";
+import {
+	findCardContentRatings,
+	findMediaFileIdentityWithRating,
+	type RatedCardKey,
+} from "@/repositories/catalog/metadata/content-rating.reader";
 import type { ContentRatingPolicyFilter } from "@/repositories/catalog/metadata-filters.utils";
 import { findIdentitiesWithLibraryByIds } from "@/repositories/media/media-files/identities.reader";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
@@ -128,8 +132,10 @@ export async function assertTitleAllowedForProfile(
 /**
  * Playback, downloads and subtitles of a file whose title the profile's ceiling hides are refused
  * as a file that does not exist, so a restricted profile cannot reach by file id what its lists omit.
- * An unrestricted profile returns before any file lookup. A caller checking several files of one
- * bulk request may pass `titleVerdicts` to reuse each title's rating verdict within that request.
+ * An unrestricted profile returns before any file lookup. The identity and the rating are answered
+ * by one joined statement, before any content read. A caller checking several files of one bulk
+ * request may pass `titleVerdicts` to reuse each title's rating verdict within that request; that
+ * path keeps its separate identity read because a known verdict skips the rating lookup.
  */
 export async function assertMediaFileAllowedForProfile(
 	profileId: string,
@@ -139,9 +145,16 @@ export async function assertMediaFileAllowedForProfile(
 ): Promise<void> {
 	if (policy.allowedRatings === null) return;
 
-	const mediaFile = await mediaRepository.findIdentityWithLibrary(mediaFileId);
-	assertFound(mediaFile, "MediaFile", mediaFileId);
-	await assertTitleAllowedForProfile(profileId, mediaFile.metadataId, titleVerdicts);
+	if (titleVerdicts) {
+		const mediaFile = await mediaRepository.findIdentityWithLibrary(mediaFileId);
+		assertFound(mediaFile, "MediaFile", mediaFileId);
+		await assertTitleAllowedForProfile(profileId, mediaFile.metadataId, titleVerdicts);
+		return;
+	}
+
+	const access = await findMediaFileIdentityWithRating(mediaFileId);
+	assertFound(access, "MediaFile", mediaFileId);
+	assertExists(isRatingAllowed(access.contentRating, policy), "Metadata", access.metadataId);
 }
 
 /**
