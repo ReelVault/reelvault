@@ -59,7 +59,7 @@ export const imagesRoutes = new Elysia({
 				quality: t.Optional(t.Numeric({ minimum: 1, maximum: 100 })),
 				q: t.Optional(t.Numeric({ minimum: 1, maximum: 100 })),
 			}),
-			response: { ...BinaryNotModifiedSchema, 404: "error.response", 429: "error.response" },
+			response: { 400: "error.response", ...BinaryNotModifiedSchema, 404: "error.response", 429: "error.response" },
 			detail: {
 				operationId: "getImage",
 				summary: "Retrieve an image file by its ID, with optional resizing support",
@@ -81,7 +81,7 @@ export const imagesRoutes = new Elysia({
 			rateLimit: routeLimit("image-delete", 30),
 			adminOnly: true,
 			params: ImageIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: {
 				operationId: "deleteImage",
 				summary: "Permanently remove an image and optionally its physical file from storage",

@@ -188,7 +188,7 @@ export const adminDatabaseRoutes = adminShell()
 			rateLimit: routeLimit("admin-db-backup-download", 10),
 			params: FileNameParams,
 			// Attachment download: the handler returns a Response, not JSON.
-			response: { ...ROUTE_ERRORS.ADMIN, ...BinaryResponseSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN, ...BinaryResponseSchema },
 			detail: {
 				operationId: "getAdminDatabaseBackup",
 				summary: "Download an existing SQLite database backup as a file",
@@ -257,6 +257,7 @@ export const adminDatabaseRoutes = adminShell()
 			rateLimit: routeLimit("admin-db-restore", 10, ADMIN_MAINTENANCE_WINDOW_MS),
 			body: restoreConfirmBody,
 			response: {
+				400: "error.response",
 				...ROUTE_ERRORS.ADMIN,
 				409: "error.response",
 				200: confirmedRestorePreviewSchema,
@@ -293,6 +294,7 @@ export const adminDatabaseRoutes = adminShell()
 			rateLimit: routeLimit("admin-db-backup-delete", 10),
 			params: FileNameParams,
 			response: {
+				400: "error.response",
 				...ROUTE_ERRORS.ADMIN,
 				200: SuccessResponseSchema,
 			},
@@ -323,7 +325,7 @@ export const adminDatabaseRoutes = adminShell()
 		{
 			rateLimit: routeLimit("admin-backup-target-test", 10),
 			params: BackupTargetIdParamsSchema,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: BackupTargetResultSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: BackupTargetResultSchema },
 			detail: {
 				operationId: "testAdminBackupTarget",
 				summary: "Check connectivity to one offsite backup target without copying a backup",
@@ -342,7 +344,7 @@ export const adminDatabaseRoutes = adminShell()
 		{
 			rateLimit: routeLimit("admin-backup-target-run", 5),
 			params: BackupTargetIdParamsSchema,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: BackupTargetResultSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: BackupTargetResultSchema },
 			detail: {
 				operationId: "runAdminBackupTarget",
 				summary: "Replicate the latest verified backup to one target and apply that target's retention",

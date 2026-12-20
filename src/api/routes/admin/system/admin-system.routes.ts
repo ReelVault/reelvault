@@ -117,7 +117,7 @@ export const adminSystemRoutes = adminShell()
 		},
 		{
 			params: OperationIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN, 200: MaintenanceStatusSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN, 200: MaintenanceStatusSchema },
 			detail: {
 				operationId: "getAdminMaintenanceOperation",
 				summary: "Poll fallback for the latest stage of a maintenance operation",
@@ -182,7 +182,7 @@ export const adminSystemRoutes = adminShell()
 	)
 	.get("/system/resources", async ({ query }) => await adminResourcesService.getResourcesView(query.hours), {
 		query: t.Object({ hours: ResourceHistoryHours }),
-		response: { ...ROUTE_ERRORS.ADMIN, 200: AdminResourcesResponseSchema },
+		response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN, 200: AdminResourcesResponseSchema },
 		// The monitoring page polls this continuously; a 2s body cache collapses
 		// bursts (compression memoized) without hiding live movement.
 		...cached({ maxAge: 2, private: true }),
@@ -206,7 +206,7 @@ export const adminSystemRoutes = adminShell()
 				format: t.Optional(t.Union([t.Literal("csv"), t.Literal("json")])),
 			}),
 			// Binary-style attachment: the handler returns a Response, not JSON.
-			response: { ...ROUTE_ERRORS.ADMIN, ...BinaryResponseSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN, ...BinaryResponseSchema },
 			detail: {
 				operationId: "getAdminSystemResourcesExport",
 				summary: "Download every resource sample of the history window as CSV or JSON",
@@ -236,7 +236,7 @@ export const adminSystemRoutes = adminShell()
 	})
 	.get("/audit", async ({ query }) => await adminAuditService.getAll(query), {
 		query: AuditListQuerySchema,
-		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.audit" },
+		response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN, 200: "admin.audit" },
 		...cached({ maxAge: 10, private: true }),
 		detail: {
 			operationId: "listAdminAudit",
@@ -255,7 +255,7 @@ export const adminSystemRoutes = adminShell()
 	.get("/audit/summary", async ({ query }) => await adminAuditService.getSummary(query), {
 		rateLimit: routeLimit("admin-audit-summary", 60),
 		query: t.Object({ ...AuditFilterFields, limit: t.Optional(ClampedNumeric(1, 50)) }),
-		response: { ...ROUTE_ERRORS.ADMIN, 200: AdminAuditSummarySchema },
+		response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN, 200: AdminAuditSummarySchema },
 		detail: {
 			operationId: "getAdminAuditSummary",
 			summary: "Activity per administrator for the audit filters: totals per action and the latest entry",
@@ -276,7 +276,7 @@ export const adminSystemRoutes = adminShell()
 				format: t.Optional(t.Union([t.Literal("csv"), t.Literal("jsonl")])),
 			}),
 			// Attachment download: the handler returns a Response, not JSON.
-			response: { ...ROUTE_ERRORS.ADMIN, ...BinaryResponseSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN, ...BinaryResponseSchema },
 			detail: {
 				operationId: "getAdminAuditExport",
 				summary: "Download the audit entries matching the filters as CSV or JSON Lines, up to 10 000 entries",
@@ -299,6 +299,7 @@ export const adminSystemRoutes = adminShell()
 		rateLimit: routeLimit("admin-notification-webhook-update", 10),
 		body: UpdateNotificationWebhookBodySchema,
 		response: {
+			400: "error.response",
 			...ROUTE_ERRORS.ADMIN,
 			200: NotificationWebhookSchema,
 		},

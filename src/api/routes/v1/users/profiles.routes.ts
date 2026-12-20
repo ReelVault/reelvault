@@ -75,7 +75,7 @@ export const profilesRoutes = new Elysia({
 	.guard({ auth: true })
 	.get("/", async ({ user, query }) => await profilesService.getAll(query, user?.id), {
 		query: listQuerySchema({ filters: ProfileFiltersSchema, sorting: ProfileSortingSchema }),
-		response: { ...ROUTE_ERRORS.AUTH, 200: "profiles.paginated.schema" },
+		response: { 400: "error.response", ...ROUTE_ERRORS.AUTH, 200: "profiles.paginated.schema" },
 		detail: {
 			operationId: "listMeProfiles",
 			summary: "Retrieve all profiles associated with the authenticated user account",
@@ -162,7 +162,7 @@ export const profilesRoutes = new Elysia({
 		{
 			rateLimit: routeLimit("profile-delete", 10, ACCOUNT_SECURITY_WINDOW_MS),
 			params: IdParams,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
+			response: { 400: "error.response", ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
 			detail: {
 				operationId: "deleteMeProfile",
 				summary: "Permanently remove a profile from the account",
@@ -191,7 +191,7 @@ export const profilesRoutes = new Elysia({
 	)
 	.get("/:id/preferences", async ({ params, user }) => await profilesService.getPreferences(params.id, user?.id), {
 		params: IdParams,
-		response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "profile.preferences" },
+		response: { 400: "error.response", ...ROUTE_ERRORS.NOT_FOUND, 200: "profile.preferences" },
 		detail: {
 			operationId: "getMeProfilePreferences",
 			summary: "Retrieve preferences for an authenticated user's profile",
@@ -236,7 +236,7 @@ export const profilesRoutes = new Elysia({
 		{
 			rateLimit: routeLimit("profile-preferences-reset", 10),
 			params: IdParams,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "profile.preferences" },
+			response: { 400: "error.response", ...ROUTE_ERRORS.NOT_FOUND, 200: "profile.preferences" },
 			detail: {
 				operationId: "deleteMeProfilePreferences",
 				summary: "Reset preferences to server defaults by removing all stored overrides",

@@ -428,10 +428,10 @@ test("the downloads OpenAPI contract documents the guard errors, the binary file
 	const statusResponses = document.paths?.["/v1/me/downloads/{jobId}"]?.get?.responses ?? {};
 	const cancelResponses = document.paths?.["/v1/me/downloads/{jobId}/cancel"]?.post?.responses ?? {};
 
-	expect(Object.keys(fileResponses).toSorted()).toEqual(["200", "401", "403", "404"]);
+	expect(Object.keys(fileResponses).toSorted()).toEqual(["200", "400", "401", "403", "404", "429"]);
 	expect(fileResponses["200"]?.content?.["application/json"]?.schema).toEqual({});
-	expect(Object.keys(statusResponses).toSorted()).toEqual(["200", "401", "404"]);
-	expect(Object.keys(cancelResponses).toSorted()).toEqual(["200", "401", "404", "409"]);
+	expect(Object.keys(statusResponses).toSorted()).toEqual(["200", "400", "401", "404", "429"]);
+	expect(Object.keys(cancelResponses).toSorted()).toEqual(["200", "400", "401", "404", "409", "429"]);
 });
 
 test("GET /v1/me/downloads pages with the default limit and reports the page envelope", async () => {

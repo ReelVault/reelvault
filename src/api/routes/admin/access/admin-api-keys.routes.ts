@@ -44,7 +44,7 @@ export const adminApiKeysRoutes = adminShell()
 		{
 			rateLimit: routeLimit("admin-api-keys-create", 10),
 			body: CreateApiKeyRequestSchema,
-			response: { ...ROUTE_ERRORS.ADMIN, 201: ApiKeyCreatedSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN, 201: ApiKeyCreatedSchema },
 			detail: {
 				operationId: "createAdminApiKey",
 				summary: "Create an API key",
@@ -56,7 +56,7 @@ export const adminApiKeysRoutes = adminShell()
 		rateLimit: routeLimit("admin-api-keys-update", 30),
 		params: IdParams,
 		body: UpdateApiKeyRequestSchema,
-		response: { ...ROUTE_ERRORS.ADMIN, 200: ApiKeySchema },
+		response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN, 200: ApiKeySchema },
 		detail: {
 			operationId: "updateAdminApiKey",
 			summary: "Rename an API key or change its expiry",
@@ -66,7 +66,7 @@ export const adminApiKeysRoutes = adminShell()
 	.post("/api-keys/:id/rotate", async ({ params, actor }) => await apiKeysService.rotate(params.id, actor), {
 		rateLimit: routeLimit("admin-api-keys-rotate", 10),
 		params: IdParams,
-		response: { ...ROUTE_ERRORS.ADMIN, 404: "error.response", 409: "error.response", 200: ApiKeyCreatedSchema },
+		response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN, 404: "error.response", 409: "error.response", 200: ApiKeyCreatedSchema },
 		detail: {
 			operationId: "rotateAdminApiKey",
 			summary: "Replace an API key's secret",
@@ -86,7 +86,7 @@ export const adminApiKeysRoutes = adminShell()
 		{
 			rateLimit: routeLimit("admin-api-keys-revoke", 30),
 			params: IdParams,
-			response: { ...ROUTE_ERRORS.ADMIN, 204: t.Null() },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN, 204: t.Null() },
 			detail: {
 				operationId: "deleteAdminApiKey",
 				summary: "Revoke an API key immediately",

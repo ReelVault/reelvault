@@ -140,7 +140,7 @@ export const adminPluginRoutes = adminShell()
 	})
 	.get("/plugins/call-stats", ({ query, user }) => getPluginOperationStats(query.pluginId, getPermissions(user)), {
 		query: PluginOperationStatsQuerySchema,
-		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.pluginOperationStats" },
+		response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN, 200: "admin.pluginOperationStats" },
 		detail: {
 			operationId: "listAdminPluginsCallStats",
 			summary: "Read plugin call statistics",
@@ -188,7 +188,7 @@ export const adminPluginRoutes = adminShell()
 	)
 	.get("/plugins/:pluginId/contributions", async ({ params }) => await getPluginContributions(params.pluginId), {
 		params: PluginIdParams,
-		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginContributions" },
+		response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginContributions" },
 		detail: {
 			operationId: "listAdminPluginContributions",
 			summary: "Compare a plugin's declared and registered contributions",
@@ -199,7 +199,7 @@ export const adminPluginRoutes = adminShell()
 	.post("/plugins/:pluginId/reload", async ({ params, actor }) => await changePluginStatus("reload", params.pluginId, actor), {
 		rateLimit: routeLimit("admin-plugin-reload", 10),
 		params: PluginIdParams,
-		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.plugin" },
+		response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.plugin" },
 		detail: {
 			operationId: "reloadAdminPlugin",
 			summary: "Reloads a specific plugin by unregistering and re-executing its lifecycle",
@@ -208,7 +208,7 @@ export const adminPluginRoutes = adminShell()
 	})
 	.get("/plugins/:pluginId/ui", async ({ params }) => await getPluginUiSettings(params.pluginId), {
 		params: PluginIdParams,
-		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginUiSettings" },
+		response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginUiSettings" },
 		detail: {
 			operationId: "getAdminPluginUi",
 			summary: "List the UI contributions of a plugin with their on/off state, plus the plugin-wide master switch",
@@ -219,7 +219,7 @@ export const adminPluginRoutes = adminShell()
 		rateLimit: routeLimit("admin-plugin-ui-update", 30),
 		params: PluginIdParams,
 		body: "admin.updatePluginUiSettings",
-		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginUiSettings" },
+		response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginUiSettings" },
 		detail: {
 			operationId: "putAdminPluginUi",
 			summary: "Hide parts of a plugin's UI (or all of it)",
@@ -230,7 +230,7 @@ export const adminPluginRoutes = adminShell()
 	.delete("/plugins/:pluginId/ui", async ({ params, actor }) => await resetPluginUiSettings(params.pluginId, actor), {
 		rateLimit: routeLimit("admin-plugin-ui-reset", 30),
 		params: PluginIdParams,
-		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginUiSettings" },
+		response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginUiSettings" },
 		detail: {
 			operationId: "deleteAdminPluginUi",
 			summary: "Show every part of a plugin's UI again",
@@ -263,7 +263,7 @@ export const adminPluginRoutes = adminShell()
 	)
 	.get("/plugins/:pluginId/grant", async ({ params, user }) => await getPluginGrant(params.pluginId, getPermissions(user)), {
 		params: PluginIdParams,
-		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginGrant" },
+		response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginGrant" },
 		detail: {
 			operationId: "getAdminPluginGrant",
 			summary: "Read a plugin's consent grant",
@@ -288,7 +288,7 @@ export const adminPluginRoutes = adminShell()
 	.delete("/plugins/:pluginId/grant", async ({ params, actor }) => await revokePluginGrant(params.pluginId, actor), {
 		rateLimit: routeLimit("admin-plugin-grant-revoke", 10),
 		params: PluginIdParams,
-		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginGrant" },
+		response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginGrant" },
 		detail: {
 			operationId: "deleteAdminPluginGrant",
 			summary: "Withdraw consent and unload the plugin until it is approved again",
@@ -297,7 +297,7 @@ export const adminPluginRoutes = adminShell()
 	})
 	.get("/plugins/:pluginId/config", async ({ params }) => await getPluginConfig(params.pluginId), {
 		params: PluginIdParams,
-		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginConfig" },
+		response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginConfig" },
 		detail: {
 			operationId: "getAdminPluginConfig",
 			summary: "Retrieve a plugin configuration with schema fields descriptor and sanitized values",
@@ -339,7 +339,7 @@ export const adminPluginRoutes = adminShell()
 	})
 	.get("/plugins/:pluginId/config/export", async ({ params }) => await exportPluginConfig(params.pluginId), {
 		params: PluginIdParams,
-		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginConfigExport" },
+		response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginConfigExport" },
 		detail: {
 			operationId: "getAdminPluginConfigExport",
 			summary: "Export the plugin configuration without its secret fields",
@@ -405,7 +405,7 @@ export const adminPluginRoutes = adminShell()
 		{
 			rateLimit: routeLimit("admin-plugin-repository-delete", 10),
 			params: RepositoryIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: {
 				operationId: "deleteAdminPluginRepository",
 				summary: "Remove a catalog repository",
@@ -419,7 +419,7 @@ export const adminPluginRoutes = adminShell()
 		{
 			params: RepositoryIdParams,
 			rateLimit: routeLimit("admin-plugin-repository-refresh", 10),
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginRepository" },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginRepository" },
 			detail: {
 				operationId: "refreshAdminPluginRepository",
 				summary: "Re-fetch the repository manifest immediately (bypasses the cache)",

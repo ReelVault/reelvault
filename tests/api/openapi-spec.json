@@ -40938,6 +40938,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -41046,6 +41056,16 @@
             "description": "Response for status 204",
             "content": {
               "type": "null"
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
             }
           },
           "401": {
@@ -42150,6 +42170,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -42502,6 +42532,16 @@
               "type": "null"
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -42709,6 +42749,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -42863,6 +42913,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/profile.preferences"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -43407,6 +43467,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -43523,6 +43593,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -43610,6 +43690,16 @@
               "type": "null"
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -43689,6 +43779,16 @@
                       ]
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -43815,6 +43915,16 @@
                       ]
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -44224,6 +44334,16 @@
             "description": "Response for status 204",
             "content": {
               "type": "null"
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
             }
           },
           "401": {
@@ -45639,6 +45759,16 @@
                       }
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -47061,6 +47191,16 @@
               "type": "null"
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -47120,6 +47260,16 @@
                       "type": "boolean"
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -47398,6 +47548,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -47635,6 +47795,16 @@
                       }
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -47944,6 +48114,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -48182,6 +48362,16 @@
             "description": "Response for status 204",
             "content": {
               "type": "null"
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
             }
           },
           "401": {
@@ -49514,6 +49704,16 @@
                       }
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -50937,6 +51137,16 @@
               "type": "null"
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -51214,6 +51424,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -51344,6 +51564,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -51470,6 +51700,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/discover.titles.response"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -52924,6 +53164,16 @@
                       }
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -54943,6 +55193,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -55582,6 +55842,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -55640,6 +55910,16 @@
             "description": "Response for status 204",
             "content": {
               "type": "null"
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
             }
           },
           "401": {
@@ -55769,6 +56049,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -55830,6 +56120,16 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
               }
             }
           },
@@ -55914,6 +56214,16 @@
                       "type": "boolean"
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -56582,6 +56892,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -57065,6 +57385,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -57297,6 +57627,16 @@
               "type": "null"
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -57359,6 +57699,16 @@
               "type": "null"
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -57417,6 +57767,16 @@
             "description": "Response for status 204",
             "content": {
               "type": "null"
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
             }
           },
           "401": {
@@ -57791,6 +58151,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -58020,6 +58390,16 @@
               "type": "null"
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -58093,6 +58473,16 @@
               "type": "null"
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -58157,6 +58547,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -58209,6 +58609,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/me.playback-suggestions.response"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -58560,6 +58970,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -58614,6 +59034,16 @@
             "description": "Response for status 204",
             "content": {
               "type": "null"
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
             }
           },
           "401": {
@@ -59018,6 +59448,16 @@
                       }
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -59516,6 +59956,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -59565,6 +60015,16 @@
             "description": "Response for status 204",
             "content": {
               "type": "null"
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
             }
           },
           "401": {
@@ -59749,6 +60209,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -59895,6 +60365,16 @@
               "type": "null"
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -60025,6 +60505,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -60151,6 +60641,16 @@
                       "type": "integer"
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -60510,6 +61010,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -60688,6 +61198,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -60844,6 +61364,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/me.media-file-preferences.response"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -61247,6 +61777,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -61588,6 +62128,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/libraries.paginated.schema"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -62060,6 +62610,16 @@
               "type": "null"
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -62223,6 +62783,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -62312,6 +62882,16 @@
                       "type": "string"
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -62407,6 +62987,16 @@
                       }
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -62630,6 +63220,16 @@
             "description": "Response for status 204",
             "content": {
               "type": "null"
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
             }
           },
           "401": {
@@ -62870,6 +63470,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -62928,6 +63538,16 @@
             "description": "Response for status 204",
             "content": {
               "type": "null"
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
             }
           },
           "401": {
@@ -63033,6 +63653,16 @@
                       "type": "string"
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -63558,6 +64188,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/media-files.list.schema"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -64111,6 +64751,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -64190,6 +64840,16 @@
                       "type": "integer"
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -64303,6 +64963,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -64386,6 +65056,16 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
               }
             }
           },
@@ -64496,6 +65176,16 @@
                       }
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -64642,6 +65332,16 @@
                       }
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -64966,6 +65666,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -65034,6 +65744,16 @@
             "description": "Response for status 204",
             "content": {
               "type": "null"
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
             }
           },
           "401": {
@@ -65218,6 +65938,16 @@
             "description": "Response for status 204",
             "content": {
               "type": "null"
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
             }
           },
           "401": {
@@ -65426,6 +66156,16 @@
                       "type": "string"
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -65654,6 +66394,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -65873,6 +66623,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -65947,6 +66707,16 @@
                       "type": "integer"
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -66252,6 +67022,16 @@
                       }
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -66624,6 +67404,16 @@
                       "type": "string"
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -67211,6 +68001,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -67285,6 +68085,16 @@
                       "type": "integer"
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -68572,6 +69382,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -68657,6 +69477,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -68734,6 +69564,16 @@
                       "type": "string"
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -68876,6 +69716,16 @@
                       "type": "boolean"
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -69097,6 +69947,16 @@
                       "type": "number"
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -69854,6 +70714,16 @@
               "type": "null"
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -70034,6 +70904,16 @@
                       }
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -70539,6 +71419,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -70818,6 +71708,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -71044,6 +71944,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -71223,6 +72133,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -71318,6 +72238,16 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
               }
             }
           },
@@ -72011,6 +72941,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -72070,6 +73010,16 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
               }
             }
           },
@@ -72135,6 +73085,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/subtitle.schema"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -72311,6 +73271,16 @@
             "description": "Response for status 204",
             "content": {
               "type": "null"
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
             }
           },
           "401": {
@@ -74313,6 +75283,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -75304,6 +76284,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -75639,6 +76629,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -75812,6 +76812,16 @@
             "description": "Response for status 204",
             "content": {
               "type": "null"
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
             }
           },
           "401": {
@@ -77491,6 +78501,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -77880,6 +78900,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/collections.paginated.schema"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -78986,6 +80016,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -79049,6 +80089,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/company.schema"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -79248,6 +80298,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -79416,6 +80476,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -79479,6 +80549,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/genre.schema"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -79651,6 +80731,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -79714,6 +80804,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/keyword.schema"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -80571,6 +81671,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Response for status 404",
             "content": {
@@ -80619,6 +81729,16 @@
             "description": "Response for status 204",
             "content": {
               "type": "null"
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
             }
           },
           "401": {
@@ -81163,6 +82283,16 @@
                       }
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -82869,6 +83999,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -84287,6 +85427,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -85537,6 +86687,16 @@
               "type": "null"
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -85885,6 +87045,16 @@
             "description": "Response for status 204",
             "content": {
               "type": "null"
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
             }
           },
           "401": {
@@ -86311,6 +87481,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -86509,6 +87689,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/admin.userProfilePreferences"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -87106,6 +88296,16 @@
               "type": "null"
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -87699,6 +88899,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -88174,6 +89384,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -88399,6 +89619,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -88549,6 +89779,16 @@
                       }
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -88708,6 +89948,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/admin.purgeHistoryResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -88937,6 +90187,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -88999,6 +90259,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/admin.workerJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -89084,6 +90354,16 @@
                       "type": "boolean"
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -89184,6 +90464,16 @@
                       "type": "string"
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -89315,6 +90605,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/admin.workerOperations"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -89463,6 +90763,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -89539,6 +90849,16 @@
                       "type": "integer"
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -89625,6 +90945,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/admin.workerOperation"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -89770,6 +91100,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -89851,6 +91191,16 @@
                       "type": "boolean"
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -92695,6 +94045,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -93234,6 +94594,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -93407,6 +94777,16 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
               }
             }
           },
@@ -94206,6 +95586,16 @@
                       "type": "boolean"
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -95152,6 +96542,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -95234,6 +96634,16 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
               }
             }
           },
@@ -95971,6 +97381,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -96278,6 +97698,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -96424,6 +97854,16 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
               }
             }
           },
@@ -96654,6 +98094,16 @@
                       "type": "boolean"
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -97064,6 +98514,16 @@
                       }
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -97992,6 +99452,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -98619,6 +100089,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -98696,6 +100176,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -98769,6 +100259,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/admin.pluginUiSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -98868,6 +100368,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -98939,6 +100449,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/admin.pluginUiSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -99016,6 +100536,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/admin.pluginGrant"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -99200,6 +100730,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -99273,6 +100813,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/admin.pluginConfig"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -99642,6 +101192,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/admin.pluginConfigExport"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -100199,6 +101759,16 @@
               "type": "null"
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -100271,6 +101841,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/admin.pluginRepository"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -101069,6 +102649,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -101183,6 +102773,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -101241,6 +102841,16 @@
             "description": "Response for status 204",
             "content": {
               "type": "null"
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
             }
           },
           "401": {
@@ -101882,6 +103492,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -101950,6 +103570,16 @@
                       "type": "boolean"
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -102637,6 +104267,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -102994,6 +104634,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -103094,6 +104744,16 @@
                       ]
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -103407,6 +105067,16 @@
                       "type": "integer"
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -103728,6 +105398,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -103834,6 +105514,16 @@
                       "type": "integer"
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -104165,6 +105855,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -104298,6 +105998,16 @@
                       }
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -105094,6 +106804,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -105222,6 +106942,16 @@
             "description": "Response for status 204",
             "content": {
               "type": "null"
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
             }
           },
           "401": {
@@ -105726,6 +107456,16 @@
                       }
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -106853,6 +108593,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -107498,6 +109248,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -107730,6 +109490,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -107788,6 +109558,16 @@
             "description": "Response for status 204",
             "content": {
               "type": "null"
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
             }
           },
           "401": {
@@ -107902,6 +109682,16 @@
                       "type": "string"
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -108240,6 +110030,16 @@
             "description": "Response for status 204",
             "content": {
               "type": "null"
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
             }
           },
           "401": {
@@ -108988,6 +110788,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -109058,6 +110868,16 @@
             "description": "Response for status 204",
             "content": {
               "type": "null"
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
             }
           },
           "401": {
@@ -109131,6 +110951,16 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
               }
             }
           },
@@ -109345,6 +111175,16 @@
                       }
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -110539,6 +112379,16 @@
               }
             }
           },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Response for status 401",
             "content": {
@@ -110629,6 +112479,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/admin.updateHistory"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }

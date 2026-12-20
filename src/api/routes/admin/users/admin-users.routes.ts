@@ -81,7 +81,7 @@ export const adminUsersRoutes = adminShell()
 	.get("/users", async ({ query, user }) => await adminUsersService.getAll(query, actionViewer(user)), {
 		rateLimit: routeLimit("admin-users-list", 120),
 		query: AdminUsersQuerySchema,
-		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.usersPage" },
+		response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN, 200: "admin.usersPage" },
 		detail: {
 			operationId: "listAdminUsers",
 			summary: "List user accounts for administration",
@@ -149,7 +149,7 @@ export const adminUsersRoutes = adminShell()
 		{
 			params: SessionIdParams,
 			rateLimit: routeLimit("admin-user-session-revoke", 60),
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 409: "error.response", 204: t.Null() },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 409: "error.response", 204: t.Null() },
 			detail: {
 				operationId: "revokeAdminSession",
 				summary: "End a session",
@@ -171,7 +171,7 @@ export const adminUsersRoutes = adminShell()
 	.get("/users/:userId/profiles", async ({ params }) => await adminUsersService.getProfiles(params.userId), {
 		rateLimit: routeLimit("admin-users-profiles-list", 120),
 		params: UserIdParams,
-		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: t.Array(AdminUserProfileSchema) },
+		response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: t.Array(AdminUserProfileSchema) },
 		detail: {
 			operationId: "listAdminUserProfiles",
 			summary: "List profiles belonging to an account without exposing PIN values",
@@ -195,7 +195,7 @@ export const adminUsersRoutes = adminShell()
 		{
 			rateLimit: routeLimit("admin-users-prefs-get", 120),
 			params: UserProfileIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.userProfilePreferences" },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.userProfilePreferences" },
 			detail: {
 				operationId: "getAdminUserProfilePreferences",
 				summary: "Retrieve a user profile's preferences as an administrator",
@@ -260,7 +260,7 @@ export const adminUsersRoutes = adminShell()
 			rateLimit: routeLimit("admin-users-profile-delete", 10),
 			params: UserProfileIdParams,
 			query: DryRunQuerySchema,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: AdminDeleteImpactSchema, 204: t.Null() },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: AdminDeleteImpactSchema, 204: t.Null() },
 			detail: {
 				operationId: "deleteAdminUserProfile",
 				summary: "Delete a user's profile as an administrator",
@@ -337,7 +337,13 @@ export const adminUsersRoutes = adminShell()
 			rateLimit: routeLimit("admin-users-delete", 10),
 			params: UserIdParams,
 			query: DryRunQuerySchema,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 409: "error.response", 200: AdminDeleteImpactSchema, 204: t.Null() },
+			response: {
+				400: "error.response",
+				...ROUTE_ERRORS.ADMIN_NOT_FOUND,
+				409: "error.response",
+				200: AdminDeleteImpactSchema,
+				204: t.Null(),
+			},
 			detail: {
 				operationId: "deleteAdminUser",
 				summary: "Permanently delete an account and its cascaded profiles, sessions, and account data",

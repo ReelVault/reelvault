@@ -41,7 +41,7 @@ export const notificationsRoutes = new Elysia({ prefix: "/me/notifications", tag
 					type: t.Optional(t.String({ maxLength: 64 })),
 				}),
 			]),
-			response: { ...ROUTE_ERRORS.AUTH, 200: PageResponseSchema(NotificationSchema) },
+			response: { 400: "error.response", ...ROUTE_ERRORS.AUTH, 200: PageResponseSchema(NotificationSchema) },
 			detail: {
 				operationId: "listMeNotifications",
 				summary: "List notifications",
@@ -71,7 +71,7 @@ export const notificationsRoutes = new Elysia({ prefix: "/me/notifications", tag
 		{
 			rateLimit: routeLimit("notifications-status-update", 60),
 			body: "notifications.bulk-update.body",
-			response: { ...ROUTE_ERRORS.AUTH, 200: "success.response" },
+			response: { 400: "error.response", ...ROUTE_ERRORS.AUTH, 200: "success.response" },
 			detail: {
 				operationId: "bulkUpdateMeNotifications",
 				summary: "Update several notifications",
@@ -92,7 +92,7 @@ export const notificationsRoutes = new Elysia({ prefix: "/me/notifications", tag
 			rateLimit: routeLimit("notification-update", 120),
 			params: IdParams,
 			body: t.Optional(t.Object({ read: t.Optional(t.Boolean()) })),
-			response: { ...ROUTE_ERRORS.AUTH, 403: "error.response", 204: t.Null() },
+			response: { 400: "error.response", ...ROUTE_ERRORS.AUTH, 403: "error.response", 204: t.Null() },
 			detail: {
 				operationId: "updateMeNotification",
 				summary: "Set a notification's read state (defaults to read)",
@@ -103,7 +103,7 @@ export const notificationsRoutes = new Elysia({ prefix: "/me/notifications", tag
 	.delete("/:id", async ({ params, user, profile }) => await notificationsService.deleteNotifications([params.id], user?.id, profile?.id), {
 		rateLimit: routeLimit("notification-delete", 120),
 		params: IdParams,
-		response: { ...ROUTE_ERRORS.AUTH, 200: deletedCountResponse },
+		response: { 400: "error.response", ...ROUTE_ERRORS.AUTH, 200: deletedCountResponse },
 		detail: {
 			operationId: "deleteMeNotification",
 			summary: "Remove one notification from the caller's list",
@@ -116,7 +116,7 @@ export const notificationsRoutes = new Elysia({ prefix: "/me/notifications", tag
 		{
 			rateLimit: routeLimit("notifications-bulk-delete", 30),
 			body: t.Object({ ids: t.Array(t.String({ minLength: 1, maxLength: 128 }), { minItems: 1, maxItems: 200 }) }),
-			response: { ...ROUTE_ERRORS.AUTH, 200: deletedCountResponse },
+			response: { 400: "error.response", ...ROUTE_ERRORS.AUTH, 200: deletedCountResponse },
 			detail: {
 				operationId: "bulkDeleteMeNotifications",
 				summary: "Remove up to 200 notifications from the caller's list in one request",
@@ -165,7 +165,7 @@ export const pushDevicesRoutes = new Elysia({ prefix: "/me/push-devices", tags: 
 		{
 			rateLimit: routeLimit("notification-device-remove", 10),
 			params: IdParams,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
+			response: { 400: "error.response", ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
 			detail: {
 				operationId: "deleteMePushDevice",
 				summary: "Remove one of the caller's push devices so it stops receiving pushes",

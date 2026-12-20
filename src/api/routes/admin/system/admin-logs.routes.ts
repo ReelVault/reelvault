@@ -30,7 +30,7 @@ export const adminLogsRoutes = adminShell()
 	})
 	.get("/logs", async ({ query }) => await adminLogsService.getLogs(query), {
 		query: AdminLogsQuerySchema,
-		response: { ...ROUTE_ERRORS.ADMIN, 200: AdminLogsListPageSchema },
+		response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN, 200: AdminLogsListPageSchema },
 		detail: {
 			operationId: "listAdminLogs",
 			summary: "Retrieve server log entries with level filtering, search, and pagination",
@@ -64,7 +64,7 @@ export const adminLogsRoutes = adminShell()
 		{
 			params: LogFileParams,
 			rateLimit: routeLimit("admin-logs-download", 10),
-			response: { ...ROUTE_ERRORS.ADMIN, ...BinaryResponseSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN, ...BinaryResponseSchema },
 			detail: {
 				operationId: "getLogFile",
 				summary: "Download a log file",
@@ -84,6 +84,7 @@ export const adminLogsRoutes = adminShell()
 			rateLimit: routeLimit("admin-logs-delete", 10),
 			params: LogFileParams,
 			response: {
+				400: "error.response",
 				...ROUTE_ERRORS.ADMIN_NOT_FOUND,
 				204: t.Null(),
 			},

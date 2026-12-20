@@ -35,7 +35,7 @@ export const adminLiveSessionsRoutes = adminShell({ prefix: "/live-activity" })
 	.get("/history", async ({ query }) => await adminLiveSessionsService.getEndedSessions(query.limit ?? ENDED_SESSIONS_PAGE), {
 		rateLimit: routeLimit("admin-live-activity-history", 120),
 		query: t.Optional(t.Object({ limit: t.Optional(t.Integer({ minimum: 1, maximum: ENDED_SESSION_HISTORY_LIMIT })) })),
-		response: { ...ROUTE_ERRORS.ADMIN, 200: AdminEndedLiveSessionsResponseSchema },
+		response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN, 200: AdminEndedLiveSessionsResponseSchema },
 		detail: {
 			operationId: "getAdminLiveActivityHistory",
 			summary: "List the most recently ended live playback sessions, newest first, with their reason and duration",
@@ -54,7 +54,7 @@ export const adminLiveSessionsRoutes = adminShell({ prefix: "/live-activity" })
 			rateLimit: routeLimit("admin-live-session-terminate", 30),
 			params: SessionIdParams,
 			query: t.Optional(t.Object({ reason: t.Optional(t.String({ maxLength: 200 })) })),
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: {
 				operationId: "deleteAdminLiveActivity",
 				summary: "Terminate/kill an active video playback stream on the server",
@@ -72,7 +72,7 @@ export const adminLiveSessionsRoutes = adminShell({ prefix: "/live-activity" })
 		{
 			rateLimit: routeLimit("admin-live-session-log", 10),
 			params: SessionIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, ...BinaryResponseSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, ...BinaryResponseSchema },
 			detail: {
 				operationId: "getAdminLiveActivityLog",
 				summary: "Download a session's FFmpeg logs",
@@ -84,7 +84,7 @@ export const adminLiveSessionsRoutes = adminShell({ prefix: "/live-activity" })
 	.post("/terminate", async ({ body, actor }) => await adminLiveSessionsService.terminateSessions(body, actor), {
 		rateLimit: routeLimit("admin-live-session-bulk-terminate", 10),
 		body: BulkTerminateSessionsSchema,
-		response: { ...ROUTE_ERRORS.ADMIN, 200: BulkResultSchema },
+		response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN, 200: BulkResultSchema },
 		detail: {
 			operationId: "terminateAdminLiveActivity",
 			summary: "Terminate several playback streams at once",

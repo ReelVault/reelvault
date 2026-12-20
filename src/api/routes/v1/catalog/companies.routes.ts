@@ -34,7 +34,7 @@ export const companiesRoutes = createCatalogResourceRoutes({
 	{
 		params: CompanyIdParams,
 		query: t.Object({ limit: t.Optional(ClampedNumeric(1, COMPANY_METADATA_MAX_LIMIT)) }),
-		response: { ...ROUTE_ERRORS.NOT_FOUND, 200: t.Array(MetadataWithNewContentSchema) },
+		response: { 400: "error.response", ...ROUTE_ERRORS.NOT_FOUND, 200: t.Array(MetadataWithNewContentSchema) },
 		...cached({ maxAge: 60, private: true }),
 		detail: {
 			operationId: "listCompanyMetadata",

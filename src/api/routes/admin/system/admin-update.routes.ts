@@ -251,7 +251,7 @@ export const adminUpdateRoutes = adminShell({ prefix: "/update" })
 	.post("/cancel", ({ body }) => updateInstallService.cancelInstall(body.target), {
 		rateLimit: routeLimit("admin-update-cancel", 10),
 		body: TargetBody,
-		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.updateCancel" },
+		response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN, 200: "admin.updateCancel" },
 		detail: {
 			operationId: "cancelAdminUpdate",
 			summary: "Cancel a running install of the chosen component while it is still downloading, verifying or extracting",
@@ -262,7 +262,7 @@ export const adminUpdateRoutes = adminShell({ prefix: "/update" })
 	.get("/history", async ({ query }) => await updateHistoryService.list(query), {
 		rateLimit: routeLimit("admin-update-history", 120),
 		query: PaginationQuerySchema({ maxLimit: 50 }),
-		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.updateHistory" },
+		response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN, 200: "admin.updateHistory" },
 		detail: {
 			operationId: "getAdminUpdateHistory",
 			summary: "List update and rollback history",

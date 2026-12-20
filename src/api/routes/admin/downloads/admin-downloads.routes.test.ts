@@ -13,5 +13,5 @@ test("DELETE /admin/downloads/:jobId documents the admin guard errors", async ()
 	const document = (await response.json()) as OpenApiDocument;
 	const responses = document.paths?.["/v1/admin/downloads/{jobId}"]?.delete?.responses ?? {};
 
-	expect(Object.keys(responses).toSorted()).toEqual(["204", "401", "403", "404"]);
+	expect(Object.keys(responses).toSorted()).toEqual(["204", "400", "401", "403", "404", "429"]);
 });

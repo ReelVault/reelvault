@@ -1,7 +1,12 @@
 import { createHash, createHmac } from "node:crypto";
 import type { ErrorCode } from "@reelvault/sdk/common";
 import { hashBackupFile } from "@/services/admin/database/backup-file-hash.utils";
-import { backupManifestPath } from "@/services/admin/database/backup-manifest.utils";
+import {
+	type BackupManifest,
+	backupInstanceId,
+	backupManifestPath,
+	isBackupManifest,
+} from "@/services/admin/database/backup-manifest.utils";
 import { constantTimeEquals } from "@/utils/crypto/crypto.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { consumeStreamBounded, readResponseTextBounded } from "@/utils/filesystem/file.utils";
@@ -384,19 +389,25 @@ export async function applyS3Retention(
 ): Promise<string[]> {
 	const prefix = target.prefix.replace(TRAILING_SLASH_REGEX, "");
 	const keys = await listObjects(target, signal);
-	const names = keys
+	const candidateNames = keys
 		.filter((key) => key.startsWith(prefix === "" ? "" : `${prefix}/`))
 		.map((key) => key.slice(prefix === "" ? 0 : prefix.length + 1))
 		.filter((name) => BACKUP_FILE_PATTERN.test(name));
-
-	const newestFirst = [...names].toSorted().toReversed();
-	let newestVerified = newestVerifiedHint(newestFirst, verifiedFileName);
+	const instanceId = await backupInstanceId();
+	const owned = new Map<string, BackupManifest>();
+	for (const name of candidateNames) {
+		const raw = await getObjectText(target, objectUrl(target, joinRemoteDir(prefix, backupManifestName(name))), signal).catch(() => null);
+		const manifest = safeParseJson(raw);
+		if (!isBackupManifest(manifest) || manifest.instanceId !== instanceId) continue;
+		owned.set(name, manifest);
+	}
+	const names = [...owned.keys()].toSorted().toReversed();
+	let newestVerified = newestVerifiedHint(names, verifiedFileName);
 	if (newestVerified === null) {
-		for (const name of newestFirst) {
-			const raw = await getObjectText(target, objectUrl(target, joinRemoteDir(prefix, backupManifestName(name))), signal).catch(() => null);
-			const manifest = safeParseJson(raw);
-			if (!(isRecord(manifest) && isNonEmptyString(manifest.sha256) && Number.isFinite(manifest.sizeBytes))) continue;
-			if (await objectMatches(target, joinRemoteDir(prefix, name), manifest.sha256, Number(manifest.sizeBytes), signal)) {
+		for (const name of names) {
+			const manifest = owned.get(name);
+			if (!manifest) continue;
+			if (await objectMatches(target, joinRemoteDir(prefix, name), manifest.sha256, manifest.sizeBytes, signal)) {
 				newestVerified = name;
 				break;
 			}

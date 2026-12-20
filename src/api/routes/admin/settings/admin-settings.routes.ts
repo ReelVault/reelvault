@@ -287,6 +287,7 @@ export const adminSettingsRoutes = adminShell()
 			rateLimit: routeLimit("admin-settings-reset", 10),
 			body: t.Optional(ResetSettingsBodySchema),
 			response: {
+				400: "error.response",
 				...ROUTE_ERRORS.ADMIN,
 				409: "error.response",
 				200: t.Union([MaintenancePreviewResponseSchema, SystemSettingsGroupedSchema]),

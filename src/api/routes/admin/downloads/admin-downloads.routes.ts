@@ -22,7 +22,7 @@ export const adminDownloadsRoutes = adminShell({ prefix: "/downloads" })
 	.get("/", async ({ query, user }) => await downloadsService.listAllPage(query, getPermissions(user)), {
 		rateLimit: routeLimit("admin-downloads-jobs", 60),
 		query: AdminDownloadJobsQuerySchema,
-		response: { ...ROUTE_ERRORS.ADMIN, 200: AdminDownloadsListSchema },
+		response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN, 200: AdminDownloadsListSchema },
 		detail: {
 			operationId: "listAdminDownloads",
 			summary: "List all users' download jobs",
@@ -49,7 +49,7 @@ export const adminDownloadsRoutes = adminShell({ prefix: "/downloads" })
 		{
 			rateLimit: routeLimit("admin-downloads-delete", 30),
 			params: JobIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: {
 				operationId: "deleteAdminDownload",
 				summary: "Delete any user's download job and file (admin)",

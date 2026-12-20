@@ -68,7 +68,7 @@ export const profilePoliciesRoutes = new Elysia({
 			adminOnly: true,
 			rateLimit: routeLimit("profile-policies-write", 30),
 			body: CreateProfilePolicySchema,
-			response: { ...ROUTE_ERRORS.ADMIN, 201: ProfilePolicySchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN, 201: ProfilePolicySchema },
 			detail: {
 				operationId: "createProfilePolicy",
 				summary: "Create a profile policy",
@@ -84,7 +84,7 @@ export const profilePoliciesRoutes = new Elysia({
 			rateLimit: routeLimit("profile-policies-write", 30),
 			params: IdParams,
 			body: UpdateProfilePolicySchema,
-			response: { ...ROUTE_ERRORS.ADMIN, 200: ProfilePolicySchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN, 200: ProfilePolicySchema },
 			detail: {
 				operationId: "updateProfilePolicy",
 				summary: "Rename a policy or patch its rules; a rule set to null returns to its default",
@@ -96,7 +96,7 @@ export const profilePoliciesRoutes = new Elysia({
 		adminOnly: true,
 		rateLimit: routeLimit("profile-policies-write", 30),
 		params: IdParams,
-		response: { ...ROUTE_ERRORS.ADMIN, 200: DeleteProfilePolicyResponseSchema },
+		response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN, 200: DeleteProfilePolicyResponseSchema },
 		detail: {
 			operationId: "deleteProfilePolicy",
 			summary: "Delete a policy",

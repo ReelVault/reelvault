@@ -33,7 +33,7 @@ export const meRatingsRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & 
 	.guard({ auth: true, profileRequired: true })
 	.get("/ratings", async ({ query, profile }) => await userRatingsService.getRatings(query, requireProfileId(profile)), {
 		query: t.Composite([listQuerySchema({ filters: UserRatingFiltersSchema, sorting: UserRatingSortingSchema }), IncludeQuerySchema]),
-		response: { ...ROUTE_ERRORS.AUTH, 200: "me.userRatings.paginated.schema" },
+		response: { 400: "error.response", ...ROUTE_ERRORS.AUTH, 200: "me.userRatings.paginated.schema" },
 		...cached({ maxAge: 10, private: true }),
 		detail: {
 			operationId: "listMeRatings",
@@ -69,7 +69,7 @@ export const meRatingsRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & 
 		{
 			rateLimit: routeLimit("rating-delete", 120),
 			params: MetadataIdParams,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
+			response: { 400: "error.response", ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
 			detail: {
 				operationId: "deleteMeRating",
 				summary: "Remove a rating for the active profile",

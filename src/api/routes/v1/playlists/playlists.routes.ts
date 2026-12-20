@@ -42,7 +42,7 @@ export const playlistsRoutes = new Elysia({ prefix: "/me/playlists", tags: ["Pla
 	})
 	.get("/default/items", async ({ query, profile }) => await defaultListService.listItems(requireProfileId(profile), query), {
 		query: PlaylistItemsQuerySchema,
-		response: { ...ROUTE_ERRORS.AUTH, 200: projectedResponseSchema(PlaylistItemsResponseSchema) },
+		response: { 400: "error.response", ...ROUTE_ERRORS.AUTH, 200: projectedResponseSchema(PlaylistItemsResponseSchema) },
 		detail: {
 			operationId: "listDefaultPlaylistItems",
 			summary: "List the default list's items",
@@ -73,7 +73,7 @@ export const playlistsRoutes = new Elysia({ prefix: "/me/playlists", tags: ["Pla
 		{
 			rateLimit: routeLimit("default-list-remove", 120),
 			params: idParams("metadataId"),
-			response: { ...ROUTE_ERRORS.AUTH, 204: t.Null() },
+			response: { 400: "error.response", ...ROUTE_ERRORS.AUTH, 204: t.Null() },
 			detail: {
 				operationId: "removeFromDefaultPlaylist",
 				summary: "Take a title off the default list",
@@ -103,7 +103,7 @@ export const playlistsRoutes = new Elysia({ prefix: "/me/playlists", tags: ["Pla
 		{
 			rateLimit: routeLimit("default-list-bulk-delete", 30),
 			body: DefaultListBulkBodySchema,
-			response: { ...ROUTE_ERRORS.AUTH, 200: DefaultListBulkResponseSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.AUTH, 200: DefaultListBulkResponseSchema },
 			detail: {
 				operationId: "bulkRemoveFromDefaultPlaylist",
 				summary: "Take several titles off the default list",
@@ -125,7 +125,7 @@ export const playlistsRoutes = new Elysia({ prefix: "/me/playlists", tags: ["Pla
 		async ({ params, profile }) => await defaultListService.isIn(requireProfileId(profile), params.metadataId),
 		{
 			params: idParams("metadataId"),
-			response: { ...ROUTE_ERRORS.AUTH, 200: DefaultListMembershipSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.AUTH, 200: DefaultListMembershipSchema },
 			detail: {
 				operationId: "isInDefaultPlaylist",
 				summary: "Check whether a title is on the default list",
@@ -135,7 +135,7 @@ export const playlistsRoutes = new Elysia({ prefix: "/me/playlists", tags: ["Pla
 	)
 	.get("/", async ({ query, profile }) => await playlistsService.list(requireProfileId(profile), query), {
 		query: PaginationQuerySchema({ maxLimit: MAX_PLAYLISTS_PER_PROFILE, defaultLimit: MAX_PLAYLISTS_PER_PROFILE }),
-		response: { ...ROUTE_ERRORS.AUTH, 200: PlaylistPageSchema },
+		response: { 400: "error.response", ...ROUTE_ERRORS.AUTH, 200: PlaylistPageSchema },
 		detail: {
 			operationId: "listMePlaylists",
 			summary: "One page of the active profile's playlists, oldest first",
@@ -154,7 +154,7 @@ export const playlistsRoutes = new Elysia({ prefix: "/me/playlists", tags: ["Pla
 	})
 	.get("/:playlistId", async ({ params, profile }) => await playlistsService.get(requireProfileId(profile), params.playlistId), {
 		params: idParams("playlistId"),
-		response: { ...ROUTE_ERRORS.NOT_FOUND, 200: PlaylistSchema },
+		response: { 400: "error.response", ...ROUTE_ERRORS.NOT_FOUND, 200: PlaylistSchema },
 		detail: {
 			operationId: "getMePlaylist",
 			summary: "Read one playlist",
@@ -188,7 +188,7 @@ export const playlistsRoutes = new Elysia({ prefix: "/me/playlists", tags: ["Pla
 		{
 			rateLimit: routeLimit("playlist-delete", 30),
 			params: idParams("playlistId"),
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
+			response: { 400: "error.response", ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
 			detail: {
 				operationId: "deleteMePlaylist",
 				summary: "Delete one of the active profile's playlists",
@@ -202,7 +202,7 @@ export const playlistsRoutes = new Elysia({ prefix: "/me/playlists", tags: ["Pla
 		{
 			params: idParams("playlistId"),
 			query: PlaylistItemsQuerySchema,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: projectedResponseSchema(PlaylistItemsResponseSchema) },
+			response: { 400: "error.response", ...ROUTE_ERRORS.NOT_FOUND, 200: projectedResponseSchema(PlaylistItemsResponseSchema) },
 			detail: {
 				operationId: "listMePlaylistItems",
 				summary: "One page of a playlist's items in playlist order",
@@ -237,7 +237,7 @@ export const playlistsRoutes = new Elysia({ prefix: "/me/playlists", tags: ["Pla
 		{
 			rateLimit: routeLimit("playlist-item-remove", 120),
 			params: idParams("playlistId", "itemId"),
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
+			response: { 400: "error.response", ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
 			detail: {
 				operationId: "deleteMePlaylistItem",
 				summary: "Remove one item from a playlist",

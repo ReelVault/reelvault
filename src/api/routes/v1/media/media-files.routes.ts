@@ -215,7 +215,7 @@ export const mediaFilesRoutes = new Elysia({
 		},
 		{
 			query: MediaFileListQuerySchema,
-			response: { ...ROUTE_ERRORS.AUTH, 200: "media-files.list.schema" },
+			response: { 400: "error.response", ...ROUTE_ERRORS.AUTH, 200: "media-files.list.schema" },
 			// Bursty browse traffic repeats the same page seconds apart; the key already
 			// carries the session and profile, and catalog/media writes flush it.
 			...cached({ maxAge: 10, private: true }),
@@ -275,6 +275,7 @@ export const mediaFilesRoutes = new Elysia({
 			rateLimit: routeLimit("admin-trickplay-generate", 10),
 			params: MediaFileIdParams,
 			response: {
+				400: "error.response",
 				...ROUTE_ERRORS.ADMIN,
 				202: OperationQueuedResponseSchema,
 			},
@@ -306,7 +307,7 @@ export const mediaFilesRoutes = new Elysia({
 			adminOnly: true,
 			rateLimit: routeLimit("admin-trickplay-media-delete", 10),
 			params: MediaFileIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN, 200: TrickplayDeleteResultSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN, 200: TrickplayDeleteResultSchema },
 			detail: {
 				operationId: "deleteMediaFileTrickplay",
 				summary: "Remove the core trickplay previews of one media file",
@@ -323,7 +324,7 @@ export const mediaFilesRoutes = new Elysia({
 		},
 		{
 			params: MediaFileIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: t.Array(PlaybackArtifactSchema) },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: t.Array(PlaybackArtifactSchema) },
 			detail: {
 				operationId: "listMediaFileArtifacts",
 				summary: "List artifacts generated for a media file by core or plugins",
@@ -347,7 +348,7 @@ export const mediaFilesRoutes = new Elysia({
 		},
 		{
 			params: MediaFileArtifactParams,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, ...BinaryResponseSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, ...BinaryResponseSchema },
 			detail: {
 				operationId: "getMediaFileArtifact",
 				summary: "Read an artifact through the server without exposing its storage path",
@@ -364,7 +365,7 @@ export const mediaFilesRoutes = new Elysia({
 		},
 		{
 			params: MediaFileIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: t.Array(MediaChapterSchema, { maxItems: 500 }) },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: t.Array(MediaChapterSchema, { maxItems: 500 }) },
 			detail: {
 				operationId: "listMediaFileChapters",
 				summary: "List the container chapters of a media file in playback order, separate from intro/credits markers",
@@ -381,7 +382,7 @@ export const mediaFilesRoutes = new Elysia({
 		},
 		{
 			params: MediaFileIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: t.Array(MediaMarkerSchema) },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: t.Array(MediaMarkerSchema) },
 			detail: {
 				operationId: "listMediaFileMarkers",
 				summary: "List timeline markers (intro, credits, chapters, recap) for a media file",
@@ -399,7 +400,7 @@ export const mediaFilesRoutes = new Elysia({
 			adminOnly: true,
 			params: MediaFileIdParams,
 			body: SetMediaMarkersSchema,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: t.Array(MediaMarkerSchema) },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: t.Array(MediaMarkerSchema) },
 			detail: {
 				operationId: "createMediaFileMarker",
 				summary: "Set or replace timeline markers for a media file",
@@ -419,7 +420,7 @@ export const mediaFilesRoutes = new Elysia({
 			rateLimit: routeLimit("media-file-markers-clear", 30),
 			adminOnly: true,
 			params: MediaFileIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: {
 				operationId: "deleteMediaFileMarkers",
 				summary: "Delete all timeline markers for a media file",
@@ -475,7 +476,7 @@ export const mediaFilesRoutes = new Elysia({
 			rateLimit: routeLimit("media-file-refresh", 10),
 			adminOnly: true,
 			params: MediaFileIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 202: OperationQueuedResponseSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 202: OperationQueuedResponseSchema },
 			detail: {
 				operationId: "refreshMediaFile",
 				summary: "Refresh technical stream data with ffprobe and metadata from the linked provider",
@@ -498,6 +499,7 @@ export const mediaFilesRoutes = new Elysia({
 				}),
 			),
 			response: {
+				400: "error.response",
 				200: MediaFileScanResultSchema,
 				...ROUTE_ERRORS.ADMIN_NOT_FOUND,
 			},
@@ -520,7 +522,7 @@ export const mediaFilesRoutes = new Elysia({
 			rateLimit: routeLimit("media-file-delete", 10),
 			adminOnly: true,
 			params: MediaFileIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: {
 				operationId: "deleteMediaFile",
 				summary: "Remove a media file record from the database",

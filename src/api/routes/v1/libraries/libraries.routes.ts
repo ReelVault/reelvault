@@ -123,7 +123,7 @@ export const librariesRoutes = new Elysia({
 		},
 		{
 			query: LibraryListQuerySchema,
-			response: { ...ROUTE_ERRORS.AUTH, 200: "libraries.paginated.schema" },
+			response: { 400: "error.response", ...ROUTE_ERRORS.AUTH, 200: "libraries.paginated.schema" },
 			// Home-screen staple; stats/paths already have 60 s server caches, this
 			// trims repeat HTTP work. Library mutations bust it via the short TTL.
 			...cached({ maxAge: 15, private: true }),
@@ -269,7 +269,7 @@ export const librariesRoutes = new Elysia({
 			adminOnly: true,
 			rateLimit: routeLimit("library-scan-cancel", 30),
 			params: LibraryIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: LibraryScanCancelResponseSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: LibraryScanCancelResponseSchema },
 			detail: {
 				operationId: "deleteLibraryScan",
 				summary: "Cancel the queued and running scans of a library, including its path scans and catch-up passes",
@@ -284,6 +284,7 @@ export const librariesRoutes = new Elysia({
 		rateLimit: routeLimit("library-sidecar-assets", 10),
 		params: LibraryIdParams,
 		response: {
+			400: "error.response",
 			...ROUTE_ERRORS.ADMIN_NOT_FOUND,
 			200: t.Array(t.Object({ path: t.String(), fileName: t.String(), reason: t.String() })),
 		},
@@ -323,7 +324,7 @@ export const librariesRoutes = new Elysia({
 			rateLimit: routeLimit("library-delete", 10),
 			adminOnly: true,
 			params: LibraryIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: {
 				operationId: "deleteLibrary",
 				summary: "Permanently remove a library and its configuration from the system",
@@ -364,7 +365,7 @@ export const librariesRoutes = new Elysia({
 			rateLimit: routeLimit("library-image-remove", 10),
 			adminOnly: true,
 			params: LibraryIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: {
 				operationId: "deleteLibraryImage",
 				summary: "Remove the library image; clients fall back to the library name's initials",
@@ -411,7 +412,7 @@ export const librariesRoutes = new Elysia({
 		{
 			params: LibraryIdParams,
 			query: t.Object({ v: t.Optional(t.String({ maxLength: 64 })) }),
-			response: { ...BinaryNotModifiedSchema, ...ROUTE_ERRORS.NOT_FOUND },
+			response: { 400: "error.response", ...BinaryNotModifiedSchema, ...ROUTE_ERRORS.NOT_FOUND },
 			detail: {
 				operationId: "getLibraryIcon",
 				summary: "Read a library icon",
@@ -432,7 +433,7 @@ export const librariesRoutes = new Elysia({
 			rateLimit: routeLimit("library-icon-remove", 10),
 			adminOnly: true,
 			params: LibraryIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: {
 				operationId: "deleteLibraryIcon",
 				summary: "Remove the uploaded icon; the library falls back to the default icon of its type",
@@ -448,7 +449,7 @@ export const librariesRoutes = new Elysia({
 			adminOnly: true,
 			rateLimit: routeLimit("library-scan", 30),
 			params: LibraryIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 202: OperationQueuedResponseSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 202: OperationQueuedResponseSchema },
 			detail: {
 				operationId: "scanLibrary",
 				summary: "Manually trigger a scan of the library's paths",
@@ -465,7 +466,7 @@ export const librariesRoutes = new Elysia({
 			adminOnly: true,
 			rateLimit: routeLimit("library-scan", 30),
 			params: LibraryPathParams,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 202: OperationQueuedResponseSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 202: OperationQueuedResponseSchema },
 			detail: {
 				operationId: "scanLibraryPath",
 				summary: "Manually trigger a scan of one configured library path",

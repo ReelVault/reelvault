@@ -81,7 +81,7 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 	)
 	.get("/", async ({ query, profile }) => await subtitlesService.getAll(query, profile?.id), {
 		query: t.Composite([PaginationSchema, SubtitleFiltersSchema, SubtitleSortingSchema]),
-		response: { ...ROUTE_ERRORS.AUTH, 200: "subtitles.paginated.schema" },
+		response: { 400: "error.response", ...ROUTE_ERRORS.AUTH, 200: "subtitles.paginated.schema" },
 		...cached({ maxAge: 60, private: true }),
 		detail: {
 			operationId: "listSubtitles",
@@ -115,7 +115,7 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 			rateLimit: routeLimit("subtitle-content", 30),
 			params: IdParams,
 			deduplicate: {},
-			response: { ...BinaryNotModifiedSchema, ...ROUTE_ERRORS.NOT_FOUND },
+			response: { 400: "error.response", ...BinaryNotModifiedSchema, ...ROUTE_ERRORS.NOT_FOUND },
 			detail: {
 				operationId: "getSubtitleContent",
 				summary: "Read a downloaded subtitle without exposing its storage path",
@@ -135,7 +135,7 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 		},
 		{
 			params: IdParams,
-			response: { ...ROUTE_ERRORS.FORBIDDEN_NOT_FOUND, 200: "subtitle.schema" },
+			response: { 400: "error.response", ...ROUTE_ERRORS.FORBIDDEN_NOT_FOUND, 200: "subtitle.schema" },
 			...cached({ maxAge: 60, private: true }),
 			detail: {
 				operationId: "getSubtitle",
@@ -180,7 +180,7 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 			rateLimit: routeLimit("subtitle-delete", 30),
 			adminOnly: true,
 			params: IdParams,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: {
 				operationId: "deleteSubtitle",
 				summary: "Permanently remove a subtitle record",

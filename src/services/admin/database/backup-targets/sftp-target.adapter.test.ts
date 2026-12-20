@@ -309,8 +309,41 @@ test("retention reuses the upload's verification instead of downloading the newe
 
 	expect(deleted).toEqual([second, oldest]);
 	const calls = await readCalls(fake.logPath);
-	// Mutation caught: ignoring the hint downloads the newest manifest and its whole copy again.
-	expect(calls.flat().filter((command) => command.startsWith("get "))).toEqual([]);
+	// Manifest ownership reads run for every candidate; the verified database copy is not downloaded again.
+	const gets = calls.flat().filter((command) => command.startsWith("get "));
+	expect(gets.filter((command) => command.includes('.sqlite"'))).toEqual([]);
+	expect(gets.filter((command) => command.includes(".manifest.json"))).toHaveLength(3);
+});
+
+test("retention leaves another instance's copies, legacy manifests and manifestless files untouched", async () => {
+	const backup = await createTestBackup();
+	activeBackups.push(backup);
+	const fake = await installFakeSftp(1);
+	const ownedOld = "reelvault_backup_2026-11-26_00-00-00-000.sqlite";
+	const manifestless = "reelvault_backup_2026-11-27_00-00-00-000.sqlite";
+	const legacy = "reelvault_backup_2026-11-28_00-00-00-000.sqlite";
+	const ownedNew = "reelvault_backup_2026-11-29_00-00-00-000.sqlite";
+	const foreign = "reelvault_backup_2026-11-30_00-00-00-000.sqlite";
+	for (const name of [ownedOld, ownedNew, legacy, foreign]) await copyTestBackup(backup.replication, fake.remoteDir, name);
+	await writeFile(join(fake.remoteDir, manifestless), await readFile(backup.replication.filePath));
+	const rewrite = async (name: string, mutate: (manifest: Record<string, unknown>) => void) => {
+		const manifestPath = join(fake.remoteDir, `${name}.manifest.json`);
+		const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as Record<string, unknown>;
+		mutate(manifest);
+		await writeFile(manifestPath, `${JSON.stringify(manifest, null, "\t")}\n`);
+	};
+	await rewrite(legacy, (manifest) => {
+		Reflect.deleteProperty(manifest, "instanceId");
+	});
+	await rewrite(foreign, (manifest) => {
+		manifest.instanceId = "11111111-2222-4333-8444-555555555555";
+	});
+
+	const deleted = await applySftpRetention(fake.target, new AbortController().signal);
+
+	expect(deleted).toEqual([ownedOld]);
+	const remaining = (await readdir(fake.remoteDir)).filter((name) => name.endsWith(".sqlite")).toSorted();
+	expect(remaining).toEqual([manifestless, legacy, ownedNew, foreign].toSorted());
 });
 
 test("retention still verifies a remote copy newer than the hint", async () => {
@@ -327,5 +360,9 @@ test("retention still verifies a remote copy newer than the hint", async () => {
 	expect(deleted).toEqual([second, oldest]);
 	const calls = await readCalls(fake.logPath);
 	// Mutation caught: trusting the hint unconditionally protects `second` and deletes only `oldest`.
-	expect(calls.flat().filter((command) => command.startsWith("get "))).toHaveLength(2);
+	const gets = calls.flat().filter((command) => command.startsWith("get "));
+	const databaseGets = gets.filter((command) => command.includes('.sqlite"'));
+	expect(databaseGets).toHaveLength(1);
+	expect(databaseGets[0]).toContain(newest);
+	expect(gets.filter((command) => command.includes(".manifest.json"))).toHaveLength(3);
 });

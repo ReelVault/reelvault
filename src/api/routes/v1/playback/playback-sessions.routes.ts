@@ -168,7 +168,7 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 		{
 			params: SessionIdParams,
 			// Binary HLS manifest — handler returns a Response (m3u8 body), not JSON.
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, ...BinaryResponseSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, ...BinaryResponseSchema },
 			detail: {
 				operationId: "getPlaybackSessionPlaylist",
 				summary: "Get the HLS manifest for an active playback session",
@@ -187,7 +187,7 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 		{
 			params: SessionSegmentParams,
 			// Binary HLS segment — handler returns a Response (fMP4 body), not JSON.
-			response: { 401: "error.response", 403: "error.response", 404: "error.response", ...BinaryResponseSchema },
+			response: { 400: "error.response", 401: "error.response", 403: "error.response", 404: "error.response", ...BinaryResponseSchema },
 			detail: {
 				operationId: "getPlaybackSessionSegment",
 				summary: "Get an HLS fMP4 initialization or media segment",
@@ -215,7 +215,7 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 		{
 			rateLimit: routeLimit("playback-cast-url", 30),
 			params: SessionIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 429: "error.response", 200: CastUrlResponseSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 429: "error.response", 200: CastUrlResponseSchema },
 			detail: {
 				operationId: "createPlaybackSessionCastLink",
 				summary: "Mint a time-limited playlist URL that a cast receiver opens without a session cookie",
@@ -240,7 +240,7 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 			params: SessionIdParams,
 			// Server clamps missing/null/non-finite positions into [0, duration].
 			body: t.Object({ position: t.Optional(t.Nullable(t.Number())) }),
-			response: { ...ROUTE_ERRORS.ADMIN_CONFLICT, 200: StreamSeekResponseSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_CONFLICT, 200: StreamSeekResponseSchema },
 			detail: {
 				operationId: "seekPlaybackSession",
 				summary: "Seek the active session to a position; restarts the ffmpeg process when the target is not buffered",
@@ -266,7 +266,7 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 			rateLimit: routeLimit("playback-command", 240),
 			params: SessionIdParams,
 			body: PlaybackCommandSchema,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: PlaybackCommandResponseSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: PlaybackCommandResponseSchema },
 			detail: {
 				operationId: "createPlaybackSessionCommand",
 				summary: "Send a remote playback command (play, pause, seek, stop, setVolume) to an active session",
@@ -319,7 +319,7 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 		},
 		{
 			params: SessionIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: TranscodeProgressResponseSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: TranscodeProgressResponseSchema },
 			detail: {
 				operationId: "getPlaybackSessionTranscodeProgress",
 				summary: "How far the server has gotten transcoding/remuxing the file for this session",
@@ -336,7 +336,7 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 		},
 		{
 			params: SessionIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: PlaybackDiagnosticsWithColorRangeSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: PlaybackDiagnosticsWithColorRangeSchema },
 			detail: {
 				operationId: "getPlaybackSessionDiagnostics",
 				summary: "Buffer and segment diagnostics for the active session",
@@ -355,7 +355,7 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 			rateLimit: routeLimit("playback-heartbeat", 120),
 			params: SessionIdParams,
 			body: HeartbeatBodySchema,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: StreamHeartbeatResponseSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: StreamHeartbeatResponseSchema },
 			detail: {
 				operationId: "heartbeatPlaybackSession",
 				summary: "Keep a playback session alive",
@@ -375,7 +375,7 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 		{
 			rateLimit: routeLimit("playback-session-stop", 60),
 			params: SessionIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: {
 				operationId: "deletePlaybackSession",
 				summary: "Release a playback session without waiting for asynchronous cleanup",
@@ -412,7 +412,7 @@ export const mePlaybackSessionsRoutes = new Elysia({ prefix: "/me/playback-sessi
 		},
 		{
 			query: t.Composite([IncludeQuerySchema]),
-			response: { ...ROUTE_ERRORS.AUTH, 200: MyPlaybackSessionsResponseSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.AUTH, 200: MyPlaybackSessionsResponseSchema },
 			detail: {
 				operationId: "listMePlaybackSessions",
 				summary: "List my playback sessions",

@@ -112,6 +112,37 @@ test("retention keeps the newest verified copy even when an unverified copy outr
 	expect(remaining).toEqual([middle, newest]);
 });
 
+test("retention leaves another instance's copies, legacy manifests and manifestless files untouched", async () => {
+	const backup = await createTestBackup();
+	active.push(backup);
+	const target = await makeTarget(1);
+	const ownedOld = "reelvault_backup_2026-11-26_00-00-00-000.sqlite";
+	const manifestless = "reelvault_backup_2026-11-27_00-00-00-000.sqlite";
+	const legacy = "reelvault_backup_2026-11-28_00-00-00-000.sqlite";
+	const ownedNew = "reelvault_backup_2026-11-29_00-00-00-000.sqlite";
+	const foreign = "reelvault_backup_2026-11-30_00-00-00-000.sqlite";
+	for (const name of [ownedOld, ownedNew, legacy, foreign]) await copyTestBackup(backup.replication, target.dir, name);
+	await writeFile(join(target.dir, manifestless), await readFile(backup.replication.filePath));
+	const rewrite = async (name: string, mutate: (manifest: Record<string, unknown>) => void) => {
+		const manifestPath = join(target.dir, backupManifestName(name));
+		const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as Record<string, unknown>;
+		mutate(manifest);
+		await writeFile(manifestPath, `${JSON.stringify(manifest, null, "\t")}\n`);
+	};
+	await rewrite(legacy, (manifest) => {
+		Reflect.deleteProperty(manifest, "instanceId");
+	});
+	await rewrite(foreign, (manifest) => {
+		manifest.instanceId = "11111111-2222-4333-8444-555555555555";
+	});
+
+	const deleted = await applyLocalRetention(target);
+	const remaining = (await readdir(target.dir)).filter((name) => name.endsWith(".sqlite")).toSorted();
+
+	expect(deleted).toEqual([ownedOld]);
+	expect(remaining).toEqual([manifestless, legacy, ownedNew, foreign].toSorted());
+});
+
 test("retention removes abandoned copy temps older than a day and keeps fresh ones", async () => {
 	const backup = await createTestBackup();
 	active.push(backup);

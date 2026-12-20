@@ -44,7 +44,7 @@ export const adminCurationRoutes = adminShell()
 	.get("/curation/findings", async ({ query }) => await listFindings(query), {
 		rateLimit: routeLimit("admin-curation-findings", 120),
 		query: CurationFindingsQuerySchema,
-		response: { ...ROUTE_ERRORS.ADMIN, 200: PageResponseSchema(CurationFindingSchema) },
+		response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN, 200: PageResponseSchema(CurationFindingSchema) },
 		detail: {
 			operationId: "listAdminCurationFindings",
 			summary: "List curation findings",
@@ -109,7 +109,7 @@ export const adminCurationRoutes = adminShell()
 	.get("/curation/findings/candidates", async ({ query }) => await getFindingCandidates(query.libraryId, query.filePath), {
 		rateLimit: routeLimit("admin-curation-candidates", 20),
 		query: CurationCandidatesQuerySchema,
-		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: CurationCandidatesResponseSchema },
+		response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: CurationCandidatesResponseSchema },
 		detail: {
 			operationId: "listAdminCurationFindingsCandidates",
 			summary: "Search the metadata providers for the title parsed from a scan finding's file name",

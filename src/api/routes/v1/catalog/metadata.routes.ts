@@ -190,7 +190,7 @@ export const metadataRoutes = new Elysia({
 	.guard({ auth: true, profileUnlessOpenAccount: true })
 	.get("/", async ({ query, user, profile, apiKey }) => await listMetadata(query, user, profile, apiKey?.scope), {
 		query: MetadataListQuerySchema,
-		response: { ...ROUTE_ERRORS.AUTH, 200: "metadata.list.schema" },
+		response: { 400: "error.response", ...ROUTE_ERRORS.AUTH, 200: "metadata.list.schema" },
 		...cached({ maxAge: 60, private: true }),
 		detail: {
 			operationId: "listMetadata",
@@ -236,7 +236,7 @@ export const metadataRoutes = new Elysia({
 		async ({ params, profile }) => await metadataService.getImageOptions(params.metadataId, profile?.id),
 		{
 			params: MetadataIdParams,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: t.Array(MetadataImageOptionSchema) },
+			response: { 400: "error.response", ...ROUTE_ERRORS.NOT_FOUND, 200: t.Array(MetadataImageOptionSchema) },
 			...cached({ maxAge: 300, private: true }),
 			detail: {
 				operationId: "getMetadataImageCandidates",
@@ -351,7 +351,7 @@ export const metadataRoutes = new Elysia({
 		{
 			params: MetadataIdParams,
 			query: MetadataByIdQuerySchema,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "metadata.by-id.schema" },
+			response: { 400: "error.response", ...ROUTE_ERRORS.NOT_FOUND, 200: "metadata.by-id.schema" },
 			...cached({ maxAge: 120, private: true }),
 			detail: {
 				operationId: "getMetadata",
@@ -457,7 +457,7 @@ export const metadataRoutes = new Elysia({
 			rateLimit: routeLimit("metadata-delete", 10),
 			adminOnly: true,
 			params: MetadataIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: {
 				operationId: "deleteMetadata",
 				summary: "Permanently remove a metadata entry from the system",
@@ -524,7 +524,7 @@ export const metadataRoutes = new Elysia({
 		{
 			params: MetadataIdParams,
 			query: t.Composite([PaginationSchema, FieldsSchema, MetadataImageTypesQuerySchema, IncludeQuerySchema]),
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "metadata.similar.schema" },
+			response: { 400: "error.response", ...ROUTE_ERRORS.NOT_FOUND, 200: "metadata.similar.schema" },
 			...cached({ maxAge: 60, private: true }),
 			detail: {
 				operationId: "getMetadataSimilar",

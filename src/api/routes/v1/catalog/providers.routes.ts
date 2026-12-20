@@ -39,7 +39,7 @@ export const providersRoutes = new Elysia({
 				priority: t.Optional(t.Integer({ minimum: 0, maximum: 10000 })),
 				enabled: t.Optional(t.Boolean()),
 			}),
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: MetadataProviderConfigurationSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: MetadataProviderConfigurationSchema },
 			detail: {
 				operationId: "updateProvider",
 				summary: "Update metadata provider priority or enabled state",

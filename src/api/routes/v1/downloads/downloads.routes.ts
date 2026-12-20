@@ -88,7 +88,7 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 		},
 		{
 			query: t.Composite([DownloadsListQuerySchema, FieldsSchema, IncludeQuerySchema]),
-			response: { ...ROUTE_ERRORS.AUTH, 200: DownloadsListPageSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.AUTH, 200: DownloadsListPageSchema },
 			detail: {
 				operationId: "listMeDownloads",
 				summary: "List the calling profile's downloads",
@@ -224,7 +224,7 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 			await downloadsService.smartDownloadPlan(requireProfileId(profile), { metadataId: query.metadataId, limit: query.count }),
 		{
 			query: DownloadPlanQuerySchema,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: SmartDownloadPlanSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.NOT_FOUND, 200: SmartDownloadPlanSchema },
 			detail: {
 				operationId: "getMeDownloadPlan",
 				summary: "Plan the next-episodes download",
@@ -250,7 +250,7 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 		{
 			params: JobIdParams,
 			query: t.Composite([FieldsSchema, IncludeQuerySchema]),
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: projectedResponseSchema(DownloadsListItemSchema) },
+			response: { 400: "error.response", ...ROUTE_ERRORS.NOT_FOUND, 200: projectedResponseSchema(DownloadsListItemSchema) },
 			detail: {
 				operationId: "getMeDownload",
 				summary: "Read one download",
@@ -270,7 +270,7 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 			rateLimit: routeLimit("downloads-pin", 30),
 			params: JobIdParams,
 			body: PinDownloadBodySchema,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: PinDownloadResultSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.NOT_FOUND, 200: PinDownloadResultSchema },
 			detail: {
 				operationId: "putMeDownloadPin",
 				summary: "Pin or unpin one of the calling profile's downloads; pinned downloads survive the watched sweep",
@@ -296,7 +296,7 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 		},
 		{
 			params: JobIdParams,
-			response: { ...ROUTE_ERRORS.FORBIDDEN_NOT_FOUND, ...BinaryResponseSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.FORBIDDEN_NOT_FOUND, ...BinaryResponseSchema },
 			detail: {
 				operationId: "getMeDownloadFile",
 				summary: "Download the finished MP4 file (completed jobs only)",
@@ -307,7 +307,7 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 	.post("/:jobId/cancel", async ({ params, profile }) => await downloadsService.cancelForProfile(params.jobId, requireProfileId(profile)), {
 		rateLimit: routeLimit("downloads-cancel", 30),
 		params: JobIdParams,
-		response: { ...ROUTE_ERRORS.AUTH, 404: "error.response", 409: "error.response", 200: SuccessResponseSchema },
+		response: { 400: "error.response", ...ROUTE_ERRORS.AUTH, 404: "error.response", 409: "error.response", 200: SuccessResponseSchema },
 		detail: {
 			operationId: "cancelMeDownload",
 			summary: "Cancel a pending or running download; its partial file is removed",
@@ -325,7 +325,7 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 		{
 			rateLimit: routeLimit("downloads-retry", 10),
 			params: JobIdParams,
-			response: { ...ROUTE_ERRORS.FORBIDDEN_CONFLICT, 200: DownloadJobSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.FORBIDDEN_CONFLICT, 200: DownloadJobSchema },
 			detail: {
 				operationId: "retryMeDownload",
 				summary: "Queue a new download of the same file and quality after a failed or cancelled one",
@@ -344,7 +344,7 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 		{
 			rateLimit: routeLimit("downloads-delete", 30),
 			params: JobIdParams,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
+			response: { 400: "error.response", ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
 			detail: {
 				operationId: "deleteMeDownload",
 				summary: "Delete a download (and its file) owned by the calling profile",

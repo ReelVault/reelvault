@@ -2,6 +2,7 @@ import type { AdminDatabaseBackup } from "@reelvault/sdk/common";
 import { env } from "@/config/env.config";
 import { SERVER_VERSION } from "@/config/version.constants";
 import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
+import { loadOrCreateInstanceId } from "@/system/discovery.service";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { constantTimeEquals, secretFingerprint } from "@/utils/crypto/crypto.utils";
 import { fileExists, statWithTimeout, writeFileAtomic } from "@/utils/filesystem/file.utils";
@@ -51,6 +52,8 @@ export interface BackupManifest {
 	schemaVersion: string | null;
 	/** Tag of the BETTER_AUTH_SECRET that sealed this database's stored secrets; absent on older manifests. */
 	secretFingerprint?: string | undefined;
+	/** Data-directory identity of the server that wrote this manifest; target retention only prunes its own copies. */
+	instanceId?: string | undefined;
 }
 
 export type BackupManifestStatus = "valid" | "legacy" | "invalid";
@@ -79,7 +82,7 @@ function invalid(reason: BackupManifestReason): BackupManifestInspection {
 	return { status: "invalid", reason };
 }
 
-function isBackupManifest(value: unknown): value is BackupManifest {
+export function isBackupManifest(value: unknown): value is BackupManifest {
 	if (!isRecord(value)) return false;
 
 	return (
@@ -94,8 +97,18 @@ function isBackupManifest(value: unknown): value is BackupManifest {
 		Array.isArray(value.migrationTags) &&
 		value.migrationTags.every(isNonEmptyString) &&
 		(value.schemaVersion === null || isNonEmptyString(value.schemaVersion)) &&
-		(value.secretFingerprint === undefined || isNonEmptyString(value.secretFingerprint))
+		(value.secretFingerprint === undefined || isNonEmptyString(value.secretFingerprint)) &&
+		(value.instanceId === undefined || isNonEmptyString(value.instanceId))
 	);
+}
+
+let instanceIdPromise: Promise<string> | undefined;
+
+/** The stable data-directory identity recorded in new manifests and used to scope target retention. */
+export async function backupInstanceId(): Promise<string> {
+	instanceIdPromise ??= loadOrCreateInstanceId(env.ROOT_DIR);
+
+	return await instanceIdPromise;
 }
 
 /**
@@ -116,7 +129,7 @@ export async function writeBackupManifest(
 		const { tags, applied } = databaseMaintenanceRepository.getMigrationStatus();
 		migrationTags = tags.slice(0, applied);
 	}
-	const { sha256, sizeBytes } = await hashBackupFile(backupPath);
+	const [{ sha256, sizeBytes }, instanceId] = await Promise.all([hashBackupFile(backupPath), backupInstanceId()]);
 
 	const manifest: BackupManifest = {
 		formatVersion: BACKUP_MANIFEST_FORMAT_VERSION,
@@ -126,6 +139,7 @@ export async function writeBackupManifest(
 		serverVersion: SERVER_VERSION,
 		migrationTags,
 		schemaVersion: migrationTags.at(-1) ?? null,
+		instanceId,
 		// Lets a later restore tell whether this backup's stored secrets can still be decrypted.
 		...(options.includeSecretFingerprint === false ? {} : { secretFingerprint: secretFingerprint(env.BETTER_AUTH_SECRET) }),
 	};
@@ -201,6 +215,7 @@ export async function verifyWrittenBackupManifest(backupPath: string, expectedMa
 	if (!sameStringArray(parsed.migrationTags, expectedManifest.migrationTags)) return invalid("migration_tags_mismatch");
 	if (parsed.schemaVersion !== expectedManifest.schemaVersion) return invalid("migration_tags_mismatch");
 	if (parsed.secretFingerprint !== expectedManifest.secretFingerprint) return invalid("malformed_manifest");
+	if (parsed.instanceId !== expectedManifest.instanceId) return invalid("malformed_manifest");
 	if (
 		parsed.formatVersion !== expectedManifest.formatVersion ||
 		parsed.createdAt !== expectedManifest.createdAt ||

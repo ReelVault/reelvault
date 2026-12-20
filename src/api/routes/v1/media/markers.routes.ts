@@ -31,7 +31,7 @@ export const markersRoutes = new Elysia({
 			adminOnly: true,
 			query: MediaMarkerFiltersSchema,
 			// Attachment download: the handler returns a Response, not JSON.
-			response: { ...ROUTE_ERRORS.ADMIN, ...BinaryResponseSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN, ...BinaryResponseSchema },
 			detail: {
 				operationId: "getMarkersExport",
 				summary: "Download timeline markers as NDJSON",
@@ -50,7 +50,7 @@ export const markersRoutes = new Elysia({
 			adminOnly: true,
 			// Sent as text/plain; a larger file than this is refused by the schema.
 			body: t.String({ maxLength: MARKER_IMPORT_MAX_BYTES }),
-			response: { ...ROUTE_ERRORS.ADMIN, 200: MarkerImportResultSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN, 200: MarkerImportResultSchema },
 			detail: {
 				operationId: "importMarkers",
 				summary: "Replace the timeline markers of every media file named in an NDJSON body (text/plain)",
@@ -67,7 +67,7 @@ export const markersRoutes = new Elysia({
 		{
 			adminOnly: true,
 			query: MediaMarkerListQuerySchema,
-			response: { ...ROUTE_ERRORS.ADMIN, 200: PageResponseSchema(MediaMarkerSchema) },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN, 200: PageResponseSchema(MediaMarkerSchema) },
 			detail: {
 				operationId: "listMarkers",
 				summary: "List timeline markers across all media files (admin)",

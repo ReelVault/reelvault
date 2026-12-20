@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { backupInstanceId } from "@/services/admin/database/backup-manifest.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createTestBackup, type TestBackup } from "../../../../../tests/helpers/backup-targets.fixture";
 import { stubMethod } from "../../../../../tests/helpers/method-stub.helper";
@@ -326,12 +327,28 @@ test("tests connectivity with a signed list request", async () => {
 	expect(calls[0]?.headers.get("authorization")).toContain("AWS4-HMAC-SHA256 Credential=test-key/");
 });
 
+async function storedManifest(sha256: string, sizeBytes: number, options: { instanceId?: string | null } = {}): Promise<string> {
+	const instanceId = options.instanceId === undefined ? await backupInstanceId() : options.instanceId;
+	const manifest: Record<string, unknown> = {
+		formatVersion: 1,
+		sha256,
+		sizeBytes,
+		createdAt: "2026-11-29T00:00:00.000Z",
+		serverVersion: "test-version",
+		migrationTags: [],
+		schemaVersion: null,
+	};
+	if (instanceId !== null) manifest.instanceId = instanceId;
+
+	return JSON.stringify(manifest);
+}
+
 test("lists and deletes old objects but never the newest verified copy", async () => {
 	const days = ["2026-11-27", "2026-11-28", "2026-11-29"];
 	for (const day of days) {
 		const bytes = new TextEncoder().encode(`backup ${day}`);
 		const sha256 = createHash("sha256").update(bytes).digest("hex");
-		const manifest = JSON.stringify({ sha256: day === "2026-11-29" ? "0".repeat(64) : sha256, sizeBytes: bytes.byteLength });
+		const manifest = await storedManifest(day === "2026-11-29" ? "0".repeat(64) : sha256, bytes.byteLength);
 		objects.set(`backups/reelvault_backup_${day}_00-00-00-000.sqlite`, bytes);
 		objects.set(`backups/reelvault_backup_${day}_00-00-00-000.sqlite.manifest.json`, new TextEncoder().encode(manifest));
 	}
@@ -354,7 +371,7 @@ test("applies retention only after following every listing page", async () => {
 		objects.set(`backups/reelvault_backup_${day}_00-00-00-000.sqlite`, bytes);
 		objects.set(
 			`backups/reelvault_backup_${day}_00-00-00-000.sqlite.manifest.json`,
-			new TextEncoder().encode(JSON.stringify({ sha256, sizeBytes: bytes.byteLength })),
+			new TextEncoder().encode(await storedManifest(sha256, bytes.byteLength)),
 		);
 	}
 
@@ -363,6 +380,39 @@ test("applies retention only after following every listing page", async () => {
 	expect(deleted).toEqual(["reelvault_backup_2026-11-28_00-00-00-000.sqlite", "reelvault_backup_2026-11-27_00-00-00-000.sqlite"]);
 	expect(objects.has("backups/reelvault_backup_2026-11-29_00-00-00-000.sqlite")).toBe(true);
 	expect(objects.has("backups/reelvault_backup_2026-11-27_00-00-00-000.sqlite")).toBe(false);
+});
+
+test("retention leaves another instance's copies, legacy manifests and manifestless objects untouched", async () => {
+	const names = {
+		ownedOld: "reelvault_backup_2026-11-26_00-00-00-000.sqlite",
+		manifestless: "reelvault_backup_2026-11-27_00-00-00-000.sqlite",
+		legacy: "reelvault_backup_2026-11-28_00-00-00-000.sqlite",
+		ownedNew: "reelvault_backup_2026-11-29_00-00-00-000.sqlite",
+		foreign: "reelvault_backup_2026-11-30_00-00-00-000.sqlite",
+	};
+	for (const name of Object.values(names)) {
+		const bytes = new TextEncoder().encode(name);
+		objects.set(`backups/${name}`, bytes);
+	}
+	const manifestFor = async (name: string, options: { instanceId?: string | null } = {}) => {
+		const bytes = objects.get(`backups/${name}`) ?? new Uint8Array();
+		return new TextEncoder().encode(await storedManifest(createHash("sha256").update(bytes).digest("hex"), bytes.byteLength, options));
+	};
+	objects.set(`backups/${names.ownedOld}.manifest.json`, await manifestFor(names.ownedOld));
+	objects.set(`backups/${names.ownedNew}.manifest.json`, await manifestFor(names.ownedNew));
+	objects.set(`backups/${names.legacy}.manifest.json`, await manifestFor(names.legacy, { instanceId: null }));
+	objects.set(
+		`backups/${names.foreign}.manifest.json`,
+		await manifestFor(names.foreign, { instanceId: "11111111-2222-4333-8444-555555555555" }),
+	);
+
+	const deleted = await applyS3Retention(target(1), new AbortController().signal);
+
+	expect(deleted).toEqual([names.ownedOld]);
+	for (const name of [names.ownedNew, names.manifestless, names.legacy, names.foreign]) {
+		expect(objects.has(`backups/${name}`)).toBe(true);
+	}
+	expect(objects.has(`backups/${names.ownedOld}`)).toBe(false);
 });
 
 test("deletes nothing when a listing page exceeds the size cap", async () => {
@@ -397,9 +447,11 @@ test("retention reuses the upload's verification instead of downloading the newe
 	const deleted = await applyS3Retention(s3, new AbortController().signal, backup.replication.fileName);
 
 	expect(deleted).toEqual([]);
-	// Mutation caught: ignoring the hint adds a HEAD and a GET of the database object plus a GET of its manifest.
-	expect(calls.map((call) => call.method)).toEqual(["GET"]);
+	// The listing and the manifest ownership read run; the verified database object is not downloaded again.
+	expect(calls.map((call) => call.method)).toEqual(["GET", "GET"]);
 	expect(calls[0]?.url).toContain("list-type=2");
+	expect(calls[1]?.url).toContain(backup.replication.fileName);
+	expect(calls.filter((call) => call.url.endsWith(`/${backup.replication.fileName}`))).toEqual([]);
 });
 
 test("retention still verifies the newest object when the hint names an older one", async () => {
@@ -408,16 +460,11 @@ test("retention still verifies the newest object when the hint names an older on
 	const newestBytes = new TextEncoder().encode("newest backup");
 	const olderBytes = new TextEncoder().encode("older backup");
 	objects.set(`backups/${newest}`, newestBytes);
-	objects.set(
-		`backups/${newest}.manifest.json`,
-		new TextEncoder().encode(JSON.stringify({ sha256: "0".repeat(64), sizeBytes: newestBytes.byteLength })),
-	);
+	objects.set(`backups/${newest}.manifest.json`, new TextEncoder().encode(await storedManifest("0".repeat(64), newestBytes.byteLength)));
 	objects.set(`backups/${older}`, olderBytes);
 	objects.set(
 		`backups/${older}.manifest.json`,
-		new TextEncoder().encode(
-			JSON.stringify({ sha256: createHash("sha256").update(olderBytes).digest("hex"), sizeBytes: olderBytes.byteLength }),
-		),
+		new TextEncoder().encode(await storedManifest(createHash("sha256").update(olderBytes).digest("hex"), olderBytes.byteLength)),
 	);
 
 	const deleted = await applyS3Retention(target(1), new AbortController().signal, older);

@@ -4,12 +4,17 @@ import { join } from "node:path";
 import { withoutSecretEnv } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
 import { hashBackupFile } from "@/services/admin/database/backup-file-hash.utils";
-import { backupManifestPath, inspectBackupManifest } from "@/services/admin/database/backup-manifest.utils";
+import {
+	type BackupManifest,
+	backupInstanceId,
+	backupManifestPath,
+	inspectBackupManifest,
+	isBackupManifest,
+} from "@/services/admin/database/backup-manifest.utils";
 import { timeoutSignal } from "@/utils/async/cancellation.utils";
 import { constantTimeEquals } from "@/utils/crypto/crypto.utils";
 import { withTempPath } from "@/utils/filesystem/file.utils";
 import { safeParseJson } from "@/utils/text/json.utils";
-import { isFiniteNumber, isNonEmptyString, isRecord } from "@/utils/types/type.utils";
 import type { BackupReplication, SftpBackupTarget } from "./backup-targets.types";
 import {
 	BACKUP_FILE_PATTERN,
@@ -197,7 +202,8 @@ async function downloadRemoteManifest(
 	target: SftpBackupTarget,
 	name: string,
 	signal: AbortSignal,
-): Promise<{ sha256: string; sizeBytes: number } | null> {
+	instanceId: string,
+): Promise<BackupManifest | null> {
 	const remoteManifest = joinRemoteDir(target.remoteDir, backupManifestName(name));
 
 	return await withTempPath(join(serverConfig.paths.backups, `.rv-sftp-${name}.manifest`), ".tmp", async (tempPath) => {
@@ -211,19 +217,19 @@ async function downloadRemoteManifest(
 			.text()
 			.catch(() => null);
 		const manifest = safeParseJson(raw);
-		if (!(isRecord(manifest) && isNonEmptyString(manifest.sha256) && isFiniteNumber(manifest.sizeBytes) && manifest.sizeBytes >= 0)) {
-			return null;
-		}
+		if (!isBackupManifest(manifest) || manifest.instanceId !== instanceId) return null;
 
-		return { sha256: manifest.sha256, sizeBytes: manifest.sizeBytes };
+		return manifest;
 	});
 }
 
 /** A remote copy counts as verified only when its downloaded bytes hash to the sha256 in its downloaded manifest. */
-async function isVerifiedRemoteCopy(target: SftpBackupTarget, name: string, signal: AbortSignal): Promise<boolean> {
-	const manifest = await downloadRemoteManifest(target, name, signal);
-	if (!manifest) return false;
-
+async function isVerifiedRemoteCopy(
+	target: SftpBackupTarget,
+	name: string,
+	signal: AbortSignal,
+	manifest: BackupManifest,
+): Promise<boolean> {
 	const remote = joinRemoteDir(target.remoteDir, name);
 
 	return await withTempPath(join(serverConfig.paths.backups, `.rv-sftp-${name}`), ".tmp", async (tempPath) => {
@@ -241,9 +247,15 @@ async function isVerifiedRemoteCopy(target: SftpBackupTarget, name: string, sign
 	});
 }
 
-async function findNewestVerifiedRemote(target: SftpBackupTarget, names: readonly string[], signal: AbortSignal): Promise<string | null> {
+async function findNewestVerifiedRemote(
+	target: SftpBackupTarget,
+	owned: ReadonlyMap<string, BackupManifest>,
+	names: readonly string[],
+	signal: AbortSignal,
+): Promise<string | null> {
 	for (const name of names) {
-		if (await isVerifiedRemoteCopy(target, name, signal)) return name;
+		const manifest = owned.get(name);
+		if (manifest && (await isVerifiedRemoteCopy(target, name, signal, manifest))) return name;
 	}
 
 	return null;
@@ -265,13 +277,20 @@ export async function applySftpRetention(
 		.filter((name) => BACKUP_FILE_PATTERN.test(name))
 		.toSorted()
 		.toReversed();
-	// Only copies paired with their manifest are managed by retention: a manifestless
-	// copy is legacy or partial and is never counted or deleted, and every deletion
-	// then has both files present.
-	const withManifest = names.filter((name) => entries.includes(backupManifestName(name)));
-	const hinted = newestVerifiedHint(withManifest, verifiedFileName);
-	const newestVerified = hinted ?? (await findNewestVerifiedRemote(target, withManifest, signal));
-	const toDelete = selectBackupsToDelete(withManifest, target.retentionCount, newestVerified);
+	// Only copies paired with a valid manifest written by this server's data directory are
+	// managed by retention: manifestless, legacy and foreign copies are never counted or deleted,
+	// and every deletion then has both files present.
+	const instanceId = await backupInstanceId();
+	const owned = new Map<string, BackupManifest>();
+	for (const name of names) {
+		if (!entries.includes(backupManifestName(name))) continue;
+		const manifest = await downloadRemoteManifest(target, name, signal, instanceId);
+		if (manifest) owned.set(name, manifest);
+	}
+	const ownedNames = [...owned.keys()];
+	const hinted = newestVerifiedHint(ownedNames, verifiedFileName);
+	const newestVerified = hinted ?? (await findNewestVerifiedRemote(target, owned, ownedNames, signal));
+	const toDelete = selectBackupsToDelete(ownedNames, target.retentionCount, newestVerified);
 	if (toDelete.length === 0) return toDelete;
 
 	const commands: string[] = [];

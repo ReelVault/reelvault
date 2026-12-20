@@ -42,7 +42,7 @@ export const adminRegistrationInvitesRoutes = adminShell()
 		{
 			params: IdParams,
 			rateLimit: routeLimit("admin-registration-invites-delete", 30),
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: {
 				operationId: "revokeRegistrationInvite",
 				summary: "Withdraw a registration invite",

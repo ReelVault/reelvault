@@ -22,7 +22,7 @@ export const meWatchStateRoutes = new Elysia({ prefix: "/me", tags: ["My Profile
 		{
 			rateLimit: routeLimit("watch-state-bulk", 30),
 			body: WatchStateBulkIdsSchema,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: WatchStateBulkResultSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.NOT_FOUND, 200: WatchStateBulkResultSchema },
 			detail: {
 				operationId: "bulkCreateMeWatchedHistory",
 				summary: "Mark media files watched",
@@ -41,7 +41,7 @@ export const meWatchStateRoutes = new Elysia({ prefix: "/me", tags: ["My Profile
 		{
 			rateLimit: routeLimit("watch-state-bulk-delete", 30),
 			body: WatchStateBulkIdsSchema,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: WatchStateBulkResultSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.NOT_FOUND, 200: WatchStateBulkResultSchema },
 			detail: {
 				operationId: "bulkDeleteMeWatchedHistory",
 				summary: "Mark media files unwatched",

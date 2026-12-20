@@ -20,7 +20,7 @@ export const meTitleHistoryRoutes = new Elysia({ prefix: "/me/title-history", ta
 		{
 			params: MetadataIdParams,
 			query: TitleHistoryQuerySchema,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: TitleHistoryResponseSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.NOT_FOUND, 200: TitleHistoryResponseSchema },
 			detail: {
 				operationId: "getTitleHistory",
 				summary: "List a title's viewings",

@@ -294,7 +294,7 @@ export function createCatalogResourceRoutes<TFilters extends TSchema, TSorting e
 			},
 			{
 				query: listIncludeQuery ?? cursorListQuerySchema({ filters: options.filters, sorting: options.sorting }),
-				response: { ...(listIncludes ? ROUTE_ERRORS.VALIDATED : ROUTE_ERRORS.AUTH), 200: paginatedModel },
+				response: { ...ROUTE_ERRORS.VALIDATED, 200: paginatedModel },
 				...cached({ maxAge: options.cacheMaxAge.list, private: true }),
 				detail: { operationId: options.operationIds.list, summary: options.summaries.list, description: options.descriptions.list },
 			},
@@ -322,7 +322,7 @@ export function createCatalogResourceRoutes<TFilters extends TSchema, TSorting e
 			{
 				params: options.params,
 				query: detailIncludeQuery ?? "fields.schema",
-				response: { ...(detailIncludes ? ROUTE_ERRORS.VALIDATED_NOT_FOUND : ROUTE_ERRORS.NOT_FOUND), 200: detailModel },
+				response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: detailModel },
 				...cached({ maxAge: options.cacheMaxAge.detail, private: true }),
 				detail: { operationId: options.operationIds.detail, summary: options.summaries.detail, description: options.descriptions.detail },
 			},

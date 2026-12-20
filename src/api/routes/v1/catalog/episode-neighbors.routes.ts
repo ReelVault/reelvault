@@ -19,7 +19,7 @@ export const episodeNeighborsRoutes = new Elysia({ prefix: "/episodes", tags: ["
 		{
 			rateLimit: routeLimit("episode-neighbors", 30),
 			params: EpisodeIdParams,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: EpisodeNeighborsResponseSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.NOT_FOUND, 200: EpisodeNeighborsResponseSchema },
 			detail: {
 				operationId: "getEpisodeNeighbors",
 				summary: "Get an episode's neighbors",

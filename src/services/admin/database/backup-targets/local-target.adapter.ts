@@ -1,7 +1,12 @@
 import { copyFile, mkdir, readdir, rename, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { hashBackupFile } from "@/services/admin/database/backup-file-hash.utils";
-import { backupManifestPath, inspectBackupManifest } from "@/services/admin/database/backup-manifest.utils";
+import {
+	backupInstanceId,
+	backupManifestPath,
+	inspectBackupManifest,
+	readBackupManifestSummary,
+} from "@/services/admin/database/backup-manifest.utils";
 import { constantTimeEquals } from "@/utils/crypto/crypto.utils";
 import { DomainError, isMissingFile } from "@/utils/errors/domain.errors";
 import { getFileLinkStats, restrictToOwnerSync, statWithTimeout, withTempPath } from "@/utils/filesystem/file.utils";
@@ -148,11 +153,19 @@ async function sweepAbandonedCopies(dir: string, entries: readonly string[]): Pr
  */
 export async function applyLocalRetention(target: LocalBackupTarget, verifiedFileName: string | null = null): Promise<string[]> {
 	const entries = await readdir(target.dir).catch(() => [] as string[]);
-	await sweepAbandonedCopies(target.dir, entries);
-	const names = entries
-		.filter((name) => BACKUP_FILE_PATTERN.test(name))
+	const [, instanceId] = await Promise.all([sweepAbandonedCopies(target.dir, entries), backupInstanceId()]);
+	const names: string[] = [];
+	for (const name of entries
+		.filter((entry) => BACKUP_FILE_PATTERN.test(entry))
 		.toSorted()
-		.toReversed();
+		.toReversed()) {
+		try {
+			const inspection = await readBackupManifestSummary(join(target.dir, name));
+			if (inspection.status === "valid" && inspection.manifest?.instanceId === instanceId) names.push(name);
+		} catch (error) {
+			if (!isMissingFile(error)) throw error;
+		}
+	}
 	const hinted = newestVerifiedHint(names, verifiedFileName);
 	const newestVerified = hinted ?? (await findNewestVerified(target.dir, names));
 	const toDelete = selectBackupsToDelete(names, target.retentionCount, newestVerified);

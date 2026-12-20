@@ -77,7 +77,7 @@ export const adminSidecarsRoutes = adminShell()
 	.get("/sidecars/orphans", async ({ query }) => await orphanSidecarsService.list(query), {
 		rateLimit: routeLimit("admin-sidecars-list", 120),
 		query: OrphanSidecarsQuerySchema,
-		response: { ...ROUTE_ERRORS.ADMIN, 200: PageResponseSchema(projectedResponseSchema(OrphanSidecarSchema)) },
+		response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN, 200: PageResponseSchema(projectedResponseSchema(OrphanSidecarSchema)) },
 		detail: {
 			operationId: "listAdminSidecarsOrphans",
 			summary: "List orphan sidecars in library folders",
@@ -95,7 +95,7 @@ export const adminSidecarsRoutes = adminShell()
 		{
 			rateLimit: routeLimit("admin-sidecars-export", 10),
 			query: t.Composite([OrphanSidecarsQuerySchema, t.Object({ format: t.Optional(t.Literal("json")) })]),
-			response: { ...ROUTE_ERRORS.ADMIN, ...BinaryResponseSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN, ...BinaryResponseSchema },
 			detail: {
 				operationId: "getAdminSidecarsOrphansExport",
 				summary: "Download orphan sidecars as JSON",

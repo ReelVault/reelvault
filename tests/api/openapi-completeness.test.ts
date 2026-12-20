@@ -21,6 +21,7 @@ interface Operation {
 	tags?: string[];
 	security?: Array<Record<string, string[]>>;
 	parameters?: Parameter[];
+	requestBody?: unknown;
 	responses?: Record<string, OperationResponse>;
 }
 
@@ -40,6 +41,16 @@ const RATE_LIMIT_EXEMPT_OPERATIONS: ReadonlySet<string> = new Set([
 	"GET /v1/playback-sessions/{sessionId}/cast/{link}/segments/{segment}",
 	"GET /v1/playback-sessions/{sessionId}/segments/{segment}",
 	"GET /v1/plugins/ui/manifest",
+	"GET /v1/plugins/ui/{pluginId}/*",
+]);
+/**
+ * Routes whose only path/query inputs are unconstrained strings and that have no
+ * body schema: Elysia has no validation rule that can reject their requests.
+ */
+const VALIDATION_EXEMPT_OPERATIONS: ReadonlySet<string> = new Set([
+	"GET /v1/admin/directories",
+	"GET /v1/auth/providers/{providerId}/callback",
+	"GET /v1/health/",
 	"GET /v1/plugins/ui/{pluginId}/*",
 ]);
 const DERIVED_OPERATION_ID = /^(get|post|put|patch|delete)V1(?=[A-Z]|$)/;
@@ -322,6 +333,20 @@ describe("published OpenAPI document", () => {
 });
 
 describe("published OpenAPI error declarations", () => {
+	test("every input-bearing operation that can reject its request declares 400", async () => {
+		const operations = await publishedOperations();
+		const missing400 = operations
+			.filter(
+				({ key, operation }) =>
+					(operation.requestBody !== undefined || (operation.parameters?.length ?? 0) > 0) &&
+					!VALIDATION_EXEMPT_OPERATIONS.has(key) &&
+					operation.responses?.["400"] === undefined,
+			)
+			.map(({ key }) => key);
+
+		expect(missing400).toEqual([]);
+	});
+
 	test("every operation declares at least one error response, and every rate-limited operation declares 429", async () => {
 		const operations = await publishedOperations();
 		const noErrors = operations

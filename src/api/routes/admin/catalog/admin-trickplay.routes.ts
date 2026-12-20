@@ -115,7 +115,7 @@ export const adminTrickplayRoutes = adminShell()
 				ids: t.Array(t.String({ minLength: 1, maxLength: 128 }), { minItems: 1, maxItems: 500 }),
 				dryRun: t.Optional(t.Boolean()),
 			}),
-			response: { ...ROUTE_ERRORS.ADMIN, 200: TrickplayDeleteResultSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN, 200: TrickplayDeleteResultSchema },
 			detail: {
 				operationId: "bulkDeleteAdminTrickplay",
 				summary: "Remove the core trickplay previews of up to 500 media files at once",
@@ -168,7 +168,7 @@ export const adminTrickplayRoutes = adminShell()
 		{
 			rateLimit: routeLimit("admin-trickplay-regenerate", 5),
 			body: TrickplayRegenerateRequestSchema,
-			response: { ...ROUTE_ERRORS.ADMIN, 202: TrickplayRegenerationQueuedSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN, 202: TrickplayRegenerationQueuedSchema },
 			detail: {
 				operationId: "bulkRegenerateAdminTrickplay",
 				summary: "Enqueue trickplay generation for one library, title or season",
@@ -191,7 +191,7 @@ export const adminTrickplayRoutes = adminShell()
 		},
 		{
 			params: OperationIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: TrickplayRegenerationReportSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: TrickplayRegenerationReportSchema },
 			detail: {
 				operationId: "getAdminOperationReport",
 				summary: "Outcome counts of a trickplay operation, including the jobs the storage budget skipped",
@@ -241,7 +241,7 @@ export const adminTrickplayRoutes = adminShell()
 		{
 			rateLimit: routeLimit("admin-derivatives-trickplay-migrate", 5),
 			body: TrickplayStorageMigrationRequestSchema,
-			response: { ...ROUTE_ERRORS.ADMIN, 200: TrickplayStorageMigrationResultSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN, 200: TrickplayStorageMigrationResultSchema },
 			detail: {
 				operationId: "bulkMigrateAdminDerivativesTrickplay",
 				summary: "Move trickplay generations between central and sidecar storage; dry run changes nothing",
@@ -276,7 +276,7 @@ export const adminTrickplayRoutes = adminShell()
 		{
 			rateLimit: routeLimit("admin-derivatives-trickplay-orphans", 5),
 			body: TrickplayOrphanDeleteRequestSchema,
-			response: { ...ROUTE_ERRORS.ADMIN, 200: TrickplayOrphanDeleteResultSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN, 200: TrickplayOrphanDeleteResultSchema },
 			detail: {
 				operationId: "bulkDeleteAdminDerivativesTrickplayOrphans",
 				summary: "Delete unreferenced trickplay directories",

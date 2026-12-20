@@ -130,7 +130,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		async ({ query, profile }) => await continueWatchingForProfile(requireProfileId(profile), query.limit, query),
 		{
 			query: continueWatchingQuerySchema,
-			response: { ...ROUTE_ERRORS.AUTH, 200: ContinueWatchingResponseSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.AUTH, 200: ContinueWatchingResponseSchema },
 			...cached({ maxAge: 10, private: true }),
 			detail: {
 				operationId: "getMeContinueWatching",
@@ -172,7 +172,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		{
 			rateLimit: routeLimit("continue-watching-pin", 60),
 			params: MetadataIdParams,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
+			response: { 400: "error.response", ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
 			detail: {
 				operationId: "putMeContinueWatchingPin",
 				summary: "Pin a title to the top of Continue Watching for the active profile",
@@ -191,7 +191,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		{
 			rateLimit: routeLimit("continue-watching-unpin", 60),
 			params: MetadataIdParams,
-			response: { ...ROUTE_ERRORS.AUTH, 204: t.Null() },
+			response: { 400: "error.response", ...ROUTE_ERRORS.AUTH, 204: t.Null() },
 			detail: {
 				operationId: "deleteMeContinueWatchingPin",
 				summary: "Remove a title from the active profile's Continue Watching pins",
@@ -211,7 +211,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		{
 			rateLimit: routeLimit("continue-watching-hide", 60),
 			params: MetadataIdParams,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
+			response: { 400: "error.response", ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
 			detail: {
 				operationId: "deleteMeContinueWatching",
 				summary: "Remove a title from Continue Watching",
@@ -234,7 +234,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 				IncludeQuerySchema,
 				t.Object({ metadataId: t.String({ minLength: 1, maxLength: 128, description: "Title to read the progress of." }) }),
 			]),
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: projectedResponseSchema(MetadataPlaybackProgressItemSchema) },
+			response: { 400: "error.response", ...ROUTE_ERRORS.NOT_FOUND, 200: projectedResponseSchema(MetadataPlaybackProgressItemSchema) },
 			...cached({ maxAge: 10, private: true }),
 			detail: {
 				operationId: "listMePlaybackProgress",
@@ -258,7 +258,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 			rateLimit: routeLimit("playback-progress-save", 120),
 			params: MediaFileIdParams,
 			body: UpdatePlaybackProgressSchema,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
+			response: { 400: "error.response", ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
 			detail: {
 				operationId: "putMePlaybackProgress",
 				summary: "Update playback progress position for a media file",
@@ -279,7 +279,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		{
 			rateLimit: routeLimit("playback-progress-clear", 60),
 			params: MediaFileIdParams,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
+			response: { 400: "error.response", ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
 			query: t.Object({ scope: t.Optional(WatchStateScopeSchema) }),
 			detail: {
 				operationId: "deleteMePlaybackProgress",
@@ -296,7 +296,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		},
 		{
 			query: t.Object({ metadataIds: t.String({ maxLength: BATCH_IDS_QUERY_MAX_LENGTH }) }),
-			response: { ...ROUTE_ERRORS.AUTH, 200: "me.playback-suggestions.batch.response" },
+			response: { 400: "error.response", ...ROUTE_ERRORS.AUTH, 200: "me.playback-suggestions.batch.response" },
 			...cached({ maxAge: 10, private: true }),
 			detail: {
 				operationId: "listMePlaybackSuggestions",
@@ -310,7 +310,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		async ({ params, profile }) => await playbackProgressService.getSmartPlay(params.metadataId, requireProfileId(profile)),
 		{
 			params: MetadataIdParams,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "me.playback-suggestions.response" },
+			response: { 400: "error.response", ...ROUTE_ERRORS.NOT_FOUND, 200: "me.playback-suggestions.response" },
 			...cached({ maxAge: 10, private: true }),
 			detail: {
 				operationId: "getMePlaybackSuggestion",
@@ -366,7 +366,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 				cursorListQuerySchema({ filters: WatchedHistoryFiltersSchema, sorting: WatchedHistorySortingSchema }),
 				IncludeQuerySchema,
 			]),
-			response: { ...ROUTE_ERRORS.AUTH, 200: "me.watchedHistory.paginated.schema" },
+			response: { 400: "error.response", ...ROUTE_ERRORS.AUTH, 200: "me.watchedHistory.paginated.schema" },
 			...cached({ maxAge: 10, private: true }),
 			detail: {
 				operationId: "getMeWatchedHistory",
@@ -387,7 +387,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		{
 			rateLimit: routeLimit("watched-history-sync", 30),
 			body: "me.watchedHistory.sync.body",
-			response: { ...ROUTE_ERRORS.AUTH, 204: t.Null() },
+			response: { 400: "error.response", ...ROUTE_ERRORS.AUTH, 204: t.Null() },
 			detail: {
 				operationId: "createMeWatchedHistory",
 				summary: "Log a watched history entry for the active profile",
@@ -397,7 +397,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 	)
 	.get("/insights", async ({ query, profile }) => await watchedHistoryService.getInsights(query.range, requireProfileId(profile)), {
 		query: t.Object({ range: InsightsRangeSchema }),
-		response: { ...ROUTE_ERRORS.AUTH, 200: ProfileInsightsSchema },
+		response: { 400: "error.response", ...ROUTE_ERRORS.AUTH, 200: ProfileInsightsSchema },
 		...cached({ maxAge: 30, private: true }),
 		detail: {
 			operationId: "listMeInsights",
@@ -414,7 +414,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		},
 		{
 			query: t.Object({ year: t.Optional(t.Numeric({ minimum: 2000, maximum: 2100 })) }),
-			response: { ...ROUTE_ERRORS.AUTH, 200: WrappedInsightsSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.AUTH, 200: WrappedInsightsSchema },
 			...cached({ maxAge: 60, private: true }),
 			detail: {
 				operationId: "getMeWrapped",
@@ -434,7 +434,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		{
 			rateLimit: routeLimit("watched-history-delete", 30),
 			params: t.Object({ historyId: t.String({ minLength: 1, maxLength: 128 }) }),
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
+			response: { 400: "error.response", ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
 			detail: {
 				operationId: "deleteMeWatchedHistoryEntry",
 				summary: "Remove one of the active profile's own viewing rows",

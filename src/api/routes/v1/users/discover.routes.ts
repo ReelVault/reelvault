@@ -141,7 +141,7 @@ export const discoverRoutes = new Elysia({
 		{
 			rateLimit: routeLimit("discover-recommendations", 90),
 			query: DiscoverListRequestSchema,
-			response: { ...ROUTE_ERRORS.AUTH, 200: "discover.titles.response" },
+			response: { 400: "error.response", ...ROUTE_ERRORS.AUTH, 200: "discover.titles.response" },
 			...cached({ maxAge: 60, private: true }),
 			detail: {
 				operationId: "listRecommendations",
@@ -154,7 +154,7 @@ export const discoverRoutes = new Elysia({
 	.get("/trending", ({ query, profile, set }) => listSection("trending", query, profile?.id, set, DISCOVER_INCLUDE_NAMES), {
 		rateLimit: routeLimit("discover-trending", 30),
 		query: DiscoverListRequestSchema,
-		response: { ...ROUTE_ERRORS.AUTH, 200: "discover.titles.response" },
+		response: { 400: "error.response", ...ROUTE_ERRORS.AUTH, 200: "discover.titles.response" },
 		...cached({ maxAge: 60, private: true }),
 		detail: {
 			operationId: "listTrendingTitles",
@@ -169,7 +169,7 @@ export const discoverRoutes = new Elysia({
 		{
 			rateLimit: routeLimit("discover-recently-added", 60),
 			query: DiscoverListRequestSchema,
-			response: { ...ROUTE_ERRORS.AUTH, 200: "discover.titles.response" },
+			response: { 400: "error.response", ...ROUTE_ERRORS.AUTH, 200: "discover.titles.response" },
 			...cached({ maxAge: 60, private: true }),
 			detail: {
 				operationId: "listRecentlyAddedTitles",

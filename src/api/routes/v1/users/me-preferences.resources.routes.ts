@@ -34,7 +34,7 @@ export const mePreferenceResourceRoutes = new Elysia({ prefix: "/me", tags: ["My
 		async ({ params, profile }) => await getSeriesPreferences(params.metadataId, requireProfileId(profile)),
 		{
 			params: MetadataIdParams,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "me.series-preferences.response" },
+			response: { 400: "error.response", ...ROUTE_ERRORS.NOT_FOUND, 200: "me.series-preferences.response" },
 			detail: {
 				operationId: "getSeriesPreferences",
 				summary: "Get series preferences",
@@ -68,7 +68,7 @@ export const mePreferenceResourceRoutes = new Elysia({ prefix: "/me", tags: ["My
 		},
 		{
 			params: MediaFileIdParams,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "me.media-file-preferences.response" },
+			response: { 400: "error.response", ...ROUTE_ERRORS.NOT_FOUND, 200: "me.media-file-preferences.response" },
 			detail: {
 				operationId: "getMediaFilePreferences",
 				summary: "Get media-file preferences",

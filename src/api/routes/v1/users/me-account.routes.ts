@@ -38,7 +38,7 @@ export const meAccountRoutes = new Elysia({ prefix: "/me", tags: ["Account"] })
 		async ({ request, session, user, query }) => await sessionsService.list(request.headers, session?.id, user?.id, query),
 		{
 			query: PaginationSchema,
-			response: { ...ROUTE_ERRORS.AUTH, 403: "error.response", 200: ActiveSessionsResponseSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.AUTH, 403: "error.response", 200: ActiveSessionsResponseSchema },
 			rateLimit: routeLimit("me-sessions-list", 60),
 			detail: {
 				operationId: "listMeSessions",
@@ -75,7 +75,7 @@ export const meAccountRoutes = new Elysia({ prefix: "/me", tags: ["Account"] })
 		},
 		{
 			params: SessionIdParams,
-			response: { ...ROUTE_ERRORS.AUTH, 403: "error.response", 404: "error.response", 204: t.Null() },
+			response: { 400: "error.response", ...ROUTE_ERRORS.AUTH, 403: "error.response", 404: "error.response", 204: t.Null() },
 			rateLimit: routeLimit("me-session-revoke", 60),
 			detail: {
 				operationId: "revokeMeSession",

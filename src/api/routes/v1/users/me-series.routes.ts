@@ -37,7 +37,7 @@ export const meSeriesRoutes = new Elysia({ prefix: "/me/series", tags: ["My Prof
 		{
 			rateLimit: routeLimit("series-progress", 30),
 			params: MetadataIdParams,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: SeriesProgressResponseSchema },
+			response: { 400: "error.response", ...ROUTE_ERRORS.NOT_FOUND, 200: SeriesProgressResponseSchema },
 			detail: {
 				operationId: "getSeriesProgress",
 				summary: "Get a series' watch progress",

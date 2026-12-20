@@ -30,7 +30,7 @@ export const adminStatusRoutes = adminShell()
 		query: t.Object({
 			days: t.Optional(t.Numeric({ minimum: 1, maximum: 365 })),
 		}),
-		response: { ...ROUTE_ERRORS.ADMIN, 200: AdminAnalyticsSchema },
+		response: { 400: "error.response", ...ROUTE_ERRORS.ADMIN, 200: AdminAnalyticsSchema },
 		detail: {
 			operationId: "getAdminAnalytics",
 			summary: "Retrieve comprehensive server-wide streaming and watch statistics for administrators",
