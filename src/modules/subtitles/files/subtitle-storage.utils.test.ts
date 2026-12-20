@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import {
 	computeSubtitlePathKey,
 	createSubtitleVttLocationResolver,
@@ -23,6 +25,35 @@ describe("subtitle storage paths", () => {
 		expect(resolveSubtitleDirectory("global", FILE_PATH)).toBe(
 			join(serverConfig.paths.subtitles, "by-path", PATH_KEY.slice(0, 2), PATH_KEY),
 		);
+	});
+
+	test("hashes the path once for a global cache and never for a sidecar", () => {
+		const realCreateHash = createHash;
+		let hashes = 0;
+		mockModuleWithRealExports("node:crypto", {
+			createHash: (...args: Parameters<typeof createHash>) => {
+				hashes += 1;
+				return realCreateHash(...args);
+			},
+		});
+
+		try {
+			expect(resolveSubtitleDirectory("sidecar", FILE_PATH)).toBe(join("/media/Movies", ".reelvault-subtitles"));
+			// Mutation caught: moving the hash back before the sidecar return makes this 1.
+			expect(hashes).toBe(0);
+
+			expect(resolveSubtitleDirectory("global", FILE_PATH)).toBe(
+				join(serverConfig.paths.subtitles, "by-path", PATH_KEY.slice(0, 2), PATH_KEY),
+			);
+			// Mutation caught: dropping the precomputed-key short-circuit makes a keyed call hash again.
+			expect(hashes).toBe(1);
+			expect(resolveSubtitleDirectory("global", FILE_PATH, serverConfig.paths.subtitles, PATH_KEY)).toBe(
+				join(serverConfig.paths.subtitles, "by-path", PATH_KEY.slice(0, 2), PATH_KEY),
+			);
+			expect(hashes).toBe(1);
+		} finally {
+			restoreModuleMocks();
+		}
 	});
 
 	test("places a sidecar cache next to the video", () => {

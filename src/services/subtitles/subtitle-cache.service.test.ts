@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -13,7 +14,12 @@ import {
 import { getFileStats } from "@/utils/filesystem/file.utils";
 import { getStorageHealthPort, registerStorageHealthPort } from "@/utils/storage/storage-health.ports";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
-import { adoptCachedSubtitleVtt, adoptCachedSubtitleVttFromContext, createSubtitleAdoptionContext } from "./subtitle-cache.service";
+import {
+	adoptCachedSubtitleVtt,
+	adoptCachedSubtitleVttFromContext,
+	createSubtitleAdoptionContext,
+	writeSubtitleCacheManifest,
+} from "./subtitle-cache.service";
 
 /** The real unlink, captured before any test replaces the fs/promises module. */
 const realUnlink = (createRequire(import.meta.url)("node:fs/promises") as typeof import("node:fs/promises")).unlink;
@@ -62,6 +68,25 @@ async function adoptFromSeededCache(seed: () => Promise<void>): Promise<{ adopte
 async function writeCacheForCurrentSource(): Promise<void> {
 	await writeFile(join(cacheDirectory, "old-sub.vtt"), "WEBVTT\n\nhello");
 	await writeCacheManifest("old-sub.vtt");
+}
+
+/** Counts the path hashes one code path performs, while the real hash still answers. */
+async function countPathHashes(run: () => Promise<unknown>) {
+	const realCreateHash = createHash;
+	let hashes = 0;
+	mockModuleWithRealExports("node:crypto", {
+		createHash: (...args: Parameters<typeof createHash>) => {
+			hashes += 1;
+			return realCreateHash(...args);
+		},
+	});
+
+	try {
+		await run();
+		return hashes;
+	} finally {
+		restoreModuleMocks();
+	}
 }
 
 describe("adoptCachedSubtitleVtt", () => {
@@ -211,6 +236,25 @@ describe("adoptCachedSubtitleVtt abandoned copy", () => {
 			restoreModuleMocks();
 			registerStorageHealthPort(previousPort);
 		}
+	});
+});
+
+describe("path key derivation", () => {
+	test("hashes the video path once for an adoption context", async () => {
+		// Mutation caught: re-hashing at the global directory site (not passing the key) makes this 2;
+		// hashing before the sidecar early return makes it 3.
+		expect(await countPathHashes(() => createSubtitleAdoptionContext(mediaFilePath))).toBe(1);
+	});
+
+	test("hashes the video path once when writing a cache manifest", async () => {
+		// Mutation caught: resolving the manifest directory without the computed key makes this 2.
+		expect(
+			await countPathHashes(() =>
+				writeSubtitleCacheManifest(mediaFilePath, [{ subtitleId: "sub-1", streamIndex: 2, fileName: "sub-1.vtt" }], {
+					storageMode: "global",
+				}),
+			),
+		).toBe(1);
 	});
 });
 

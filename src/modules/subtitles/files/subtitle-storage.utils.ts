@@ -50,16 +50,23 @@ export function computeSubtitlePathKey(filePath: string): string {
 	return createHash("sha256").update(resolve(filePath)).digest("hex");
 }
 
-/** Directory holding one video's extracted WebVTT renditions and its manifest. */
+/**
+ * Directory holding one video's extracted WebVTT renditions and its manifest.
+ * The sidecar mode never hashes, and a caller that already computed the path
+ * key passes it instead of paying for the hash again.
+ * Invariant: `pathKey` must be the key of `filePath` (both derived from the same
+ * path) - a mismatched key silently targets another video's directory.
+ */
 export function resolveSubtitleDirectory(
 	mode: SubtitleStorageMode,
 	filePath: string,
 	globalRoot: string = serverConfig.paths.subtitles,
+	pathKey?: string,
 ): string {
-	const pathKey = computeSubtitlePathKey(filePath);
 	if (mode === "sidecar") return subtitleSidecarDirectory(filePath);
 
-	return join(globalRoot, GLOBAL_PREFIX, pathKey.slice(0, 2), pathKey);
+	const key = pathKey ?? computeSubtitlePathKey(filePath);
+	return join(globalRoot, GLOBAL_PREFIX, key.slice(0, 2), key);
 }
 
 /** The sidecar cache folder of the directory that holds this video. */

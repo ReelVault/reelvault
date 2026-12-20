@@ -72,7 +72,7 @@ export async function createSubtitleAdoptionContext(mediaFilePath: string): Prom
 		sourceStats?.isFile() && sourceStats.size > 0 ? { size: sourceStats.size, mtimeMs: sourceStats.mtimeMs } : undefined;
 	const pathKey = computeSubtitlePathKey(mediaFilePath);
 	const directories: Record<SubtitleStorageMode, string> = {
-		global: resolveSubtitleDirectory("global", mediaFilePath),
+		global: resolveSubtitleDirectory("global", mediaFilePath, undefined, pathKey),
 		sidecar: resolveSubtitleDirectory("sidecar", mediaFilePath),
 	};
 	const manifests: Partial<Record<SubtitleStorageMode, SubtitleManifest>> = {};
@@ -195,16 +195,17 @@ export async function writeSubtitleCacheManifest(
 	} else {
 		stats = await getFileStats(mediaFilePath);
 	}
+	const pathKey = context?.pathKey ?? computeSubtitlePathKey(mediaFilePath);
 	const manifest = {
 		version: 1 as const,
-		pathKey: context?.pathKey ?? computeSubtitlePathKey(mediaFilePath),
+		pathKey,
 		filePath: normalizePath(resolve(mediaFilePath)),
 		size: context?.source?.size ?? stats?.size ?? null,
 		mtimeMs: context?.source?.mtimeMs ?? stats?.mtimeMs ?? null,
 		renditions,
 	};
 	const mode = context?.storageMode ?? (await resolveSubtitleStorageMode(mediaFilePath));
-	const manifestPath = join(resolveSubtitleDirectory(mode, mediaFilePath), SUBTITLE_MANIFEST_FILE);
+	const manifestPath = join(resolveSubtitleDirectory(mode, mediaFilePath, undefined, pathKey), SUBTITLE_MANIFEST_FILE);
 	suppressWatcherPath(manifestPath);
 	await writeFileIfChanged(manifestPath, serializeSubtitleManifest(manifest));
 }
