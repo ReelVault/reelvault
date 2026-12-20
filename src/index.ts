@@ -676,7 +676,8 @@ try {
 			// blocked loop stops both, and systemd restarts the unit.
 			systemdWatchdogService.start();
 			// Only after the HTTP listener is up: a probe answered before then would send the phone to a dead address.
-			detach(discoveryService.start());
+			// The scheduler's first pass is post-listen background work too, so both start detached.
+			detach(Promise.all([discoveryService.start(), workerService.scheduler.startAfterListen()]));
 		},
 	);
 } catch (error) {

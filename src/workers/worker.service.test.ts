@@ -5,6 +5,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import type { WorkerItem } from "@/repositories/workers/worker-jobs.types";
 import { metadataRefreshCoordinator } from "@/services/catalog/metadata/refresh/metadata-refresh.coordinator";
+import { workerSchedulerService } from "@/workers/core/worker-scheduler.service";
 import { trickplayGenerateWorker } from "@/workers/definitions/media/trickplay-generate.worker";
 import { getWorkerClaimPacing, type WorkerClaimPacing, withClaimPacing } from "@/workers/worker.types";
 import { stubMethod } from "../../tests/helpers/method-stub.helper";
@@ -234,6 +235,36 @@ describe("workerService.initialize claim pacing", () => {
 			await workerService.shutdown();
 			workerService.registry.unregister(trickplayGenerateWorker.id);
 			setSystemTime();
+		}
+	});
+});
+
+describe("workerService.shutdown scheduler drain", () => {
+	test("waits for the post-listen first pass before stopping the pool", async () => {
+		await workerService.initialize([]);
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const settle = stubMethod(workerSchedulerService, "settle", async () => {
+			await gate;
+		});
+		let shutdown: Promise<void> | undefined;
+		try {
+			let stopped = false;
+			shutdown = workerService.shutdown().then(() => {
+				stopped = true;
+			});
+			await Bun.sleep(10);
+			expect(stopped).toBeFalse();
+
+			release();
+			await shutdown;
+			expect(stopped).toBeTrue();
+		} finally {
+			settle.restore();
+			release();
+			await shutdown;
 		}
 	});
 });

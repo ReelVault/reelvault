@@ -103,6 +103,9 @@ class WorkerService {
 
 		this.initialized = false;
 		this.scheduler.dispose();
+		// The first trigger pass runs after `listen`; drain it before the pool stops
+		// and before the database closes.
+		await this.scheduler.settle();
 		this.watchdog.stop();
 		// Await the poll in flight: a job claimed between `findPendingWorkerIds`
 		// and `claimNextBatch` otherwise starts after `cancelAll()`/`drain()`.

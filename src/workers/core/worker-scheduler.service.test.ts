@@ -811,6 +811,112 @@ describe("WorkerSchedulerService.init backup heartbeat seed", () => {
 	});
 });
 
+describe("WorkerSchedulerService post-listen first pass", () => {
+	test("init does not run the first trigger pass", async () => {
+		defs = [def("w-deferred", { defaultTriggers: [{ id: "t1", type: "startup" }] })];
+		const scheduler = new WorkerSchedulerService();
+		try {
+			await scheduler.init();
+
+			// The pass is the listener's post-start work now: init must not enqueue it.
+			expect(await queuedJobs()).toEqual([]);
+		} finally {
+			scheduler.dispose();
+		}
+	});
+
+	test("the post-listen pass fires the startup trigger exactly once", async () => {
+		defs = [def("w-deferred", { defaultTriggers: [{ id: "t1", type: "startup" }] })];
+		const scheduler = new WorkerSchedulerService();
+		try {
+			await scheduler.init();
+			// A second call while the first is in flight joins it instead of starting another pass.
+			const pass = scheduler.startAfterListen(ANCHOR);
+			const joined = scheduler.startAfterListen(ANCHOR);
+			await scheduler.settle();
+			await Promise.all([pass, joined]);
+		} finally {
+			scheduler.dispose();
+		}
+
+		expect(await queuedJobs()).toEqual([{ workerId: "w-deferred", dedupeKey: `startup:${ANCHOR_MINUTE}` }]);
+
+		// A later minute must not re-fire the startup trigger.
+		await scheduler.evaluateTriggers(new Date((ANCHOR_MINUTE + 1) * MINUTE));
+		expect(await queuedJobs()).toHaveLength(1);
+	});
+
+	test("retries the startup triggers after a pass that failed before them", async () => {
+		defs = [def("w-after-failure", { defaultTriggers: [{ id: "t1", type: "startup" }] })];
+		const realGetDeadlines = workerSchedulesRepository.getAllScheduleDeadlines.bind(workerSchedulesRepository);
+		let deadlineReads = 0;
+		activeStubs.push(
+			stubMethod(workerSchedulesRepository, "getAllScheduleDeadlines", async () => {
+				deadlineReads += 1;
+				if (deadlineReads === 1) throw new Error("deadline read failed");
+
+				return await realGetDeadlines();
+			}),
+		);
+		const scheduler = new WorkerSchedulerService();
+		try {
+			await scheduler.init();
+			const pass = scheduler.startAfterListen(ANCHOR);
+			await scheduler.settle();
+			await pass;
+
+			// The failed pass enqueued nothing...
+			expect(await queuedJobs()).toEqual([]);
+
+			// ...but it did not mark the startup triggers as run: the next tick retries them.
+			await scheduler.evaluateTriggers(new Date((ANCHOR_MINUTE + 1) * MINUTE));
+			expect(await queuedJobs()).toEqual([{ workerId: "w-after-failure", dedupeKey: `startup:${ANCHOR_MINUTE + 1}` }]);
+		} finally {
+			scheduler.dispose();
+		}
+	});
+
+	test("settle waits for the pass that is still enqueueing", async () => {
+		defs = [def("w-gated", { defaultTriggers: [{ id: "t1", type: "startup" }] })];
+		const queue = getWorkerRuntime().queue;
+		const originalEnqueue = queue.enqueue.bind(queue);
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let enqueueStarted = false;
+		activeStubs.push(
+			stubMethod(queue, "enqueue", async (...args: Parameters<typeof originalEnqueue>) => {
+				enqueueStarted = true;
+				await gate;
+
+				return originalEnqueue(...args);
+			}),
+		);
+		const scheduler = new WorkerSchedulerService();
+		try {
+			await scheduler.init();
+			const pass = scheduler.startAfterListen(ANCHOR);
+			await waitFor(() => enqueueStarted);
+			let settled = false;
+			const settlement = scheduler.settle().then(() => {
+				settled = true;
+			});
+			await Bun.sleep(10);
+			expect(settled).toBeFalse();
+
+			release();
+			await settlement;
+			await pass;
+			expect(settled).toBeTrue();
+		} finally {
+			release();
+			scheduler.dispose();
+			await scheduler.settle();
+		}
+	});
+});
+
 /** HH:MM of the given epoch minute in the machine's local time — the daily
  * trigger matches local wall-clock hours, so the fixture must be built in the
  * same zone the code under test reads. */

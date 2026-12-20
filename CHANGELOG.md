@@ -481,6 +481,7 @@
 
 ### Performance
 
+- **Startup-trigger jobs run after listen instead of blocking boot** - the scheduler first pass (~8 ms here, 3-109 ms on slower catalogs) is deferred and drained at shutdown, and a failed first pass retries on the next tick instead of exiting; no measurable boot win on the dev catalog (paired -0.3 ms / +3 ms rerun, noise).
 - **The OpenAPI document is not retained for the process lifetime** - boot primes the plugin generator and keeps only the serialized spec: ~44k fewer objects and ~2 MB less heap, RSS median **216 -> 205 MB**, first request 9.2 ms instead of 63.2 ms unprimed.
 - **The fetch boundary is a pure extracted wrapper with its invariant pinned** - no lint-clean reproducible win was found (the faster `.then` form is lint-banned), so the one-ALS-enter-per-request rule is now a test.
 - **Realtime sockets get explicit transport bounds** - 8 MiB backpressure with close-on-limit and a 16 KiB inbound cap: a stuck client is closed at **8.0 MiB instead of 16.0 MiB** (RSS +12.5 vs +20.3 MiB), a normal client still gets 200/200 frames.

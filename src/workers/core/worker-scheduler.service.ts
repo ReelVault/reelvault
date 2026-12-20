@@ -55,6 +55,7 @@ export class WorkerSchedulerService {
 	private lastEvaluatedAt?: Date | undefined;
 	private hasRunStartupTriggers = false;
 	private isEvaluating = false;
+	private firstPass: Promise<void> | null = null;
 	private readonly checkTimer = new RecurringTimer(
 		() => this.evaluateTriggers(),
 		MINUTE,
@@ -83,10 +84,39 @@ export class WorkerSchedulerService {
 			this.logger.warn("Could not seed backup heartbeat from disk", { error }),
 		);
 
-		// Overdue deadlines (server was down past a persisted nextRunAt) fire once
-		// on this first pass; workers without a deadline yet get one initialized.
-		await this.evaluateTriggers();
 		this.checkTimer.start();
+	}
+
+	/**
+	 * Runs the first trigger pass once the HTTP listener is up: startup-trigger
+	 * enqueues and deadline arming are background work no request waits on, so
+	 * they must not hold `listen`. The pass serializes with the minute timer and
+	 * keeps its retry sets; an enqueue that fails still lands in
+	 * `startupRetryWorkers` and the next tick retries it. A failure of the pass
+	 * itself is logged here, and the minute timer runs the next one. Returns the
+	 * pass's promise (shutdown drains it through `settle`).
+	 */
+	startAfterListen(now: Date = new Date()): Promise<void> {
+		if (this.firstPass) return this.firstPass;
+
+		this.firstPass = this.runFirstPass(now);
+
+		return this.firstPass;
+	}
+
+	private async runFirstPass(now: Date): Promise<void> {
+		try {
+			await this.evaluateTriggers(now);
+		} catch (error) {
+			this.logger.error("First worker trigger pass failed", error);
+		} finally {
+			this.firstPass = null;
+		}
+	}
+
+	/** Resolves once the post-listen first pass (if any) has finished writing; shutdown drains it before the database closes. */
+	async settle(): Promise<void> {
+		await this.firstPass;
 	}
 
 	dispose(): void {
@@ -115,7 +145,6 @@ export class WorkerSchedulerService {
 		// bypasses the once-per-minute guard.
 		if (!(isStartup || isRetryingStartup) && currentMinute <= previousMinute) return;
 
-		this.hasRunStartupTriggers = true;
 		this.lastEvaluatedAt = now;
 
 		const definitions = getWorkerRuntime().registry.getAll();
@@ -125,6 +154,9 @@ export class WorkerSchedulerService {
 
 		if (isStartup || isRetryingStartup) {
 			await this.runStartupTriggers(definitions, isStartup, isPaused, currentMinute);
+			// Marked only once the startup triggers ran: a pass that throws earlier
+			// (for example reading the schedule rows) retries them on the next tick.
+			this.hasRunStartupTriggers = true;
 		}
 
 		// Deadline-based scheduling: every worker carries a persisted nextRunAt.

@@ -21,7 +21,7 @@ The ordered shutdown list in `src/index.ts` is deliberate and stays explicit (D-
 | 7   | Services        | Plugins, resource allocator, rescue monitor, event-loop blocker, trickplay upgrade, workers, downloads, watchers, update check | `startServices`            |
 | 8   | HTTP            | `createHttpApp()`, `app.listen`, systemd watchdog, LAN discovery                                                               | after `setupServer`        |
 
-A phase that fails before HTTP stops the process with a logged error and a bounded log flush. A phase after `app.listen` must either be awaited (and able to fail loudly) or be a detached, self-logging task.
+A phase that fails before HTTP stops the process with a logged error and a bounded log flush. A phase after `app.listen` must either be awaited (and able to fail loudly) or be a detached, self-logging task. The worker scheduler starts its timer with the other services; its first trigger pass runs detached after `app.listen` and is drained by the `workers` shutdown step before the database closes (a minute-tick pass already in flight is not - pre-existing). The census snapshot warm needs no shutdown step: it only fills a read-only memo.
 
 ### Shutdown order
 
