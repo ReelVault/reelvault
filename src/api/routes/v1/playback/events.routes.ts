@@ -55,9 +55,8 @@ export const eventsRoutes = new Elysia({ prefix: "/events", tags: ["Realtime"] }
 			description:
 				"Realtime event socket for the signed-in caller. Optional `profileId` selects the profile, `since` replays events after a sequence number, `scope` claims a scoped stream and `compact` opts into the compact envelope.",
 		},
-		// The protocol only carries tiny control frames; reject a hostile payload at
-		// the socket layer instead of buffering it and checking its length in JS.
-		maxPayloadLength: 16 * 1024,
+		// Socket transport bounds (payload size, send buffer) are server-wide Bun
+		// options: see REALTIME_WEBSOCKET_OPTIONS in the realtime constants.
 		query: t.Object({
 			profileId: t.Optional(t.String()),
 			/** Last event sequence the client saw; replay starts strictly after it. */

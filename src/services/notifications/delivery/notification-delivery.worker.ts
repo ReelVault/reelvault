@@ -12,7 +12,7 @@ import type { DeliveryDecision } from "@/services/notifications/delivery/notific
 import { dispatchWebhook, webhookRoutedForType } from "@/services/notifications/delivery/notification-webhook.service";
 import { categoryForNotification, type NotificationCategory } from "@/services/notifications/preferences/notification-categories.policy";
 import { sendPushMessages } from "@/services/notifications/push/push-delivery.service";
-import { detachCatching } from "@/utils/async/promise.utils";
+import { detachCatching, mapConcurrent } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { sanitizeLogValue } from "@/utils/logging/sanitize.utils";
@@ -32,6 +32,8 @@ export const MAX_DIGEST_ITEMS_PER_KEY = 1_000;
 
 const DRAIN_BATCH_SIZE = 500;
 const DRAIN_MAX_PASSES = 4;
+/** Webhook recipients delivered at once; one recipient's own deliveries stay ordered. */
+const WEBHOOK_DELIVERY_CONCURRENCY = 4;
 const PUSH_REQUEST_FAILED_CODE = "notifications.push_request_failed";
 const PUSH_DELIVERY_FAILED_CODE = "notifications.push_delivery_failed";
 const WEBHOOK_DELIVERY_FAILED_CODE = "notifications.webhook_delivery_failed";
@@ -241,6 +243,30 @@ function eventFromNotificationRow(row: NotificationRow): NotificationEvent {
 }
 
 /**
+ * Runs `run` over every item, strictly in input order within one key and up to
+ * `concurrency` keys at once. A key's next item starts only after the previous
+ * one settled, so one recipient's events never overtake each other.
+ */
+async function runKeyedInOrder<T>(
+	items: readonly T[],
+	keyOf: (item: T) => string,
+	concurrency: number,
+	run: (item: T) => Promise<void>,
+): Promise<void> {
+	const lanes = new Map<string, T[]>();
+	for (const item of items) {
+		const key = keyOf(item);
+		const lane = lanes.get(key);
+		if (lane) lane.push(item);
+		else lanes.set(key, [item]);
+	}
+
+	await mapConcurrent([...lanes.values()], concurrency, async (lane) => {
+		for (const item of lane) await run(item);
+	});
+}
+
+/**
  * Drains the durable delivery outbox: due digest/queue groups publish through the service handlers, due
  * webhook rows are sent one by one, and due push rows are sent in Expo batches. A transient failure schedules
  * the row's next attempt with bounded exponential backoff; after `DELIVERY_MAX_ATTEMPTS` the row parks as
@@ -386,22 +412,15 @@ export class NotificationDeliveryWorker {
 		const notifications = await this.notificationsById(rows.map((row) => row.notificationId));
 		const completed: NotificationDeliveryRow[] = [];
 		const dispatchedIds = new Set<string>();
-		for (const row of rows) {
-			const notification = notifications.get(row.notificationId);
-			if (!notification) {
-				completed.push(row);
-				continue;
-			}
-			try {
-				await dispatchWebhook(eventFromNotificationRow(notification));
-				completed.push(row);
-				dispatchedIds.add(row.id);
-			} catch (error) {
-				logger.warn("Notification webhook delivery failed", { error: sanitizeLogValue(error), type: notification.type });
-				await notificationDeliveriesRepository.scheduleRetry(row.id, retryPlan(row, error, now, WEBHOOK_DELIVERY_FAILED_CODE));
-			}
-		}
-
+		// One lane per recipient: deliveries to the same endpoint stay in arrival
+		// order, while a slow endpoint no longer holds up another one's queue.
+		// awaits: sequential — the terminal update groups the rows every dispatch settled.
+		await runKeyedInOrder(
+			rows,
+			(row) => row.target,
+			WEBHOOK_DELIVERY_CONCURRENCY,
+			async (row) => await this.dispatchWebhookRow(row, notifications.get(row.notificationId), completed, dispatchedIds, now),
+		);
 		const failures = await notificationDeliveriesRepository.completeGrouped(
 			completed.map((row) => ({ id: row.id, lastErrorCode: null })),
 			now,
@@ -426,6 +445,29 @@ export class NotificationDeliveryWorker {
 		}
 
 		return true;
+	}
+
+	/** Delivers one due webhook row, recording or rescheduling its outcome; lanes share the outcome collections. */
+	private async dispatchWebhookRow(
+		row: NotificationDeliveryRow,
+		notification: NotificationRow | undefined,
+		completed: NotificationDeliveryRow[],
+		dispatchedIds: Set<string>,
+		now: Date,
+	): Promise<void> {
+		if (!notification) {
+			completed.push(row);
+
+			return;
+		}
+		try {
+			await dispatchWebhook(eventFromNotificationRow(notification));
+			completed.push(row);
+			dispatchedIds.add(row.id);
+		} catch (error) {
+			logger.warn("Notification webhook delivery failed", { error: sanitizeLogValue(error), type: notification.type });
+			await notificationDeliveriesRepository.scheduleRetry(row.id, retryPlan(row, error, now, WEBHOOK_DELIVERY_FAILED_CODE));
+		}
 	}
 
 	private async drainPushes(now: Date): Promise<boolean> {

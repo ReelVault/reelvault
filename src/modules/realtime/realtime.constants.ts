@@ -39,3 +39,21 @@ export const RESYNC_BUFFER_MAX_BYTES = 8 * 1024 * 1024;
  */
 export const RESYNC_LIVE_QUEUE_MAX_MESSAGES = 2_000;
 export const RESYNC_LIVE_QUEUE_MAX_BYTES = 8 * 1024 * 1024;
+
+/**
+ * Bun WebSocket transport bounds for the realtime socket, applied as server config:
+ * Elysia 1.4.32 stores per-route ws options on the route but never forwards them to
+ * `Bun.serve`, so an option declared inside `.ws(...)` has no effect (verified: a
+ * route-level `maxPayloadLength` of 1 KiB still accepted a 4 KiB message).
+ *
+ * `backpressureLimit` matches the live queue bound, so a legitimate resync burst
+ * still fits, while a stuck client's send buffer stops at 8 MiB instead of Bun's
+ * 16 MiB default (measured: 16.02 MiB buffered at the default, 8.02 MiB with this
+ * limit). `closeOnBackpressureLimit` closes such a client instead of silently
+ * dropping its events; the client reconnects and resynchronizes from `since`.
+ */
+export const REALTIME_WEBSOCKET_OPTIONS = {
+	maxPayloadLength: 16 * 1024,
+	backpressureLimit: RESYNC_LIVE_QUEUE_MAX_BYTES,
+	closeOnBackpressureLimit: true,
+} as const;

@@ -17,6 +17,7 @@ import { securityHeadersMiddleware } from "@/api/middleware/security/security.mi
 import { ROBOTS_TAG_HEADER, ROBOTS_TAG_VALUE } from "@/api/middleware/security/security-headers.utils";
 import { isCastStreamPath } from "@/api/utils/route-classification.utils";
 import { resolveWebDistRoot } from "@/config/server/web-dist.utils";
+import { REALTIME_WEBSOCKET_OPTIONS } from "@/modules/realtime/realtime.constants";
 import { getNormalizedPathname } from "@/utils/http/http.utils";
 import { isRequestOriginAllowed } from "@/utils/http/origin-trust.utils";
 import { resolveRequestId } from "@/utils/http/request-id.utils";
@@ -50,25 +51,35 @@ interface CompilableFetchHost extends FetchHost {
 }
 
 /**
- * Wraps Elysia's fetch handler at the outermost boundary: every request carries
- * a validated request id through async work, and every response leaves with the
+ * The outermost boundary around Elysia's fetch handler: every request carries a
+ * validated request id through async work, and every response leaves with the
  * anti-indexing header. The security middleware already sets it on routed
  * responses, but a CORS preflight is answered from `onRequest` before any
  * after-handle hook runs, so the boundary is the one place that sees them all.
  */
+export function wrapFetchBoundary(fetch: FetchHandler): FetchHandler {
+	const wrapped: FetchHandler = async (request) => {
+		const response = await runWithLogContext({ requestId: resolveRequestId(request.headers.get("x-request-id")) }, () => fetch(request));
+
+		return stampRobotsTag(response);
+	};
+	Object.defineProperty(wrapped, FETCH_BOUNDARY, { value: true });
+
+	return wrapped;
+}
+
 function installFetchBoundary(app: FetchHost): void {
 	const current = app.fetch;
 	if (Reflect.get(current, FETCH_BOUNDARY) === true) return;
 
-	const wrapped: FetchHandler = async (request) => {
-		const response = await runWithLogContext({ requestId: resolveRequestId(request.headers.get("x-request-id")) }, () => current(request));
-		// Routed responses already carry it from the security middleware; only a response that skipped that hook (a preflight) needs the stamp.
-		if (response.headers.get(ROBOTS_TAG_HEADER) !== ROBOTS_TAG_VALUE) response.headers.set(ROBOTS_TAG_HEADER, ROBOTS_TAG_VALUE);
+	Object.defineProperty(app, "fetch", { value: wrapFetchBoundary(current), configurable: true, writable: true });
+}
 
-		return response;
-	};
-	Object.defineProperty(wrapped, FETCH_BOUNDARY, { value: true });
-	Object.defineProperty(app, "fetch", { value: wrapped, configurable: true, writable: true });
+/** Routed responses already carry it from the security middleware; only a response that skipped that hook (a preflight) needs the stamp. */
+function stampRobotsTag(response: Response): Response {
+	if (response.headers.get(ROBOTS_TAG_HEADER) !== ROBOTS_TAG_VALUE) response.headers.set(ROBOTS_TAG_HEADER, ROBOTS_TAG_VALUE);
+
+	return response;
 }
 
 /** Elysia recompiles its fetch handler in `compile()` (called by `listen`); rewrap it after every compile. */
@@ -128,7 +139,8 @@ export function createHttpApp(): HttpApp {
 	// One difference: a number in a Date field now passes the response check and is
 	// served as a number, where it used to fail with a 422. The response-cache hit
 	// path has always served pre-serialized bodies without the transform.
-	const app = new Elysia({ name: "ReelVault", aot: true, encodeSchema: false })
+	// Socket transport bounds are server-wide Bun options; Elysia drops the ones declared in `.ws(...)`.
+	const app = new Elysia({ name: "ReelVault", aot: true, encodeSchema: false, websocket: REALTIME_WEBSOCKET_OPTIONS })
 		// First, so every later hook and handler reads the cookies in the form Better Auth expects.
 		.use(cookieSchemeMiddleware)
 		.use(domainErrorsMiddleware)
@@ -209,9 +221,9 @@ export function createHttpApp(): HttpApp {
 			const routes = webStaticServerRoutes((request) => app.fetch(request));
 			if (routes) app.config.serve = { routes };
 
-			// Prime the spec synchronously at boot (direct handler call, no
-			// synthetic request); failure is logged by the primer and the
-			// lazy capture path remains the fallback.
+			// Prime the spec synchronously at boot (through the plugin's generator,
+			// never its memoizing route handler); failure is logged by the primer and
+			// the lazy capture path remains the fallback.
 			primeOpenApiSpec(app);
 
 			app.listen(options, callback);

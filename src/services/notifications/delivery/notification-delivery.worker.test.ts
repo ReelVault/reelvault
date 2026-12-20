@@ -397,6 +397,109 @@ describe("notification delivery worker webhook drain", () => {
 	});
 });
 
+describe("notification delivery worker webhook lanes", () => {
+	const RECIPIENTS = ["webhook-a", "webhook-b", "webhook-c", "webhook-d"];
+	const EVENTS_PER_RECIPIENT = 3;
+
+	/** One pending webhook row per event, target = recipient, arrival order = event index. */
+	async function seedWebhookLanes(): Promise<string[]> {
+		systemSettingsStore.setRuntimeValue(WEBHOOK_URL_KEY, "https://hooks.example.com/notify");
+		systemSettingsStore.setRuntimeValue(WEBHOOK_TYPES_KEY, "new_episode");
+		const ids = RECIPIENTS.flatMap((target) =>
+			Array.from({ length: EVENTS_PER_RECIPIENT }, (_, index) => ({ id: `${target}-${index}`, target, index })),
+		);
+		await insertNotifications(
+			client(),
+			ids.map(({ id }) => ({
+				id,
+				userId: "user-1",
+				profileId: "profile-1",
+				type: "new_episode",
+				title: id,
+				message: null,
+				data: {},
+				link: null,
+				sourcePluginId: null,
+			})),
+		);
+		await notificationDeliveriesRepository.insertBatch(
+			ids.map(({ id, target, index }) => ({
+				id: `delivery-${id}`,
+				notificationId: id,
+				channel: "webhook" as const,
+				target,
+				payload: null,
+				attempt: 0,
+				nextAttemptAt: T0,
+				status: "pending" as const,
+				lastErrorCode: null,
+				createdAt: new Date(T0.getTime() + index),
+			})),
+		);
+
+		return ids.map(({ id }) => id);
+	}
+
+	test("webhook deliveries to different recipients overlap while one recipient never has two in flight", async () => {
+		await seedWebhookLanes();
+		let inFlight = 0;
+		let maxInFlight = 0;
+		const inFlightByTarget = new Map<string, number>();
+		const maxInFlightByTarget = new Map<string, number>();
+		const dispatched: string[] = [];
+		stubs.push(
+			stubMethod(webhookTransport, "fetch", async (_url: string, init: RequestInit) => {
+				const id = String((JSON.parse(typeof init.body === "string" ? init.body : "{}") as { id?: string }).id);
+				const target = id.slice(0, id.lastIndexOf("-"));
+				inFlight++;
+				maxInFlight = Math.max(maxInFlight, inFlight);
+				const lane = (inFlightByTarget.get(target) ?? 0) + 1;
+				inFlightByTarget.set(target, lane);
+				maxInFlightByTarget.set(target, Math.max(maxInFlightByTarget.get(target) ?? 0, lane));
+				dispatched.push(id);
+				await Bun.sleep(5);
+				inFlight--;
+				inFlightByTarget.set(target, (inFlightByTarget.get(target) ?? 1) - 1);
+
+				return new Response("ok", { status: 200 });
+			}),
+		);
+
+		await externalWorker().drainDue(T0);
+
+		expect(RECIPIENTS.map((target) => maxInFlightByTarget.get(target))).toEqual(RECIPIENTS.map(() => 1));
+		expect(maxInFlight).toBeGreaterThan(1);
+		for (const target of RECIPIENTS) {
+			expect(dispatched.filter((id) => id.startsWith(`${target}-`))).toEqual(
+				Array.from({ length: EVENTS_PER_RECIPIENT }, (_, index) => `${target}-${index}`),
+			);
+		}
+		expect((await deliveries()).map((row) => row.status)).toEqual(Array.from({ length: 12 }, () => "delivered"));
+	});
+
+	test("a recipient whose webhook keeps failing is rescheduled without blocking another recipient", async () => {
+		await seedWebhookLanes();
+		stubs.push(
+			stubMethod(webhookTransport, "fetch", (_url: string, init: RequestInit) => {
+				const id = String((JSON.parse(typeof init.body === "string" ? init.body : "{}") as { id?: string }).id);
+				const rejected = id.startsWith("webhook-a-");
+
+				return Promise.resolve(new Response(rejected ? "busy" : "ok", { status: rejected ? 503 : 200 }));
+			}),
+		);
+
+		await externalWorker().drainDue(T0);
+
+		const rows = await deliveries();
+		expect(rows.filter((row) => row.target === "webhook-a").map((row) => [row.status, row.attempt, row.lastErrorCode])).toEqual(
+			Array.from({ length: EVENTS_PER_RECIPIENT }, () => ["pending", 1, "notifications.webhook_delivery_failed"]),
+		);
+		expect(rows.filter((row) => row.target !== "webhook-a").map((row) => row.status)).toEqual(
+			Array.from({ length: (RECIPIENTS.length - 1) * EVENTS_PER_RECIPIENT }, () => "delivered"),
+		);
+	});
+});
+
 describe("notification delivery worker delayed groups", () => {
 	test("a digest row queued before a restart is delivered by a fresh worker once its window ends", async () => {
 		await seedNotification(EVENT, { action: "digest", delayMs: 60_000 }, {});

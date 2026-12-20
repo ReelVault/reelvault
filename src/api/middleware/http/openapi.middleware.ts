@@ -1,5 +1,5 @@
 import type { ElysiaOpenAPIConfig } from "@elysiajs/openapi";
-import Elysia from "elysia";
+import Elysia, { type AnyElysia } from "elysia";
 import { buildJsonResponse } from "@/api/utils/etag.utils";
 import { serverConfig } from "@/config/server/server.config";
 import { createHash } from "@/utils/crypto/crypto.utils";
@@ -13,6 +13,8 @@ const logger = createLogger("OpenApiMiddleware");
 /** The spec is immutable for a running server: one serialize, one validator, one hour of reuse. */
 const OPENAPI_CACHE_CONTROL = "public, max-age=3600";
 const OPENAPI_VARY = "Accept-Encoding";
+/** Handed to the plugin explicitly: the boot assembly repeats it, so both sides must read one constant. */
+const OPENAPI_VERSION = "3.1.2";
 
 interface SerializedSpec {
 	body: string;
@@ -36,18 +38,6 @@ const SCALAR_INTEGRITY = "sha384-xe2T/vWpnA8/GyHv6E94/qAF/Ajwj9UzVI2Q5fRon0voFzu
 const UNPINNED_SCALAR_SCRIPT = `<script src="${SCALAR_CDN_URL}" crossorigin></script>`;
 const PINNED_SCALAR_SCRIPT = `<script src="${SCALAR_CDN_URL}" crossorigin integrity="${SCALAR_INTEGRITY}"></script>`;
 const HTML_HEAD_TAG = "<head>";
-
-/** The assembled host app, structurally: only its route table is read. */
-interface RouteHolder {
-	readonly routes: object;
-}
-
-/** The plugin's spec handler ignores its context argument and returns the document synchronously. */
-type SpecRouteHandler = () => unknown;
-
-function isSpecRouteHandler(value: unknown): value is SpecRouteHandler {
-	return typeof value === "function";
-}
 
 function isResponseThunk(value: unknown): value is () => unknown {
 	return typeof value === "function";
@@ -88,16 +78,21 @@ interface OpenApiSpecCache {
 	/** Captures a published document; returns it only when this call captured it. */
 	capture(responseValue: unknown): SerializedSpec | undefined;
 	current(): SerializedSpec | undefined;
-	/** Invokes the assembled app's spec handler directly; never throws. */
-	prime(app: RouteHolder): boolean;
+	/** Generates the document at boot and captures it; never throws. */
+	prime(app: AnyElysia): boolean;
 }
 
 /**
  * One serialized spec per cache: the first published document wins, so the
  * request path and boot-time priming share one capture routine and the
  * served bytes stay identical either way.
+ *
+ * `generate` builds the document from the app. Boot passes the plugin's own
+ * generator rather than invoking its spec route handler: that handler memoizes
+ * the whole document on the plugin for the process lifetime, while the
+ * serialized spec is all that is ever served afterwards.
  */
-export function createOpenApiSpecCache(): OpenApiSpecCache {
+export function createOpenApiSpecCache(generate: (app: AnyElysia) => unknown): OpenApiSpecCache {
 	let serializedSpec: SerializedSpec | undefined;
 
 	const capture = (responseValue: unknown): SerializedSpec | undefined => {
@@ -119,17 +114,11 @@ export function createOpenApiSpecCache(): OpenApiSpecCache {
 		return serializedSpec;
 	};
 
-	const prime = (app: RouteHolder): boolean => {
+	const prime = (app: AnyElysia): boolean => {
 		if (serializedSpec) return true;
 		let captured = false;
 		try {
-			for (const route of Object.values(app.routes)) {
-				if (!isRecord(route)) continue;
-				const { method, path, handler } = route;
-				if (typeof method !== "string" || method.toUpperCase() !== "GET" || path !== specPath || !isSpecRouteHandler(handler)) continue;
-				captured = capture(handler()) !== undefined;
-				break;
-			}
+			captured = capture(generate(app)) !== undefined;
 		} catch (error) {
 			logger.warn("Failed to prime the OpenAPI spec at boot; the first request will generate it", { error });
 		}
@@ -140,11 +129,12 @@ export function createOpenApiSpecCache(): OpenApiSpecCache {
 	return { capture, current: () => serializedSpec, prime };
 }
 
-const openApiSpecCache = createOpenApiSpecCache();
+/** The cache the mounted middleware serves from; installed only when the OpenAPI surface is enabled. */
+let openApiSpecCache: OpenApiSpecCache | undefined;
 
 /** Primes the singleton cache from the assembled host app; the lazy request path stays intact as the fallback. */
-export function primeOpenApiSpec(app: RouteHolder): boolean {
-	return openApiSpecCache.prime(app);
+export function primeOpenApiSpec(app: AnyElysia): boolean {
+	return openApiSpecCache?.prime(app) ?? false;
 }
 
 /** Shared with the published-document parity test; the plugin consumes the same object. */
@@ -207,6 +197,31 @@ export const openApiDocumentation = {
 } satisfies NonNullable<ElysiaOpenAPIConfig["documentation"]>;
 
 /**
+ * The plugin's own document assembly (its `toFullSchema`), reproduced over the
+ * exported `toOpenAPISchema` output: the same documentation object is merged the
+ * same way and in the same key order (an overwritten key keeps its original
+ * position, which the ETag depends on). This documentation carries no
+ * `paths`/`components.schemas` overrides, so those two merges of the original
+ * are the generated values alone. Keep in step with the plugin on upgrade - the
+ * published-document parity test compares the result with its output.
+ */
+function assembleDocument(generated: { paths: Record<string, unknown>; components: { schemas: Record<string, unknown> } }): unknown {
+	return {
+		...openApiDocumentation,
+		openapi: OPENAPI_VERSION,
+		tags: openApiDocumentation.tags,
+		// The plugin merges its info defaults under this documentation; every field
+		// is set here, so the copy is the merged result.
+		info: { ...openApiDocumentation.info },
+		paths: { ...generated.paths },
+		components: {
+			...openApiDocumentation.components,
+			schemas: { ...generated.components.schemas },
+		},
+	};
+}
+
+/**
  * Interactive API reference at `/openapi`. Public by design (the spec is the
  * contract for external integrations); `OPENAPI_DOCS_ENABLED=false` removes
  * the route entirely on deployments that do not want the surface enumerated.
@@ -214,7 +229,11 @@ export const openApiDocumentation = {
 export const openapiMiddleware = new Elysia({ name: "OpenAPI" });
 
 if (serverConfig.api.openapi.enabled) {
-	const { default: openapi } = await import("@elysiajs/openapi");
+	const { default: openapi, toOpenAPISchema } = await import("@elysiajs/openapi");
+	const specCache = createOpenApiSpecCache((app) =>
+		assembleDocument(toOpenAPISchema(app, undefined, undefined, undefined, OPENAPI_VERSION)),
+	);
+	openApiSpecCache = specCache;
 
 	const respond = (request: Request, spec: SerializedSpec): Response | Promise<Response> =>
 		buildJsonResponse({
@@ -230,15 +249,17 @@ if (serverConfig.api.openapi.enabled) {
 		});
 
 	// A warm hit skips the OpenAPI handler, the JSON.stringify and the compression
-	// hook (mapResponse ignores pre-built Responses). The first request captures the
-	// plugin's own document, so the published bytes stay identical to its output.
-	// Capture lives in onAfterHandle, not mapResponse: compression is a mapResponse
-	// hook registered earlier, so it would turn the document into a Response before
-	// a mapResponse capture could see the record — an Accept-Encoding first request
-	// would then never prime the cache. onAfterHandle runs before every mapResponse
-	// hook regardless of registration order, and its pre-built Response (compressed
-	// per negotiated encoding, memoized on the spec) is one the compression hook
-	// passes through untouched.
+	// hook (mapResponse ignores pre-built Responses). The boot prime and a first
+	// request both capture one document, so the published bytes stay identical to
+	// the plugin's own output. Capture lives in onAfterHandle, not mapResponse:
+	// compression is a mapResponse hook registered earlier, so it would turn the
+	// document into a Response before a mapResponse capture could see the record -
+	// an Accept-Encoding first request would then never prime the cache.
+	// onAfterHandle runs before every mapResponse hook regardless of registration
+	// order, and its pre-built Response (compressed per negotiated encoding,
+	// memoized on the spec) is one the compression hook passes through untouched.
+	// The cache answers GET only: a HEAD spec request still runs the plugin handler
+	// (its headers already differ from GET's) and would repopulate its memo.
 	openapiMiddleware
 		// The surface mounts before the rate limiter, so it pays its own budget here.
 		// Registered first: a throttled request is refused before the spec is served.
@@ -253,7 +274,7 @@ if (serverConfig.api.openapi.enabled) {
 			new Elysia({ name: "OpenApiSpecCache" })
 				.onBeforeHandle(({ path, request }) => {
 					let cached: Response | Promise<Response> | undefined;
-					const cachedSpec = openApiSpecCache.current();
+					const cachedSpec = specCache.current();
 					if (request.method === "GET" && path === specPath && cachedSpec) {
 						cached = respond(request, cachedSpec);
 					}
@@ -263,7 +284,7 @@ if (serverConfig.api.openapi.enabled) {
 				.onAfterHandle(({ path, request, responseValue }) => {
 					let generated: Response | Promise<Response> | undefined;
 					const isSpecRequest = request.method === "GET" && path === specPath;
-					const captured = isSpecRequest ? openApiSpecCache.capture(responseValue) : undefined;
+					const captured = isSpecRequest ? specCache.capture(responseValue) : undefined;
 					if (captured) {
 						generated = respond(request, captured);
 					}
@@ -290,6 +311,7 @@ if (serverConfig.api.openapi.enabled) {
 		.use(
 			openapi({
 				path: serverConfig.api.openapi.path,
+				openapiVersion: OPENAPI_VERSION,
 				documentation: openApiDocumentation,
 				scalar: { version: SCALAR_API_REFERENCE_VERSION },
 			}),

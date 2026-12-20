@@ -157,57 +157,31 @@ describe("OpenAPI UI page", () => {
 	});
 });
 
-describe("primed OpenAPI document", () => {
-	test("priming a fresh cache captures the published document and freezes it against later routes", () => {
-		const cache = createOpenApiSpecCache();
-		const app: Elysia = new Elysia();
-		app.use(compressionMiddleware);
-		app.use(openapiMiddleware);
-		app.use(apiRouter);
+describe("OpenAPI spec cache", () => {
+	test("keeps the first captured document and ignores later ones", () => {
+		const cache = createOpenApiSpecCache(() => ({ paths: {} }));
+		const first = cache.capture({ paths: { "/first": {} } });
+		const second = cache.capture({ paths: { "/second": {} } });
 
-		expect(cache.prime(app)).toBe(true);
-		app.get("/openapi-prime-probe", () => "probe");
-		expect(cache.prime(app)).toBe(true);
-
-		const primed = cache.current();
-		expect(primed?.etag).toMatch(STRONG_ETAG_PATTERN);
-		expect(primed?.body.includes('"/v1/health/live"')).toBe(true);
-		expect(primed?.body.includes('"operationId":"getHealthLive"')).toBe(true);
-		expect(primed?.body.includes('"/openapi-prime-probe"')).toBe(false);
-	});
-
-	test("priming returns false when the spec handler throws, leaving the cache cold for the lazy path", () => {
-		const cache = createOpenApiSpecCache();
-		const app = {
-			routes: [
-				{
-					method: "GET",
-					path: `${serverConfig.api.openapi.path}/json`,
-					handler: () => {
-						throw new Error("spec generation exploded");
-					},
-				},
-			],
-		};
-
-		expect(cache.prime(app)).toBe(false);
-		expect(cache.current()).toBeUndefined();
+		expect(second).toBeUndefined();
+		expect(cache.current()).toBe(first);
+		expect(cache.current()?.body.includes("/first")).toBe(true);
+		expect(cache.current()?.body.includes("/second")).toBe(false);
 	});
 
 	test("priming refuses an empty document so a racing registration cannot freeze an incomplete spec", () => {
-		const cache = createOpenApiSpecCache();
-		const app = {
-			routes: [{ method: "GET", path: `${serverConfig.api.openapi.path}/json`, handler: () => ({ paths: {} }) }],
-		};
+		const cache = createOpenApiSpecCache(() => ({ paths: {} }));
 
-		expect(cache.prime(app)).toBe(false);
+		expect(cache.prime(new Elysia())).toBe(false);
 		expect(cache.current()).toBeUndefined();
 	});
 
-	test("priming returns false when the app has no spec route", () => {
-		const cache = createOpenApiSpecCache();
+	test("priming returns false when generation throws, leaving the cache cold for the lazy path", () => {
+		const cache = createOpenApiSpecCache(() => {
+			throw new Error("spec generation exploded");
+		});
 
-		expect(cache.prime({ routes: [] })).toBe(false);
+		expect(cache.prime(new Elysia())).toBe(false);
 		expect(cache.current()).toBeUndefined();
 	});
 });

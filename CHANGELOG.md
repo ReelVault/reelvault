@@ -481,6 +481,10 @@
 
 ### Performance
 
+- **The OpenAPI document is not retained for the process lifetime** - boot primes the plugin generator and keeps only the serialized spec: ~44k fewer objects and ~2 MB less heap, RSS median **216 -> 205 MB**, first request 9.2 ms instead of 63.2 ms unprimed.
+- **The fetch boundary is a pure extracted wrapper with its invariant pinned** - no lint-clean reproducible win was found (the faster `.then` form is lint-banned), so the one-ALS-enter-per-request rule is now a test.
+- **Realtime sockets get explicit transport bounds** - 8 MiB backpressure with close-on-limit and a 16 KiB inbound cap: a stuck client is closed at **8.0 MiB instead of 16.0 MiB** (RSS +12.5 vs +20.3 MiB), a normal client still gets 200/200 frames.
+- **Notification webhooks deliver per-recipient lanes in parallel** - a keyed pool keeps the per-recipient order: 10 recipients x 5 events **505 -> 153 ms** (3.3x); production has one webhook target, so the pool degenerates to one lane today.
 - **A lone stream gets more encoder threads** - the split divides by two instead of three (min 1, cap 8): a 720p lone encode drops **2.79 -> 1.26 s (-55%)** with flat CPU, while four concurrent streams keep their share.
 - **Decoder threads are budgeted too** - the input side gets the same split budget as the encoder: decode parallelism on four streams fell from 3.2 to 1.0 cores with the same total CPU and identical decoded output.
 - **Downloads yield to playback** - download concurrency is the shared software-transcode limit minus active streams (floored at one): four streams plus downloads finish **39% sooner** (7.1 -> 4.3 s).

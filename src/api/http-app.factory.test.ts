@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,7 +7,9 @@ import cors from "@elysiajs/cors";
 import Elysia from "elysia";
 import { env } from "@/config/env.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { createHttpApp } from "./http-app.factory";
+import { currentLogContext } from "@/utils/logging/log-context.utils";
+import { stubMethod } from "../../tests/helpers/method-stub.helper";
+import { createHttpApp, wrapFetchBoundary } from "./http-app.factory";
 
 const NO_INDEX = "noindex, nofollow, noarchive, nosnippet, noimageindex";
 
@@ -186,6 +189,29 @@ describe("cast receiver access", () => {
 
 		expect(response.status).toBe(204);
 		expect(response.headers.get("access-control-allow-origin")).toBe("https://receiver.example");
+	});
+});
+
+describe("realtime websocket transport", () => {
+	test("passes the realtime socket bounds to the Bun server it starts", () => {
+		// Elysia drops ws options declared on the route, so the only way to prove the
+		// bounds reach Bun is to capture the serve config at listen time.
+		let captured: { websocket?: Record<string, unknown> } | undefined;
+		const stub = stubMethod(Bun, "serve", (options) => {
+			captured = options;
+			return { port: 0, stop: () => undefined, reload: () => undefined, upgrade: () => true };
+		});
+		try {
+			createHttpApp().listen({ port: 0, hostname: "127.0.0.1", maxRequestBodySize: 1024, idleTimeout: 30 }, () => undefined);
+		} finally {
+			stub.restore();
+		}
+
+		expect(captured?.websocket).toMatchObject({
+			maxPayloadLength: 16 * 1024,
+			backpressureLimit: 8 * 1024 * 1024,
+			closeOnBackpressureLimit: true,
+		});
 	});
 });
 
@@ -371,5 +397,33 @@ describe("search engine indexing", () => {
 			env.APP_WEB_DIST = previousDist;
 			rmSync(root, { recursive: true, force: true });
 		}
+	});
+});
+
+describe("fetch boundary", () => {
+	test("enters the log context once per request, carrying the client request id", async () => {
+		const originalRun = AsyncLocalStorage.prototype.run;
+		let enters = 0;
+		Object.defineProperty(AsyncLocalStorage.prototype, "run", {
+			configurable: true,
+			writable: true,
+			value(this: AsyncLocalStorage<unknown>, store: unknown, callback: () => unknown, ...args: unknown[]): unknown {
+				enters++;
+				return originalRun.call(this, store, callback, ...args);
+			},
+		});
+		let observed: string | undefined;
+		try {
+			const boundary = wrapFetchBoundary(() => {
+				observed = currentLogContext()?.requestId;
+				return new Response("ok");
+			});
+			await boundary(new Request("http://localhost:3030/v1/server", { headers: { "x-request-id": "client-req-1" } }));
+		} finally {
+			AsyncLocalStorage.prototype.run = originalRun;
+		}
+
+		expect(observed).toBe("client-req-1");
+		expect(enters).toBe(1);
 	});
 });
