@@ -290,7 +290,7 @@ Shutdown order (`shutdownSteps` in `src/index.ts`): systemd-watchdog, streaming,
 playback-progress, notification-deliveries, realtime, discovery, http, library-watchers,
 resource-allocator, system-resources, server-rescue, event-loop-blocker, workers,
 xml-parse-pool, sidecar-artwork, download-sweeps, ffmpeg, plugins, bulk-download-pool,
-database, instance-lock. (Streaming before realtime: ending
+sidecar-sync, database, instance-lock. (Streaming before realtime: ending
 sessions emits frames/events to still-live realtime; playback-progress flushes
 coalesced positions after streaming, before realtime/DB; notification-deliveries
 stops the durable outbox poller and waits for its drain in flight while realtime,

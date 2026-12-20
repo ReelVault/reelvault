@@ -159,6 +159,7 @@
 
 ### Fixes
 
+- **Queued sidecar rewrites finish before shutdown** - the metadata sidecar sync drains its in-flight and queued keyed writes before the database closes, so a rewrite requested just before shutdown is no longer lost until the next mutation.
 - **A failed cleanup no longer hides the original plugin error** - when installing or extracting a plugin fails and removing its staging files also fails, the caller gets the original error (the cleanup failure is logged); a cleanup failure after an otherwise successful operation still propagates exactly as before.
 - **Rate-limit and input-validation error responses are declared in the API contract** - every rate-limited operation declares `429` (except the public plugin UI and HLS segment routes outside the limiter), and every operation whose request schema can reject input declares `400`, alongside the missing authentication, origin and plugin-route errors, with the published snapshot and completeness gate updated.
 - **Offsite retention leaves copies from another server instance alone** - backup manifests record the data directory's instance identity, and target retention only counts and deletes this instance's automated copies; manifestless, legacy and foreign-instance copies in a shared target directory or prefix are never deleted.

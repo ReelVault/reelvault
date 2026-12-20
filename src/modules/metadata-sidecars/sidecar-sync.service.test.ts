@@ -329,3 +329,58 @@ describe("sidecarSyncService scheduling", () => {
 		gates.get("metadata-b")?.();
 	});
 });
+
+// Runs last: drain latches the singleton for the rest of the process, as it does at shutdown.
+describe("sidecarSyncService shutdown drain", () => {
+	test("drain finishes the queued rewrite and its re-run, then refuses a title scheduled after it started", async () => {
+		const drainingMovieId = await seedTitle("metadata-drain");
+		const lateMovieId = await seedTitle("metadata-late");
+		const libraryId = await seedLibrary("Movies", "database_and_sidecar", "/media");
+		await seedFile(libraryId, "/media/drain/drain.mkv", "metadata-drain", drainingMovieId);
+		await seedFile(libraryId, "/media/late/late.mkv", "metadata-late", lateMovieId);
+		const gates = new Map<string, Array<() => void>>();
+		const written: string[] = [];
+		const refused: string[] = [];
+		activeStubs.push(
+			stubMethod(sidecarMetadataWriter, "saveMovie", (input: { metadataId: string }) => {
+				written.push(input.metadataId);
+
+				return new Promise((resolve) => {
+					const pendingGates = gates.get(input.metadataId) ?? [];
+					pendingGates.push(() => resolve({ documentPath: "", writtenFiles: [] }));
+					gates.set(input.metadataId, pendingGates);
+				});
+			}),
+			stubMethod(sidecarSyncService.logger, "debug", (_message: string, meta?: { metadataId?: string }) => {
+				if (meta?.metadataId) refused.push(meta.metadataId);
+			}),
+		);
+
+		sidecarSyncService.scheduleSync("metadata-drain");
+		await until(() => written.length === 1);
+		// A second request while the first run reads asks for exactly one re-run.
+		sidecarSyncService.scheduleSync("metadata-drain");
+
+		let drained = false;
+		const drain = sidecarSyncService.drain().then(() => {
+			drained = true;
+		});
+		sidecarSyncService.scheduleSync("metadata-late");
+
+		await Bun.sleep(20);
+		// The gated write still runs, so the drain cannot have resolved; the late title is refused.
+		expect(drained).toBe(false);
+		expect(written).toEqual(["metadata-drain"]);
+		expect(refused).toEqual(["metadata-late"]);
+
+		gates.get("metadata-drain")?.[0]?.();
+		await until(() => written.length === 2);
+		// The re-run scheduled by the finished run is part of the drain, not a new title.
+		expect(drained).toBe(false);
+
+		gates.get("metadata-drain")?.[1]?.();
+		await drain;
+		expect(drained).toBe(true);
+		expect(written).toEqual(["metadata-drain", "metadata-drain"]);
+	});
+});

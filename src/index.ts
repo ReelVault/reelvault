@@ -57,6 +57,7 @@ import { assertFFMpegAvailable } from "./integrations/ffmpeg/ffmpeg.environment"
 import { ffMpegService } from "./integrations/ffmpeg/ffmpeg.service";
 import { assertFFProbeAvailable } from "./integrations/ffprobe/ffprobe.environment";
 import { downloadsService } from "./modules/downloads/downloads.service";
+import { sidecarSyncService } from "./modules/metadata-sidecars/sidecar-sync.service";
 import { terminateXmlParsePool } from "./modules/metadata-sidecars/xml/xml-parse.pool";
 import { realtimeService } from "./modules/realtime/realtime.service";
 import { registerProviderIdSource } from "./modules/recognition/utils/recognition.utils";
@@ -620,6 +621,11 @@ const shutdownSteps: ShutdownStep[] = [
 		run: () => closeBulkDownloadFetchSession(),
 		timeoutMs: SHUTDOWN_FAST_STEP_MS,
 	},
+	// Sidecar rewrites are keyed in memory: a queued one would be lost when the
+	// process exits. Last writer before the database closes, and after plugins,
+	// whose teardown can still write metadata through the same services. Kept on
+	// one line: this file is at its enforced line limit (default 5 s step budget).
+	{ name: "sidecar-sync", message: "Draining sidecar syncs...", run: () => sidecarSyncService.drain(), awaitSettleOnTimeout: true },
 	{
 		name: "database",
 		message: "Closing database...",

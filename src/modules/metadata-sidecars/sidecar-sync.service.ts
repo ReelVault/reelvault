@@ -3,7 +3,6 @@ import { librariesRepository } from "@/repositories/libraries/libraries.reposito
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { groupBy } from "@/utils/array/array.utils";
 import { createSemaphore, detach } from "@/utils/async/promise.utils";
-import { MemoryCache } from "@/utils/cache/memory.cache";
 import { errorMessage } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
@@ -24,11 +23,18 @@ class SidecarSyncService {
 	readonly logger = createLogger("SidecarSyncService");
 
 	private readonly storage = new SidecarMetadataStorageService(sidecarMetadataWriter);
-	/** In-flight sync per metadataId — a second request schedules one re-run instead of a parallel write. */
-	private readonly inFlight = new MemoryCache<Promise<void>>({ ttlMs: -1, maxSize: 1_000, name: "sidecar.inflight-syncs" });
+	/**
+	 * In-flight sync per metadataId — a second request schedules one re-run
+	 * instead of a parallel write. A plain Map, not a bounded LRU cache: the
+	 * shutdown drain must see every queued run, and an LRU eviction while a run
+	 * still waits for the semaphore would hide it from the drain.
+	 */
+	private readonly inFlight = new Map<string, Promise<void>>();
 	private readonly rerunRequested = new Set<string>();
 	/** Bounds how many titles rewrite sidecars at once during a catalog-wide refresh. */
 	private readonly semaphore = createSemaphore(() => systemResourcesService.getIoConcurrency());
+	/** Latched by the shutdown drain: no new title is accepted after it. */
+	private isDraining = false;
 
 	/**
 	 * Queues a sidecar rewrite for one title. Concurrent requests for the same
@@ -37,8 +43,34 @@ class SidecarSyncService {
 	 * sync per title.
 	 */
 	scheduleSync(metadataId: string): void {
+		if (this.isDraining) {
+			// Shutdown started: the drain only owns what was accepted before it. A run
+			// started now would outlive the drain and could write after the database closes.
+			this.logger.debug("Sidecar sync skipped during shutdown", { metadataId });
+
+			return;
+		}
+
+		this.enqueueSync(metadataId);
+	}
+
+	/**
+	 * Stops accepting new titles and waits until every queued or running rewrite
+	 * has been written, including the one re-run a run schedules when its data
+	 * changed while it was reading. Runs as a shutdown step before the database closes.
+	 */
+	async drain(): Promise<void> {
+		this.isDraining = true;
+		// Re-check after every settle: a finished run may have enqueued its re-run.
+		while (this.inFlight.size > 0) {
+			await Promise.allSettled(this.inFlight.values());
+		}
+	}
+
+	/** Queues one run, or one re-run when the title is already running. */
+	private enqueueSync(metadataId: string): void {
 		if (this.inFlight.has(metadataId)) {
-			// Data may change again while the current run reads — ask for one re-run.
+			// Data may change again while the current run reads - ask for one re-run.
 			this.rerunRequested.add(metadataId);
 
 			return;
@@ -56,7 +88,8 @@ class SidecarSyncService {
 			this.logger.warn("Sidecar sync failed", { metadataId, error: errorMessage(error) });
 		} finally {
 			this.inFlight.delete(metadataId);
-			if (this.rerunRequested.delete(metadataId)) this.scheduleSync(metadataId);
+			// The re-run belongs to the accepted work, so it is queued even during the drain.
+			if (this.rerunRequested.delete(metadataId)) this.enqueueSync(metadataId);
 		}
 	}
 
