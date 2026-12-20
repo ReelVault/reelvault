@@ -251,16 +251,38 @@ export function seedSimilarity(
 	return top.reduce((sum, value) => sum + value, 0) / top.length;
 }
 
+type ClosestSeedMatch = { id: string; similarity: number } | null;
+
+/**
+ * One closest-seed answer per (seed list, candidate) pair: the Discover build
+ * asks the same pair once in the similarity-scale pass and once per candidate
+ * in the scorer. The seed list is the profile's immutable array, so its
+ * identity is the guard; both maps are weak, so entries retire with the
+ * request that built them. The answer object is shared and must only be read.
+ */
+const closestSeedCache = new WeakMap<readonly RecommendationSeedVector[], WeakMap<RecommendationItemVector, ClosestSeedMatch>>();
+
+function closestSeedCacheFor(seedVectors: readonly RecommendationSeedVector[]): WeakMap<RecommendationItemVector, ClosestSeedMatch> {
+	const existing = closestSeedCache.get(seedVectors);
+	if (existing) return existing;
+
+	const created = new WeakMap<RecommendationItemVector, ClosestSeedMatch>();
+	closestSeedCache.set(seedVectors, created);
+	return created;
+}
+
 /** Closest single seed, used both for qualification and for slate bucket coverage. */
-export function closestSeed(
-	candidate: RecommendationItemVector,
-	seedVectors: readonly RecommendationSeedVector[],
-): { id: string; similarity: number } | null {
-	let best: { id: string; similarity: number } | null = null;
+export function closestSeed(candidate: RecommendationItemVector, seedVectors: readonly RecommendationSeedVector[]): ClosestSeedMatch {
+	const cache = closestSeedCacheFor(seedVectors);
+	const cached = cache.get(candidate);
+	if (cached !== undefined) return cached;
+
+	let best: ClosestSeedMatch = null;
 	for (const entry of seedVectors) {
 		const similarity = cosineSimilarity(candidate, entry.vector);
 		if (best === null || similarity > best.similarity) best = { id: entry.seed.metadataId, similarity };
 	}
+	cache.set(candidate, best);
 
 	return best;
 }

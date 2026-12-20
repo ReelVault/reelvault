@@ -34,6 +34,47 @@ describe("closest seed", () => {
 
 		expect(closestSeed(candidate, [seed])?.similarity).toBe(0);
 	});
+
+	// Mutation caught: dropping the per-(seed list, candidate) memo makes the
+	// second call build a fresh answer object instead of returning the first.
+	test("reuses the closest seed computed for the same seed list and candidate", () => {
+		const shared = recommendationFeatureKey("keyword", "medical-drama");
+		const candidate = vector([[shared, 1]]);
+		const seeds = [seedVector([[shared, 1]])];
+
+		const first = closestSeed(candidate, seeds);
+		const second = closestSeed(candidate, seeds);
+
+		expect(first?.similarity).toBe(1);
+		expect(second).toBe(first);
+	});
+
+	// Mutation caught: a memo keyed only by the seed list (no inner candidate
+	// key) would answer the second candidate with the first candidate's seed.
+	test("keeps closest seeds of different candidates apart for one seed list", () => {
+		const shared = recommendationFeatureKey("keyword", "medical-drama");
+		const seeds = [seedVector([[shared, 1]])];
+
+		expect(closestSeed(vector([[shared, 1]]), seeds)?.similarity).toBe(1);
+		expect(closestSeed(vector([[shared, 0.25]]), seeds)?.similarity).toBeCloseTo(0.25, 10);
+	});
+
+	// Mutation caught: keying the memo by candidate alone would answer the
+	// second seed list with the first list's cached seed.
+	test("keeps closest seeds of different seed lists apart", () => {
+		const shared = recommendationFeatureKey("keyword", "medical-drama");
+		const candidate = vector([[shared, 1]]);
+		const half = seedVector([
+			[shared, 0.5],
+			[recommendationFeatureKey("keyword", "other"), Math.sqrt(0.75)],
+		]);
+
+		const first = closestSeed(candidate, [seedVector([[shared, 1]])]);
+		const second = closestSeed(candidate, [half]);
+
+		expect(first?.similarity).toBe(1);
+		expect(second?.similarity).toBeCloseTo(0.5, 10);
+	});
 });
 
 describe("seed similarity", () => {
