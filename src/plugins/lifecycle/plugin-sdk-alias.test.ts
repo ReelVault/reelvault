@@ -1,9 +1,45 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { cp, mkdir, mkdtemp, readdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { ensurePluginSdkShim } from "./plugin-sdk-alias.utils";
+
+const shimPath = (pluginsDirectory: string): string => join(pluginsDirectory, "node_modules", "@reelvault", "sdk");
+
+/** Content hash of every file under `directory`, keyed by its relative path. */
+async function hashDirectory(directory: string): Promise<string> {
+	const hash = createHash("sha256");
+	for (const entry of (await readdir(directory, { recursive: true })).toSorted()) {
+		const path = join(directory, entry);
+		if (!(await stat(path)).isFile()) continue;
+		hash.update(`${entry}\0`);
+		hash.update(await readFile(path));
+		hash.update("\0");
+	}
+
+	return hash.digest("hex");
+}
+
+/** File mtimes keyed by relative path, to prove a boot wrote nothing. */
+async function mtimes(directory: string): Promise<Record<string, number>> {
+	const result: Record<string, number> = {};
+	for (const entry of (await readdir(directory, { recursive: true })).toSorted()) {
+		const path = join(directory, entry);
+		const stats = await stat(path);
+		if (stats.isFile()) result[entry] = stats.mtimeMs;
+	}
+
+	return result;
+}
+
+async function setMtimes(directory: string, time: Date): Promise<void> {
+	for (const entry of await readdir(directory, { recursive: true })) {
+		const path = join(directory, entry);
+		if ((await stat(path)).isFile()) await utimes(path, time, time);
+	}
+}
 
 describe("plugin sdk shim", () => {
 	test("lets an installed plugin resolve the SDK by package name", async () => {
@@ -63,6 +99,56 @@ describe("plugin sdk shim", () => {
 			expect(Object.keys(plugin).toSorted()).toEqual(Object.keys(host).toSorted());
 		} finally {
 			await removeTree(pluginsDirectory);
+		}
+	});
+
+	test("leaves an unchanged shim byte-identical and untouched on the next boot", async () => {
+		const firstBoot = await mkdtemp(join(tmpdir(), `reelvault-plugin-shim-first-${process.pid}-`));
+		const secondBoot = await mkdtemp(join(tmpdir(), `reelvault-plugin-shim-second-${process.pid}-`));
+		try {
+			await ensurePluginSdkShim(firstBoot);
+			const goldenHash = await hashDirectory(shimPath(firstBoot));
+
+			// A fresh process with the shim a previous boot already wrote.
+			const shim = shimPath(secondBoot);
+			await cp(shimPath(firstBoot), shim, { recursive: true });
+			const previousBoot = new Date("2001-02-03T04:05:06Z");
+			await setMtimes(shim, previousBoot);
+			const before = await mtimes(shim);
+
+			await ensurePluginSdkShim(secondBoot);
+
+			expect(await hashDirectory(shim)).toBe(goldenHash);
+			expect(await mtimes(shim)).toEqual(before);
+		} finally {
+			await Promise.all([removeTree(firstBoot), removeTree(secondBoot)]);
+		}
+	});
+
+	test("repairs a shim left behind by an older SDK version", async () => {
+		const firstBoot = await mkdtemp(join(tmpdir(), `reelvault-plugin-shim-current-${process.pid}-`));
+		const staleBoot = await mkdtemp(join(tmpdir(), `reelvault-plugin-shim-stale-${process.pid}-`));
+		try {
+			await ensurePluginSdkShim(firstBoot);
+			const goldenHash = await hashDirectory(shimPath(firstBoot));
+
+			const shim = shimPath(staleBoot);
+			await cp(shimPath(firstBoot), shim, { recursive: true });
+			const manifestPath = join(shim, "package.json");
+			const manifest = await Bun.file(manifestPath).json();
+			manifest.version = "0.0.0-older";
+			await writeFile(manifestPath, `${JSON.stringify(manifest, null, "\t")}\n`);
+			const staleBootTime = new Date("2001-02-03T04:05:06Z");
+			await utimes(manifestPath, staleBootTime, staleBootTime);
+
+			await ensurePluginSdkShim(staleBoot);
+
+			expect(await hashDirectory(shim)).toBe(goldenHash);
+			const sdkManifest = await Bun.file(join(import.meta.dir, "../../../node_modules/@reelvault/sdk/package.json")).json();
+			expect((await Bun.file(manifestPath).json()).version).toBe(sdkManifest.version);
+			expect((await stat(manifestPath)).mtimeMs).toBeGreaterThan(staleBootTime.getTime());
+		} finally {
+			await Promise.all([removeTree(firstBoot), removeTree(staleBoot)]);
 		}
 	});
 });

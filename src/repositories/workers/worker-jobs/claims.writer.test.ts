@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { countStatements } from "../../../../tests/helpers/statement-count.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { cancelRunningWithSchedule, complete, type ScheduleFold, updateProgress } from "./claims.writer";
+import { cancelRunningWithSchedule, complete, postponePending, type ScheduleFold, updateProgress } from "./claims.writer";
 
 const { sqlite } = useTestDatabase();
 
@@ -131,5 +132,60 @@ describe("terminal job writes", () => {
 			cancelled: 1,
 			status: "cancelled",
 		});
+	});
+});
+
+function seedJob(id: string, options: { workerId?: string; status?: string; runAt?: number } = {}): void {
+	const runAt = options.runAt ?? 0;
+	sqlite().run("INSERT INTO worker_jobs (id, worker_id, data, status, run_at, created_at, updated_at) VALUES (?, ?, '{}', ?, ?, ?, ?)", [
+		id,
+		options.workerId ?? "w-pace",
+		options.status ?? "pending",
+		runAt,
+		runAt,
+		runAt,
+	]);
+}
+
+function jobRunAt(id: string): number | null {
+	const row = sqlite().query("SELECT run_at AS runAt FROM worker_jobs WHERE id = ?").get(id) as { runAt: number } | null;
+
+	return row?.runAt ?? null;
+}
+
+describe("postponePending", () => {
+	test("returns zero and moves nothing when no pending job of the worker is due", async () => {
+		seedJob("future", { runAt: 20 });
+		seedJob("other-worker", { workerId: "w-other", runAt: 0 });
+
+		expect(await postponePending("w-pace", new Date(10_000))).toBe(0);
+		expect(jobRunAt("future")).toBe(20);
+		expect(jobRunAt("other-worker")).toBe(0);
+	});
+
+	test("returns the exact number of postponed rows and leaves future, running and foreign jobs in place", async () => {
+		seedJob("due-1", { runAt: 0 });
+		seedJob("due-2", { runAt: 0 });
+		seedJob("due-3", { runAt: 0 });
+		seedJob("future", { runAt: 20 });
+		seedJob("running", { status: "running", runAt: 0 });
+		seedJob("other-worker", { workerId: "w-other", runAt: 0 });
+
+		expect(await postponePending("w-pace", new Date(10_000))).toBe(3);
+		expect(["due-1", "due-2", "due-3"].map(jobRunAt)).toEqual([10, 10, 10]);
+		expect(jobRunAt("future")).toBe(20);
+		expect(jobRunAt("running")).toBe(0);
+		expect(jobRunAt("other-worker")).toBe(0);
+	});
+
+	test("reads the driver's changes count instead of materializing returned rows", async () => {
+		seedJob("due-1", { runAt: 0 });
+		seedJob("due-2", { runAt: 0 });
+
+		const { result, statements } = await countStatements(sqlite(), async () => await postponePending("w-pace", new Date(10_000)));
+
+		expect(result).toBe(2);
+		expect(statements).toHaveLength(1);
+		expect(statements[0]?.toLowerCase()).not.toContain("returning");
 	});
 });

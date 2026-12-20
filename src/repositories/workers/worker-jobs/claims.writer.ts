@@ -454,14 +454,16 @@ export async function requeueRunning(id: string, runnerId: string, reason: strin
  * Jobs already scheduled later keep their time; running jobs are untouched.
  */
 export async function postponePending(workerId: string, earliestRunAt: Date): Promise<number> {
-	const rows = await databaseFactory
+	// The driver's changes count is the row count: a RETURNING clause here would
+	// materialize every postponed row (16k on a real trickplay backlog) just to
+	// read its length. `worker_jobs` has no triggers, so changes == matched rows.
+	const result = await databaseFactory
 		.getClient()
 		.update(items)
 		.set({ runAt: earliestRunAt, updatedAt: new Date() })
-		.where(and(eq(items.workerId, workerId), eq(items.status, "pending"), lt(items.runAt, earliestRunAt)))
-		.returning({ id: items.id });
+		.where(and(eq(items.workerId, workerId), eq(items.status, "pending"), lt(items.runAt, earliestRunAt)));
 
-	return rows.length;
+	return result.changes;
 }
 
 export async function recoverOrphanedRunning(options?: {

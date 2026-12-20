@@ -124,9 +124,9 @@ async function materializePluginSdkShim(pluginsDirectory: string): Promise<boole
 	try {
 		// awaits: sequential — the shim directory exists before its package.json is written
 		await mkdir(join(pluginsDirectory, "node_modules", "@reelvault"), { recursive: true });
-		await Bun.write(join(shimDir, "package.json"), `${JSON.stringify(manifest, null, "\t")}\n`);
 
 		// Only rewrite changed files so the shim does not churn the SD card / NAS.
+		await writeFileIfChanged(join(shimDir, "package.json"), `${JSON.stringify(manifest, null, "\t")}\n`);
 		for (const file of files) await writeFileIfChanged(file.path, file.contents);
 
 		logger.info("Plugin SDK runtime shim ready", { shimDir });
