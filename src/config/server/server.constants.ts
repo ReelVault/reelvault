@@ -94,6 +94,10 @@ export const serverConstants = {
 		// who wants LAN access in development still gets the wildcard bind.
 		host: env.APP_HOST ?? (env.NODE_ENV === "development" ? "0.0.0.0" : "127.0.0.1"),
 		trustedProxyCount: env.APP_TRUSTED_PROXY_COUNT,
+		// Idle keep-alive timeout of the HTTP listener. Stream routes raise it per
+		// request (Bun's 255 s maximum) and restore it before returning, so the
+		// raise never leaks into the idle period.
+		idleTimeoutSeconds: 30,
 	},
 	paths: {
 		artifacts: join(env.ROOT_DIR, "artifacts"),

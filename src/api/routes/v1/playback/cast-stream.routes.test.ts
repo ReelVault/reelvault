@@ -37,7 +37,7 @@ test("serves the playlist to a cast link without a session cookie", async () => 
 	expect(await response.text()).toBe("#EXTM3U\n");
 });
 
-test("extends the cast playlist request idle timeout to 255 seconds before serving its manifest", async () => {
+test("extends the cast playlist request idle timeout to 255 seconds before serving its manifest and restores it after", async () => {
 	systemSettingsStore.setRuntimeValue("cast.enabled", true);
 	stubs.push(liveSession());
 	stubs.push(stubMethod(playlistService, "get", async () => new Blob(["#EXTM3U\n"])));
@@ -53,8 +53,9 @@ test("extends the cast playlist request idle timeout to 255 seconds before servi
 		expect(response.status).toBe(200);
 		expect(response.headers.get("Content-Type")).toBe("application/vnd.apple.mpegurl");
 		expect(await response.text()).toBe("#EXTM3U\n");
-		expect(timeouts.calls).toHaveLength(1);
+		expect(timeouts.calls).toHaveLength(2);
 		expect(timeouts.calls[0]?.[1]).toBe(255);
+		expect(timeouts.calls[1]?.[1]).toBe(30);
 	} finally {
 		timeouts.restore();
 		await listening.stop(true);

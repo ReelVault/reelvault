@@ -27,14 +27,15 @@ mockModuleWithRealExports("@/integrations/ffprobe/ffprobe.builder", { clearFFPro
 afterAll(async () => {
 	restoreModuleMocks();
 	// Re-probe the real binary: the global capability snapshot is process-wide and
-	// other files must not inherit this file's fixture outputs.
-	await initializeFfmpegCapabilities();
+	// other files must not inherit this file's fixture outputs. Forced: the probe
+	// persisted the fixture result under the real binary's key.
+	await initializeFfmpegCapabilities({ force: true });
 });
 
 beforeEach(async () => {
 	version = "7.1";
 	clears = 0;
-	await initializeFfmpegCapabilities();
+	await initializeFfmpegCapabilities({ force: true });
 });
 
 describe("refreshFfmpegCapabilities", () => {

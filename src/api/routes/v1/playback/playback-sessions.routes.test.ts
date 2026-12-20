@@ -125,7 +125,7 @@ async function withPlaylistTimeoutSpy(run: (baseUrl: string, timeouts: MethodStu
 	}
 }
 
-test("extends the playlist request idle timeout to 255 seconds before serving its manifest", async () => {
+test("extends the playlist request idle timeout to 255 seconds before serving its manifest and restores it after", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 	stubs.push(stubMethod(sessionLifecycleService, "getSessionAccess", () => ({ mediaFileId: "media-file-1", profileId: "profile-1" })));
 	stubs.push(stubMethod(playlistService, "get", async () => new Blob(["#EXTM3U\n"])));
@@ -138,8 +138,10 @@ test("extends the playlist request idle timeout to 255 seconds before serving it
 		expect(response.status).toBe(200);
 		expect(response.headers.get("Content-Type")).toBe("application/vnd.apple.mpegurl");
 		expect(await response.text()).toBe("#EXTM3U\n");
-		expect(timeouts.calls).toHaveLength(1);
+		// The raise covers the manifest wait; the restore keeps it from leaking into the keep-alive idle period.
+		expect(timeouts.calls).toHaveLength(2);
 		expect(timeouts.calls[0]?.[1]).toBe(255);
+		expect(timeouts.calls[1]?.[1]).toBe(30);
 	});
 });
 

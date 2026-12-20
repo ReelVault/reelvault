@@ -662,8 +662,9 @@ try {
 			// Modest global idle timeout so idle keep-alive sockets are reclaimed
 			// promptly. The playlist endpoint legitimately blocks server-side for
 			// up to ~60s on slow storage while ffmpeg produces the first manifest;
-			// it extends its own request to Bun's maximum via server.timeout().
-			idleTimeout: 30, // seconds
+			// it raises its request to Bun's maximum and restores this value before
+			// returning, so the raise does not leak into the keep-alive idle period.
+			idleTimeout: serverConfig.network.idleTimeoutSeconds, // seconds
 		},
 		() => {
 			logger.info("Server started successfully", {

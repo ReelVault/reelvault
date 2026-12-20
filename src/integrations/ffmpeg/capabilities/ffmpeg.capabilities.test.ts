@@ -1,4 +1,8 @@
-import { afterAll, describe, expect, it } from "bun:test";
+import { afterAll, beforeEach, describe, expect, it } from "bun:test";
+import { mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { serverConfig } from "@/config/server/server.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
@@ -61,10 +65,14 @@ const PROBE_OUTPUTS: Record<string, string> = {
 // never see the failed probe.
 const probeExitCodes: Record<string, number | undefined> = {};
 
+// Counts every FFmpeg spawn (diagnostics and test encodes): a warm boot must spawn none.
+let probeCalls = 0;
+
 // The detected sets depend on the host's ffmpeg build and on the DRM render node,
 // so the probe runner and the device lookup are replaced with fixed output.
 mockModuleWithRealExports("@/integrations/ffmpeg/capabilities/probe.utils", {
 	runFfmpegDiagnostic: (args: string[]) => {
+		probeCalls++;
 		const flag = args.at(-1) ?? "";
 		const exitCode = probeExitCodes[flag] ?? 0;
 		if (exitCode !== 0) return Promise.resolve({ exitCode, stdout: "", stderr: "probe failed", timedOut: false });
@@ -80,6 +88,14 @@ mockModuleWithRealExports("@/integrations/ffmpeg/capabilities/probe.utils", {
 afterAll(() => {
 	restoreModuleMocks();
 });
+
+/** The persisted probe lives in the data cache directory; every case starts from a cold one. */
+async function clearProbeCache(): Promise<void> {
+	const entries = await readdir(serverConfig.paths.cache).catch(() => [] as string[]);
+	for (const entry of entries) await rm(join(serverConfig.paths.cache, entry), { force: true });
+}
+
+beforeEach(clearProbeCache);
 
 describe("FFmpeg Capabilities & HW Transcoding Abstraction", () => {
 	it("keeps every encoder line, D-flagged or not, and skips the header, legend and separator", () => {
@@ -167,5 +183,89 @@ describe("FFmpeg Capabilities & HW Transcoding Abstraction", () => {
 			probeExitCodes["-filters"] = undefined;
 			await initializeFfmpegCapabilities();
 		}
+	});
+});
+
+describe("the persisted FFmpeg probe", () => {
+	it("answers a warm boot from the persisted probe without spawning FFmpeg", async () => {
+		await initializeFfmpegCapabilities();
+		const callsAfterCold = probeCalls;
+		const warm = await initializeFfmpegCapabilities();
+
+		expect(probeCalls).toBe(callsAfterCold);
+		expect(warm.version).toBe("7.1");
+		expect(warm.filters).toEqual(new Set(["anullsink", "scale", "tonemap", "zscale"]));
+		expect(warm.encoders).toEqual(new Set(ENCODER_NAMES));
+		expect(warm.hwaccels).toEqual(new Set(["cuda", "vaapi"]));
+		expect(warm.toneMappingMethod).toBe("zscale");
+		expect(warm.detectedHwaccel).toEqual({ type: "none", device: null, h264Encoder: "libx264", hevcEncoder: "libx265" });
+	});
+
+	it("re-probes when the FFmpeg binary changed since the persisted probe", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "rv-ffmpeg-identity-"));
+		const binary = join(directory, "ffmpeg");
+		await writeFile(binary, "first");
+		systemSettingsStore.setRuntimeValue("ffmpeg.path", binary);
+		try {
+			await initializeFfmpegCapabilities();
+			const callsAfterFirst = probeCalls;
+			await initializeFfmpegCapabilities();
+			expect(probeCalls).toBe(callsAfterFirst);
+
+			await writeFile(binary, "second");
+			await utimes(binary, new Date(), new Date(Date.now() + 60_000));
+			await initializeFfmpegCapabilities();
+
+			expect(probeCalls).toBeGreaterThan(callsAfterFirst);
+		} finally {
+			systemSettingsStore.clearRuntimeValues();
+			await rm(directory, { recursive: true, force: true });
+		}
+	});
+
+	it("re-probes when the configured accelerator changed", async () => {
+		await initializeFfmpegCapabilities();
+		const callsAfterCold = probeCalls;
+		systemSettingsStore.setRuntimeValue("ffmpeg.hwaccel", "vaapi");
+		try {
+			await initializeFfmpegCapabilities();
+
+			expect(probeCalls).toBeGreaterThan(callsAfterCold);
+		} finally {
+			systemSettingsStore.clearRuntimeValues();
+		}
+	});
+
+	it("re-probes when the persisted probe is unreadable", async () => {
+		await initializeFfmpegCapabilities();
+		for (const entry of await readdir(serverConfig.paths.cache)) {
+			await writeFile(join(serverConfig.paths.cache, entry), "{ not json");
+		}
+		const callsAfterCold = probeCalls;
+		await initializeFfmpegCapabilities();
+
+		expect(probeCalls).toBeGreaterThan(callsAfterCold);
+	});
+
+	it("does not persist a degraded probe from a failed diagnostic", async () => {
+		probeExitCodes["-filters"] = 1;
+		try {
+			await initializeFfmpegCapabilities();
+		} finally {
+			probeExitCodes["-filters"] = undefined;
+		}
+		const callsAfterDegraded = probeCalls;
+		const caps = await initializeFfmpegCapabilities();
+
+		expect(probeCalls).toBeGreaterThan(callsAfterDegraded);
+		expect(caps.filters.size).toBe(4);
+	});
+
+	it("re-probes on a forced refresh even when the persisted probe matches", async () => {
+		await initializeFfmpegCapabilities();
+		const callsAfterCold = probeCalls;
+		await initializeFfmpegCapabilities({ force: true });
+
+		expect(probeCalls).toBeGreaterThan(callsAfterCold);
 	});
 });

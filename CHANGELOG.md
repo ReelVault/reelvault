@@ -481,6 +481,8 @@
 
 ### Performance
 
+- **The ffmpeg capability probe is cached across boots** - the result is keyed by the ffmpeg binary identity, kernel, platform and GPU device nodes and revalidated before use: a warm boot skips the 125-136 ms probe, boot->listen **794 -> 645 ms** on the dev catalog; a changed binary, kernel or GPU forces a full probe, and a failed revalidation always re-probes.
+- **Long-request timeouts no longer stick to idle connections** - the 255 s raise for playlist/segment responses is restored in a finally: an idle keep-alive socket closes at the configured idle timeout (probe with a 2 s idle: **8.0 -> 4.0 s**) while a long request still gets its full 255 s.
 - **Startup-trigger jobs run after listen instead of blocking boot** - the scheduler first pass (~8 ms here, 3-109 ms on slower catalogs) is deferred and drained at shutdown, and a failed first pass retries on the next tick instead of exiting; no measurable boot win on the dev catalog (paired -0.3 ms / +3 ms rerun, noise).
 - **The OpenAPI document is not retained for the process lifetime** - boot primes the plugin generator and keeps only the serialized spec: ~44k fewer objects and ~2 MB less heap, RSS median **216 -> 205 MB**, first request 9.2 ms instead of 63.2 ms unprimed.
 - **The fetch boundary is a pure extracted wrapper with its invariant pinned** - no lint-clean reproducible win was found (the faster `.then` form is lint-banned), so the one-ALS-enter-per-request rule is now a test.

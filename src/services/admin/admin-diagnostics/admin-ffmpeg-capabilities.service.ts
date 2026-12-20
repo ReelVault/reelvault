@@ -21,7 +21,9 @@ const HARDWARE_ENCODER_PATTERN = /_(nvenc|vaapi|qsv|amf|videotoolbox)$/;
  */
 export async function refreshFfmpegCapabilities(force = false): Promise<boolean> {
 	const before = getFfmpegCapabilityFingerprint();
-	await initializeFfmpegCapabilities();
+	// A refresh exists to re-run the probe: the persisted boot result would answer
+	// with the old fingerprint and an admin action must never be served stale data.
+	await initializeFfmpegCapabilities({ force: true });
 	const changed = getFfmpegCapabilityFingerprint() !== before;
 	if (force || changed) clearFFProbeCache();
 
