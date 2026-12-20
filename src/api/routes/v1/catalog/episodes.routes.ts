@@ -63,7 +63,9 @@ async function augmentEpisode(
 	}
 	const episodeId = isRecord(entity) && typeof entity.id === "string" ? entity.id : undefined;
 	if (included.has("images") && episodeId !== undefined && !(isRecord(entity) && entity.images !== undefined)) {
-		fragment.images = await episodesService.getImages(episodeId);
+		// A projected row may have dropped imageId; undefined then means "read it in getImages".
+		const imageId = isRecord(entity) && (entity.imageId === null || typeof entity.imageId === "string") ? entity.imageId : undefined;
+		fragment.images = await episodesService.getImages(episodeId, imageId);
 	}
 	if (included.has("state") && !(isRecord(entity) && entity.state !== undefined)) {
 		fragment.state = await episodeState(entity, context.profileId);

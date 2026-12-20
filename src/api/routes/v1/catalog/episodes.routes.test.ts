@@ -19,12 +19,18 @@ import {
 	insertSeasons,
 	insertUsers,
 } from "../../../../../tests/helpers/rows.fixture";
+import { countStatements } from "../../../../../tests/helpers/statement-count.helper";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { episodesRoutes } from "./episodes.routes";
 import { seasonsRoutes } from "./seasons.routes";
 
 const app = new Elysia().use(domainErrorsMiddleware).use(episodesRoutes).use(seasonsRoutes);
-const { client } = useTestDatabase();
+const { client, sqlite } = useTestDatabase();
+
+/** Statements that read the episode row itself, whatever the surrounding auth/profile reads did. */
+function episodeStatements(statements: string[]): string[] {
+	return statements.filter((statement) => statement.includes('"episodes"'));
+}
 const stubs: MethodStub[] = [];
 
 afterAll(() => clearRateLimitBuckets());
@@ -1202,4 +1208,26 @@ test("a restricted profile reads an episode inside its ceiling with its media fi
 	expect(response.status).toBe(200);
 	expect(body.id).toBe("e-1");
 	expect(body.mediaFiles?.map((file) => file.id)).toEqual(["mf-1"]);
+});
+
+test("include=images reads the episode row once, reusing the row the detail read returned", async () => {
+	stubSignedInSession("user-1");
+	await client().insert(schema.images).values({ id: "img-ep", stableKey: "img-ep", localPath: "/img/ep.jpg", contentType: "image/jpeg" });
+	await client().update(schema.episodes).set({ imageId: "img-ep" }).where(eq(schema.episodes.id, "e-1"));
+
+	const { statements } = await countStatements(sqlite(), () => app.handle(episodeRequest("?include=images")));
+
+	expect(episodeStatements(statements)).toHaveLength(1);
+});
+
+test("include=images still answers the thumbnail when fields dropped imageId from the row", async () => {
+	stubSignedInSession("user-1");
+	await client().insert(schema.images).values({ id: "img-ep", stableKey: "img-ep", localPath: "/img/ep.jpg", contentType: "image/jpeg" });
+	await client().update(schema.episodes).set({ imageId: "img-ep" }).where(eq(schema.episodes.id, "e-1"));
+
+	const response = await app.handle(episodeRequest("?fields=id&include=images"));
+	const body = (await response.json()) as { images?: Array<{ imageType: string; data: { id: string } | null }> };
+
+	expect(response.status).toBe(200);
+	expect(body.images?.map((entry) => [entry.imageType, entry.data?.id])).toEqual([["thumbnail", "img-ep"]]);
 });

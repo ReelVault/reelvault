@@ -351,15 +351,28 @@ class EpisodesService extends DictionaryReadService<EpisodeWithRelations, Episod
 		});
 	}
 
-	/** The episode's artwork as the include fragment answers it: one thumbnail entry, empty when none is set. */
-	async getImages(episodeId: string): Promise<Array<{ imageType: string; data: Image | null }>> {
+	/**
+	 * The episode's artwork as the include fragment answers it: one thumbnail
+	 * entry, empty when none is set. Callers that already read the episode pass
+	 * its `imageId` (null included) and no second read happens; without it the
+	 * row is read here, which is what a `fields` projection that dropped
+	 * `imageId` needs.
+	 */
+	async getImages(episodeId: string, knownImageId?: string | null): Promise<Array<{ imageType: string; data: Image | null }>> {
 		return await runSafely(this, "getImages", async () => {
-			const episode = await episodesRepository.findByPrimaryId({ primaryId: episodeId, fields: parseFields({ fields: "id,imageId" }) });
-			assertFound(episode, "Episode", episodeId);
-			if (episode.imageId === null) return [];
+			let imageId = knownImageId;
+			if (imageId === undefined) {
+				const episode = await episodesRepository.findByPrimaryId({
+					primaryId: episodeId,
+					fields: parseFields({ fields: "id,imageId" }),
+				});
+				assertFound(episode, "Episode", episodeId);
+				imageId = episode.imageId;
+			}
+			if (imageId === null) return [];
 
 			const image = await imageRepository.findById({
-				primaryId: episode.imageId,
+				primaryId: imageId,
 				fields: parseFields({
 					fields: IMAGE_WIRE_FIELDS,
 				}),

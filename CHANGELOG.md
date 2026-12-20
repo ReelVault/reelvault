@@ -481,6 +481,9 @@
 
 ### Performance
 
+- **The orphan sweep runs its listing and row read at once** — the two independent reads overlap instead of running one after the other: **388 → 356 µs** per sweep (−8%).
+- **Season and episode details with images stop re-reading their row** — the image is resolved from the row the answer already carries: seasons **51.2 → 24.9 µs** (−51%) and episodes **29.9 → 16.7 µs** (−44%), one statement fewer each.
+- **Episode pages hydrate without a per-row rest-spread** — an explicit field pick replaces the spread that stripped ordering facts from every row: **237.2 → 151.9 µs** per 480-row page (−36%), byte-identical page JSON.
 - **Library details with paths and health read the paths once** — the health check reuses the path rows the detail answer already loaded instead of selecting them again, removing one statement per request (warm 4 → 3, cold 6 → 5) with byte-identical responses.
 - **Thrown 4xx responses log through the fast access line** — the 4xx record drops **3,432 → 672 ns** (−80%) by reusing the fast path that writes the same fields and values, instead of the full pino path.
 - **Access log lines are written straight from the encoder** — a 282-character line encodes in **142 → 66 ns** (−54%) because the coalescing stream holds `Uint8Array` instead of re-wrapping a string in a `Buffer`.

@@ -84,9 +84,8 @@ export async function reportOrphanArtifacts(): Promise<OrphanArtifactsReport> {
 		else candidateIds.push(entry.id);
 	}
 
-	const orphans = (await orphanIdsWithoutRows(candidateIds)).map((id) => join(root, id));
-
-	const byPathEntries = await listDownloadByPathDirectories();
+	const [orphanIds, byPathEntries] = await Promise.all([orphanIdsWithoutRows(candidateIds), listDownloadByPathDirectories()]);
+	const orphans = orphanIds.map((id) => join(root, id));
 	const byPathManifests = await mapConcurrent(byPathEntries, ioConcurrency, (entry) => readDownloadManifest(entry.directory));
 
 	const candidates: DownloadByPathDirectory[] = [];

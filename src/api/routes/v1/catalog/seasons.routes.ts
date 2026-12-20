@@ -69,7 +69,9 @@ export const seasonsRoutes = createCatalogResourceRoutes({
 				fragment.episodes = { data: page.data, hasMore: page.hasMore };
 			}
 			if (included.has("images") && seasonId !== undefined) {
-				fragment.images = await seasonsService.getImages(seasonId);
+				// A projected row may have dropped imageId; undefined then means "read it in getImages".
+				const imageId = isRecord(entity) && (entity.imageId === null || typeof entity.imageId === "string") ? entity.imageId : undefined;
+				fragment.images = await seasonsService.getImages(seasonId, imageId);
 			}
 			if (included.has("progress") && seasonId !== undefined) {
 				const progress = (await getSeasonProgresses([seasonId], context.profileId)).get(seasonId);

@@ -3,12 +3,16 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { downloadsRepository } from "@/repositories/downloads/downloads.repository";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
+import { stubMethod } from "../../../tests/helpers/method-stub.helper";
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { waitFor } from "../../../tests/helpers/wait.helper";
 import { deleteDownloadFile } from "./download-files.utils";
 import { downloadDirectoryForPath, writeDownloadManifest } from "./download-storage.utils";
 import { downloadsService } from "./downloads.service";
-import { removeOrphanArtifacts } from "./orphan-artifacts.service";
+import { removeOrphanArtifacts, reportOrphanArtifacts } from "./orphan-artifacts.service";
 
 const db = useTestDatabase();
 const KNOWN_ID = "0190a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b";
@@ -279,5 +283,69 @@ describe("DownloadsService.sweepOrphanArtifacts traversal matrix", () => {
 		expect(existsSync(pathOf(KNOWN_ID))).toBe(false);
 		expect(existsSync(blocker)).toBe(true);
 		removeTreeSync(blocker);
+	});
+});
+
+describe("reportOrphanArtifacts read order", () => {
+	test("starts the by-path listing before the download-row read answers", async () => {
+		let releaseRows!: (known: Set<string>) => void;
+		const rowsGate = new Promise<Set<string>>((resolve) => {
+			releaseRows = resolve;
+		});
+		let rowsStarted = false;
+		const rowsStub = stubMethod(downloadsRepository, "findExistingIds", async () => {
+			rowsStarted = true;
+
+			return await rowsGate;
+		});
+		let releaseListing!: () => void;
+		const listingGate = new Promise<void>((resolve) => {
+			releaseListing = resolve;
+		});
+		let listingStarted = false;
+		mockModuleWithRealExports("@/modules/downloads/download-storage.utils", {
+			listDownloadByPathDirectories: async () => {
+				listingStarted = true;
+				await listingGate;
+
+				return [];
+			},
+		});
+		try {
+			const pending = reportOrphanArtifacts();
+			await waitFor(() => rowsStarted);
+			// The row read has not answered yet; the independent listing must already be in flight.
+			expect(listingStarted).toBe(true);
+			releaseRows(new Set());
+			releaseListing();
+			const report = await pending;
+
+			expect(report.orphans.toSorted()).toEqual([pathOf(KNOWN_ID), pathOf(ORPHAN_ID)].toSorted());
+		} finally {
+			rowsStub.restore();
+			restoreModuleMocks();
+			releaseRows(new Set());
+			releaseListing();
+		}
+	});
+
+	test("a failing download-row read still surfaces after the by-path listing ran", async () => {
+		let listingStarted = false;
+		mockModuleWithRealExports("@/modules/downloads/download-storage.utils", {
+			listDownloadByPathDirectories: () => {
+				listingStarted = true;
+
+				return Promise.resolve([]);
+			},
+		});
+		const failure = new Error("downloads read failed");
+		const rowsStub = stubMethod(downloadsRepository, "findExistingIds", () => Promise.reject(failure));
+		try {
+			await expect(reportOrphanArtifacts()).rejects.toBe(failure);
+			expect(listingStarted).toBe(true);
+		} finally {
+			rowsStub.restore();
+			restoreModuleMocks();
+		}
 	});
 });

@@ -18,12 +18,18 @@ import {
 	insertSeasons,
 	insertUsers,
 } from "../../../../../tests/helpers/rows.fixture";
+import { countStatements } from "../../../../../tests/helpers/statement-count.helper";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { genreRoutes } from "./genres.routes";
 import { seasonsRoutes } from "./seasons.routes";
 
 const app = new Elysia().use(domainErrorsMiddleware).use(seasonsRoutes).use(genreRoutes);
-const { client } = useTestDatabase();
+const { client, sqlite } = useTestDatabase();
+
+/** Statements that read the season row itself, whatever the surrounding auth/profile reads did. */
+function seasonStatements(statements: string[]): string[] {
+	return statements.filter((statement) => statement.includes('"seasons"'));
+}
 
 afterAll(() => clearRateLimitBuckets());
 afterEach(clearPolicyState);
@@ -388,4 +394,22 @@ test("a genre still answers its full row", async () => {
 	expect(Object.keys(body).toSorted().join(",")).toBe("createdAt,id,name,stableKey,updatedAt");
 	expect(body.id).toBe("genre-1");
 	expect(body.name).toBe("Drama");
+});
+
+test("include=images reads the season row once, reusing the row the detail read returned", async () => {
+	stubSignedInSession("user-1");
+
+	const { statements } = await countStatements(sqlite(), () => app.handle(seasonRequest("season-1", "?include=images")));
+
+	expect(seasonStatements(statements)).toHaveLength(1);
+});
+
+test("include=images still answers the poster when fields dropped imageId from the row", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(seasonRequest("season-1", "?fields=id&include=images"));
+	const body = (await response.json()) as SeasonBody;
+
+	expect(response.status).toBe(200);
+	expect(body.images?.[0]?.data?.id).toBe("img-1");
 });

@@ -49,13 +49,13 @@ import { unique } from "@/utils/array/array.utils";
 import { selectPreferredMediaFile } from "@/utils/media/preferred-media-file.utils";
 import { isNotNullish } from "@/utils/types/type.utils";
 
+import { type EpisodeRow, toEpisodeRow } from "./episodes.mapper";
+
 const PREFERRED_MEDIA_FILE_FIELDS = ["isDefault", "updatedAt"] as const;
 
 const episodes = defineTableAccess("episodes", {
 	primaryKeyColumn: "id",
 });
-
-type EpisodeRow = typeof schema.episodes.$inferSelect;
 
 /** A series-scoped episode row with the ordering facts from its season and title. */
 export type ScopedEpisodeOrderRow = EpisodeRow & {
@@ -278,14 +278,15 @@ const overrides = {
 		return { rows, total: countRow.total };
 	},
 
-	/** Projects and hydrates a page of series-scoped rows after the caller ordered and sliced them. */
+	/**
+	 * Projects and hydrates a page of series-scoped rows after the caller ordered
+	 * and sliced them: the ordering facts are dropped by `toEpisodeRow`.
+	 */
 	async projectEpisodePage<F extends string>(
 		rows: readonly ScopedEpisodeOrderRow[],
 		options: { fields?: FieldsConfig<F> | undefined; includeMediaFiles?: boolean | undefined },
 	): Promise<Array<SelectFields<EpisodeWithRelations, F>>> {
-		const pageEpisodes: EpisodeRow[] = rows.map(
-			({ seasonNumber: _seasonNumber, metadataId: _metadataId, numberingMode: _numberingMode, ...episode }) => episode,
-		);
+		const pageEpisodes: EpisodeRow[] = rows.map((row) => toEpisodeRow(row));
 
 		return await hydrateEpisodeRows(pageEpisodes, options.fields, options.includeMediaFiles);
 	},

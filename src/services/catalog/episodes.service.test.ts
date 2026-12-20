@@ -1,4 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { clearCountCache } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
@@ -353,4 +354,55 @@ test("a cursor naming an episode of another series is refused in the limited def
 	await expect(
 		episodesService.getAll({ metadataId: "show-1", limit: 1, fields: "id", cursor: "eyJ2IjoxLCJpZCI6ImUtb3V0c2lkZSJ9" }, new Set()),
 	).rejects.toMatchObject({ category: "validation", code: "validation.invalid_cursor" });
+});
+
+test("getImages given the row's image id reads only the image, not the episode again", async () => {
+	await seedEpisodeWithFile();
+	await db
+		.client()
+		.insert(schema.images)
+		.values({ id: "img-ep", stableKey: "img-ep", localPath: "/img/episode.jpg", contentType: "image/jpeg" });
+	await insertEpisodes(db.client(), {
+		id: "e-img",
+		stableKey: "e-img",
+		seasonId: "season-1",
+		episodeNumber: 3,
+		title: "Art",
+		imageId: "img-ep",
+	});
+
+	const { result, statements } = await countStatements(() => episodesService.getImages("e-img", "img-ep"));
+
+	expect(result).toHaveLength(1);
+	expect(result[0]?.imageType).toBe("thumbnail");
+	expect(result[0]?.data).toMatchObject({ id: "img-ep", localPath: "/img/episode.jpg", contentType: "image/jpeg" });
+	expect(statements).toHaveLength(1);
+});
+
+test("getImages given a null image id answers no images without reading", async () => {
+	const { result, statements } = await countStatements(() => episodesService.getImages("e-1", null));
+
+	expect(result).toEqual([]);
+	expect(statements).toHaveLength(0);
+});
+
+test("getImages without an image id still reads the episode row and answers its thumbnail", async () => {
+	await seedEpisodeWithFile();
+	await db
+		.client()
+		.insert(schema.images)
+		.values({ id: "img-ep", stableKey: "img-ep", localPath: "/img/episode.jpg", contentType: "image/jpeg" });
+	await insertEpisodes(db.client(), {
+		id: "e-img",
+		stableKey: "e-img",
+		seasonId: "season-1",
+		episodeNumber: 3,
+		title: "Art",
+		imageId: "img-ep",
+	});
+
+	const { result, statements } = await countStatements(() => episodesService.getImages("e-img"));
+
+	expect(result[0]?.data).toMatchObject({ id: "img-ep" });
+	expect(statements).toHaveLength(2);
 });

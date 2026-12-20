@@ -60,19 +60,25 @@ class SeasonsService extends DictionaryReadService<Season, SeasonFilters, Season
 	/**
 	 * The season row's own images for `include=images`: its one poster (`imageId`),
 	 * in the attribute-group shape a title's images use. A season with no poster
-	 * carries no entries.
+	 * carries no entries. Callers that already read the season pass its `imageId`
+	 * (null included) and no second read happens; without it the row is read
+	 * here, which is what a `fields` projection that dropped `imageId` needs.
 	 */
-	async getImages(seasonId: string): Promise<Array<{ imageType: string; data: Image | null }>> {
+	async getImages(seasonId: string, knownImageId?: string | null): Promise<Array<{ imageType: string; data: Image | null }>> {
 		return await runSafely(this, "getImages", async () => {
-			const season = await seasonsRepository.findByPrimaryId({
-				primaryId: seasonId,
-				fields: parseFields({ fields: "id,imageId" }),
-			});
-			assertFound(season, "Season", seasonId);
-			if (season.imageId === null) return [];
+			let imageId = knownImageId;
+			if (imageId === undefined) {
+				const season = await seasonsRepository.findByPrimaryId({
+					primaryId: seasonId,
+					fields: parseFields({ fields: "id,imageId" }),
+				});
+				assertFound(season, "Season", seasonId);
+				imageId = season.imageId;
+			}
+			if (imageId === null) return [];
 
 			const image = await imageRepository.findById({
-				primaryId: season.imageId,
+				primaryId: imageId,
 				fields: parseFields({
 					fields: IMAGE_WIRE_FIELDS,
 				}),

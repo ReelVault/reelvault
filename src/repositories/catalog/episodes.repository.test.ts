@@ -1,7 +1,14 @@
 import { expect, spyOn, test } from "bun:test";
 import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { clearCountCache } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
-import { insertEpisodes, insertLibraries, insertMediaFiles, insertMetadata, insertSeasons } from "../../../tests/helpers/rows.fixture";
+import {
+	insertEpisodes,
+	insertLibraries,
+	insertMediaFiles,
+	insertMetadata,
+	insertSeasons,
+	selectEpisodes,
+} from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { episodesRepository } from "./episodes.repository";
 
@@ -255,4 +262,45 @@ test("findIdByMetadataSeasonAndNumber reads one statement", async () => {
 
 	expect(row).toEqual({ id: "episode-s2e1" });
 	expect(statements).toBe(1);
+});
+
+test("a 480-row series page hydrates every episode field and drops the ordering facts", async () => {
+	const client = db.client();
+	await insertMetadata(client, { id: "show-1", stableKey: "show-1", title: "Show", type: "tv_show", releaseDate: "2020-01-01" });
+	await insertSeasons(client, { id: "season-1", stableKey: "season-1", metadataId: "show-1", seasonNumber: 1 });
+	await insertEpisodes(
+		client,
+		Array.from({ length: 480 }, (_, index) => ({
+			id: `episode-${index}`,
+			stableKey: `episode-${index}`,
+			seasonId: "season-1",
+			episodeNumber: index,
+			title: `Episode ${index}`,
+		})),
+	);
+
+	const rows = await episodesRepository.findScopedForOrdering({ seasonId: "season-1" });
+	const page = await episodesRepository.projectEpisodePage(rows, { includeMediaFiles: false });
+
+	expect(rows).toHaveLength(480);
+	expect(page).toHaveLength(480);
+	const keys = "absoluteNumber,airDate,createdAt,episodeNumber,episodeType,id,imageId,overview,seasonId,stableKey,title,updatedAt";
+	for (const row of page) expect(Object.keys(row).toSorted().join(",")).toBe(keys);
+
+	const stored = (await selectEpisodes(client)).find((row) => row.id === "episode-0");
+	if (!stored) throw new Error("Expected the seeded episode");
+	expect(page[0]).toMatchObject({
+		id: "episode-0",
+		stableKey: "episode-0",
+		seasonId: "season-1",
+		imageId: null,
+		episodeType: "regular",
+		episodeNumber: 0,
+		absoluteNumber: null,
+		title: "Episode 0",
+		overview: null,
+		airDate: null,
+		createdAt: stored.createdAt.toISOString(),
+		updatedAt: stored.updatedAt.toISOString(),
+	});
 });
