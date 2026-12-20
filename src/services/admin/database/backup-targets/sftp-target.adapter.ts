@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { withoutSecretEnv } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
@@ -6,7 +7,7 @@ import { hashBackupFile } from "@/services/admin/database/backup-file-hash.utils
 import { backupManifestPath, inspectBackupManifest } from "@/services/admin/database/backup-manifest.utils";
 import { timeoutSignal } from "@/utils/async/cancellation.utils";
 import { constantTimeEquals } from "@/utils/crypto/crypto.utils";
-import { restrictToOwnerSync, withTempPath } from "@/utils/filesystem/file.utils";
+import { withTempPath } from "@/utils/filesystem/file.utils";
 import { safeParseJson } from "@/utils/text/json.utils";
 import { isFiniteNumber, isNonEmptyString, isRecord } from "@/utils/types/type.utils";
 import type { BackupReplication, SftpBackupTarget } from "./backup-targets.types";
@@ -58,6 +59,16 @@ export function assertSftpSupported(id: string, which: Binaries = systemBinaries
 
 const DOUBLE_BACKSLASH = String.raw`\\`;
 const ESCAPED_QUOTE = String.raw`\"`;
+
+/** Pre-creates the local download target owner-only so sftp never writes secrets with the remote mode. */
+async function precreateOwnerOnlyFile(path: string): Promise<void> {
+	const handle = await open(path, "wx", 0o600);
+	try {
+		await handle.chmod(0o600);
+	} finally {
+		await handle.close();
+	}
+}
 
 function quote(path: string): string {
 	const escaped = path.replaceAll("\\", DOUBLE_BACKSLASH).replaceAll('"', ESCAPED_QUOTE);
@@ -162,6 +173,8 @@ export async function uploadSftp(target: SftpBackupTarget, replication: BackupRe
 	const remote = joinRemoteDir(target.remoteDir, replication.fileName);
 	const remoteManifest = joinRemoteDir(target.remoteDir, backupManifestName(replication.fileName));
 	await withTempPath(join(serverConfig.paths.backups, `.rv-sftp-${replication.fileName}`), ".tmp", async (tempPath) => {
+		// awaits: sequential — the owner-only target must exist before sftp writes into it
+		await precreateOwnerOnlyFile(tempPath);
 		// One batch puts both files before the verification get runs in the same session.
 		await runBatch(
 			target,
@@ -173,8 +186,6 @@ export async function uploadSftp(target: SftpBackupTarget, replication: BackupRe
 			signal,
 			{ timeoutMs: transferTimeoutMs(replication.manifest.sizeBytes * 2) },
 		);
-		// `sftp get` creates the local copy with the remote file's mode; a backup copy is owner-only while it exists.
-		restrictToOwnerSync(tempPath);
 		const [inspection, { sha256 }] = await Promise.all([inspectBackupManifest(replication.filePath), hashBackupFile(tempPath)]);
 		if (inspection.status !== "valid" || !constantTimeEquals(sha256, replication.manifest.sha256)) {
 			throw targetError("backup.target_verification_failed", "SFTP copy does not match its manifest", target.id);
@@ -190,12 +201,12 @@ async function downloadRemoteManifest(
 	const remoteManifest = joinRemoteDir(target.remoteDir, backupManifestName(name));
 
 	return await withTempPath(join(serverConfig.paths.backups, `.rv-sftp-${name}.manifest`), ".tmp", async (tempPath) => {
+		await precreateOwnerOnlyFile(tempPath);
 		try {
 			await runBatch(target, [`get ${quote(remoteManifest)} ${quote(tempPath)}`], signal);
 		} catch {
 			return null;
 		}
-		restrictToOwnerSync(tempPath);
 		const raw = await Bun.file(tempPath)
 			.text()
 			.catch(() => null);
@@ -216,6 +227,7 @@ async function isVerifiedRemoteCopy(target: SftpBackupTarget, name: string, sign
 	const remote = joinRemoteDir(target.remoteDir, name);
 
 	return await withTempPath(join(serverConfig.paths.backups, `.rv-sftp-${name}`), ".tmp", async (tempPath) => {
+		await precreateOwnerOnlyFile(tempPath);
 		try {
 			await runBatch(target, [`get ${quote(remote)} ${quote(tempPath)}`], signal, {
 				timeoutMs: transferTimeoutMs(manifest.sizeBytes),
@@ -223,7 +235,6 @@ async function isVerifiedRemoteCopy(target: SftpBackupTarget, name: string, sign
 		} catch {
 			return false;
 		}
-		restrictToOwnerSync(tempPath);
 		const { sha256, sizeBytes } = await hashBackupFile(tempPath);
 
 		return sizeBytes === manifest.sizeBytes && constantTimeEquals(sha256, manifest.sha256);

@@ -1,5 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
+import { PluginGrantViewSchema } from "@reelvault/sdk/common";
 import type { PluginManifest } from "@reelvault/sdk/plugin";
+import { Value } from "@sinclair/typebox/value";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
 import { consentFromManifest, pluginGrantsService } from "@/services/plugins/plugin-grants.service";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
@@ -50,6 +52,42 @@ test("the consent view reports permissions, reasons and the current hash before 
 		actions: { approve: { allowed: true }, revoke: { allowed: false, code: "plugin.consent_not_granted" } },
 	});
 	expect((await getPluginGrant(PLUGIN_ID, ["plugin.manage"])).currentHash).toBe(PINNED_HASH);
+});
+
+test("the consent view carries the hashed manifest scope", async () => {
+	const scopedManifest: PluginManifest = {
+		...manifest,
+		hosts: ["api.example.com"],
+		quotas: { httpRequestsPerMinute: 30 },
+		csp: { "img-src": ["https://cdn.example.com"] },
+		contributes: {
+			routes: [{ method: "GET", path: "/search", access: "user" }],
+			providers: [{ id: "tmdb", kind: "metadata" }],
+			operations: [{ id: "search.query", phase: "around", priority: 10 }],
+		},
+	};
+	stubManifest(scopedManifest);
+
+	const view = await getPluginGrant(PLUGIN_ID, ["plugin.manage"]);
+
+	expect(view.scope).toEqual({
+		hosts: ["api.example.com"],
+		quotas: { httpRequestsPerMinute: 30 },
+		routes: [{ method: "GET", path: "/search", access: "user" }],
+		providers: [{ id: "tmdb", kind: "metadata" }],
+		operations: [{ id: "search.query", phase: "around", priority: 10 }],
+		csp: { "img-src": ["https://cdn.example.com"] },
+	});
+	expect(Value.Check(PluginGrantViewSchema, view)).toBe(true);
+});
+
+test("the consent view reports empty scope collections for a manifest without declarations", async () => {
+	stubManifest();
+
+	const view = await getPluginGrant(PLUGIN_ID, ["plugin.manage"]);
+
+	expect(view.scope).toEqual({ hosts: [], quotas: {}, routes: [], providers: [], operations: [], csp: {} });
+	expect(Value.Check(PluginGrantViewSchema, view)).toBe(true);
 });
 
 test("approval stores the selected capabilities and reports the plugin as granted", async () => {

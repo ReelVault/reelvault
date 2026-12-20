@@ -8,7 +8,7 @@ import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.mi
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
 import { requestBodyLimitMiddleware } from "@/api/middleware/http/request-body-limit.middleware";
 import { serverConfig } from "@/config/server/server.config";
-import { BACKUP_UPLOAD_MULTIPART_OVERHEAD_BYTES, DEFAULT_BACKUP_UPLOAD_MAX_BYTES } from "@/config/server/server.constants";
+import { DEFAULT_BACKUP_UPLOAD_MAX_BYTES, MULTIPART_FORM_OVERHEAD_BYTES } from "@/config/server/server.constants";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
@@ -160,7 +160,7 @@ test("the body gate admits a file part exactly at the cap plus bounded multipart
 	const boundary = "----rv-exact-cap";
 	const body = multipartFile(bytes, boundary);
 	expect(body.byteLength).toBeGreaterThan(bytes.byteLength);
-	expect(body.byteLength).toBeLessThanOrEqual(bytes.byteLength + BACKUP_UPLOAD_MULTIPART_OVERHEAD_BYTES);
+	expect(body.byteLength).toBeLessThanOrEqual(bytes.byteLength + MULTIPART_FORM_OVERHEAD_BYTES);
 	const request = new Request("http://localhost/v1/admin/database/backups", {
 		method: "POST",
 		headers: {
@@ -180,7 +180,7 @@ test("the body gate admits a file part exactly at the cap plus bounded multipart
 test("the body gate refuses a declared upload above the configured cap plus framing", async () => {
 	const bytes = await realSqliteBytes();
 	systemSettingsStore.setParsedRuntimeValue("system.database.backupUploadMaxBytes", bytes.byteLength);
-	const declared = bytes.byteLength + BACKUP_UPLOAD_MULTIPART_OVERHEAD_BYTES + 1;
+	const declared = bytes.byteLength + MULTIPART_FORM_OVERHEAD_BYTES + 1;
 	const request = new Request("http://localhost/v1/admin/database/backups", {
 		method: "POST",
 		headers: {
@@ -196,7 +196,7 @@ test("the body gate refuses a declared upload above the configured cap plus fram
 	expect(response.status).toBe(413);
 	expect(await response.json()).toMatchObject({
 		code: "validation.payload_too_large",
-		params: { limitBytes: bytes.byteLength + BACKUP_UPLOAD_MULTIPART_OVERHEAD_BYTES, receivedBytes: declared },
+		params: { limitBytes: bytes.byteLength + MULTIPART_FORM_OVERHEAD_BYTES, receivedBytes: declared },
 	});
 });
 

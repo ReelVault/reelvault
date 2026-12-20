@@ -1,8 +1,9 @@
 import { Database } from "bun:sqlite";
-import { closeSync, mkdirSync, openSync } from "node:fs";
+import { closeSync, constants, fchmodSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { dirname } from "node:path";
 import { env } from "@/config/env.config";
 import { GIB, KIB, MIB } from "@/utils/bytes/bytes.utils";
+import { DomainError, fsErrorCode, isMissingFile } from "@/utils/errors/domain.errors";
 import { restrictToOwnerSync } from "@/utils/filesystem/file.utils";
 import { clamp } from "@/utils/math/math.utils";
 import { getTotalMemoryKiB } from "@/utils/memory/mem.utils";
@@ -83,6 +84,24 @@ function isReadOnlyOpenError(error: unknown): boolean {
 	return code === "EACCES" || code === "EPERM" || code === "EROFS";
 }
 
+function rejectSymlinkedDatabasePath(path: string): void {
+	try {
+		if (!lstatSync(path).isSymbolicLink()) return;
+	} catch (error) {
+		if (isMissingFile(error)) return;
+		throw error;
+	}
+
+	throw new DomainError("validation", `Database path must not be a symbolic link: ${path}`, {
+		code: "validation.invalid_request",
+	});
+}
+
+/** `O_NOFOLLOW` closes the check-open race on POSIX; Windows has no equivalent open flag. */
+function atomicNoFollowFlag(): number {
+	return process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
+}
+
 /**
  * The two SQLite connections behind the database factory: the main connection
  * and the dedicated transaction connection, created lazily. Owns opening the
@@ -110,8 +129,32 @@ export class SqliteConnection {
 		if (process.platform !== "win32" && env.REELVAULT_TEST_MODE !== "true") process.umask(0o077);
 		mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
 		// Pre-create the database owner-only so the very first open cannot create a
-		// world-readable file and the WAL/SHM sidecars inherit the same mode.
-		closeSync(openSync(path, "a", 0o600));
+		// world-readable file and the WAL/SHM sidecars inherit the same mode. A
+		// symlinked database path is refused instead of chmod-following the link.
+		rejectSymlinkedDatabasePath(path);
+		let fd: number;
+		try {
+			fd = openSync(path, constants.O_CREAT | constants.O_WRONLY | constants.O_APPEND | atomicNoFollowFlag(), 0o600);
+		} catch (error) {
+			if (fsErrorCode(error) === "ELOOP") {
+				throw new DomainError("validation", `Database path must not be a symbolic link: ${path}`, {
+					cause: error,
+					code: "validation.invalid_request",
+				});
+			}
+			throw error;
+		}
+		try {
+			if (process.platform !== "win32") {
+				try {
+					fchmodSync(fd, 0o600);
+				} catch {
+					// Filesystems without POSIX modes keep the file usable; the path-level hardening below is best effort too.
+				}
+			}
+		} finally {
+			closeSync(fd);
+		}
 		this.sqlite = new Database(path);
 		this.configureConnection(this.sqlite);
 		// The database holds password hashes, session tokens and backup credentials; the journal files follow its mode.

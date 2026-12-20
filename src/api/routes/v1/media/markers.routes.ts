@@ -11,6 +11,7 @@ import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { BinaryResponseSchema, commonModel, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { actorContext } from "@/api/utils/audit-context.utils";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
+import { MARKER_IMPORT_MAX_BYTES } from "@/config/server/server.constants";
 import { mediaService } from "@/services/media/media-files/media-files.service";
 
 export const markersRoutes = new Elysia({
@@ -48,7 +49,7 @@ export const markersRoutes = new Elysia({
 			rateLimit: routeLimit("media-file-markers-import", 10),
 			adminOnly: true,
 			// Sent as text/plain; a larger file than this is refused by the schema.
-			body: t.String({ maxLength: 10_000_000 }),
+			body: t.String({ maxLength: MARKER_IMPORT_MAX_BYTES }),
 			response: { ...ROUTE_ERRORS.ADMIN, 200: MarkerImportResultSchema },
 			detail: {
 				operationId: "importMarkers",

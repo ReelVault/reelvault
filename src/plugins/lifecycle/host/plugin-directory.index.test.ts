@@ -29,10 +29,12 @@ async function createPluginsRoot(): Promise<string> {
 }
 
 describe("PluginDirectoryIndex", () => {
-	test("distinguishes plugin package directories from support directories", () => {
+	test("distinguishes plugin package directories from support and invalid directories", () => {
 		expect(isPluginDirectoryName("org.reelvault.x")).toBe(true);
 		expect(isPluginDirectoryName("node_modules")).toBe(false);
 		expect(isPluginDirectoryName(".runtime")).toBe(false);
+		expect(isPluginDirectoryName("not a plugin")).toBe(false);
+		expect(isPluginDirectoryName("$bad")).toBe(false);
 	});
 
 	test("set, get, and delete round-trip entries", () => {
@@ -125,6 +127,29 @@ describe("PluginDirectoryIndex refresh manifests", () => {
 		expect(result.manifests.get("pkg-broken")).toBeUndefined();
 		expect(result.manifests.has("stray")).toBe(true);
 		expect(result.manifests.get("stray")).toBeUndefined();
+	});
+
+	test("refresh picks the alphabetically first directory when two carry the same plugin id", async () => {
+		const pluginsDirectory = await createPluginsRoot();
+		await writePlugin(pluginsDirectory, "pkg-z", "org.reelvault.duplicate");
+		await writePlugin(pluginsDirectory, "pkg-a", "org.reelvault.duplicate");
+
+		const index = new PluginDirectoryIndex();
+		const result = await index.refresh(pluginsDirectory);
+
+		expect(index.get("org.reelvault.duplicate")).toBe("pkg-a");
+		expect(result.manifests.get("pkg-z")?.id).toBe("org.reelvault.duplicate");
+	});
+
+	test("refresh skips directories whose names cannot be a plugin id", async () => {
+		const pluginsDirectory = await createPluginsRoot();
+		await writePlugin(pluginsDirectory, "not a plugin", "org.reelvault.bad");
+
+		const index = new PluginDirectoryIndex();
+		const result = await index.refresh(pluginsDirectory);
+
+		expect(result.directories).toEqual([]);
+		expect(index.get("org.reelvault.bad")).toBeUndefined();
 	});
 
 	test("refresh omits already-indexed directories from the manifests it returns", async () => {

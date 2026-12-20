@@ -8,6 +8,7 @@ import {
 	insertCompanies,
 	insertMetadata,
 	insertMetadataCompanies,
+	insertProfilePolicies,
 	insertProfiles,
 	insertUsers,
 } from "../../../../../tests/helpers/rows.fixture";
@@ -81,4 +82,31 @@ test("GET /companies/:id/metadata lists the company's titles with their new-cont
 		status: 200,
 		body: [{ id: "movie-1", title: "Film", latestMediaCreatedAt: null, newContent: null }],
 	});
+});
+
+test("GET /companies/:id/metadata applies the active profile rating ceiling", async () => {
+	stubSignedInSession("user-1");
+	await insertProfilePolicies(client(), {
+		id: "policy-kids",
+		name: "Kids",
+		rules: { "content.restrictRatings": true, "content.allowedRatings": ["G"], "content.includeUnrated": false },
+	});
+	await insertProfiles(client(), { id: "profile-kids", userId: "user-1", name: "Kids", policyId: "policy-kids" });
+	await insertMetadata(client(), [
+		{ id: "movie-g", stableKey: "movie-g", title: "Allowed", type: "movie", releaseDate: "2026-01-01", contentRating: "G" },
+		{ id: "movie-r", stableKey: "movie-r", title: "Hidden", type: "movie", releaseDate: "2026-01-01", contentRating: "R" },
+	]);
+	await insertMetadataCompanies(client(), [
+		{ metadataId: "movie-g", companyId: "company-1" },
+		{ metadataId: "movie-r", companyId: "company-1" },
+	]);
+
+	const response = await app.handle(
+		new Request("http://localhost/companies/company-1/metadata", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-kids" },
+		}),
+	);
+
+	expect(response.status).toBe(200);
+	expect(((await response.json()) as Array<{ id: string }>).map((item) => item.id)).toEqual(["movie-g"]);
 });

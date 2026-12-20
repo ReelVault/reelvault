@@ -7,8 +7,8 @@ export interface PlaylistRequestTimeout {
 	timeout(request: Request, seconds: number): void;
 }
 
-/** Bun's maximum idle timeout, granted only to a playlist request: the first manifest can block silently for ~60s on slow storage. */
-const PLAYLIST_TIMEOUT_SECONDS = 255;
+/** Bun's maximum idle timeout, granted to playlist and segment requests: both can block while ffmpeg produces media. */
+const STREAM_REQUEST_TIMEOUT_SECONDS = 255;
 
 /**
  * Serves the HLS manifest of a live session. The owner route and the cast route share this, so both answer with the same headers.
@@ -19,7 +19,7 @@ export async function serveSessionPlaylist(
 	set: { headers: Record<string, unknown> },
 	server: PlaylistRequestTimeout | null,
 ): Promise<Blob> {
-	server?.timeout(request, PLAYLIST_TIMEOUT_SECONDS);
+	server?.timeout(request, STREAM_REQUEST_TIMEOUT_SECONDS);
 	set.headers["Content-Type"] = "application/vnd.apple.mpegurl";
 	set.headers["Cache-Control"] = "no-store";
 
@@ -35,7 +35,9 @@ export async function serveSessionSegment(
 	segment: string,
 	request: Request,
 	set: { headers: Record<string, unknown> },
+	server: PlaylistRequestTimeout | null = null,
 ): Promise<Blob | Response> {
+	server?.timeout(request, STREAM_REQUEST_TIMEOUT_SECONDS);
 	// The playlist (no-store) cache-busts every segment URI with the current
 	// generation, so bytes are immutable per URL even though a seek rewrites
 	// the same filenames. A stale URL from an older generation is never reissued.

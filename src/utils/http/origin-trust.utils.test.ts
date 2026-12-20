@@ -541,6 +541,15 @@ describe("resolvePublicOrigin", () => {
 		expect(resolvePublicOrigin(request, null)).toBe("http://192.168.1.20:3000");
 	});
 
+	it("prefers trusted forwarded headers behind a proxy when no public URL is configured", () => {
+		const request = new Request("http://127.0.0.1:3030/v1/quick-connect/initiate", {
+			headers: { "x-forwarded-proto": "https", "x-forwarded-host": "tv.example.com" },
+		});
+
+		expect(resolvePublicOrigin(request, null, 1)).toBe("https://tv.example.com");
+		expect(resolvePublicOrigin(request, null, 0)).toBe("http://127.0.0.1:3030");
+	});
+
 	it("refuses to build an origin for a request without a Host header and no public URL", () => {
 		const request = new Request("http://192.168.1.20:3000/v1/quick-connect/initiate");
 		// Bun.serve hands a host-less HTTP/1.0 request an origin-form `url`; `Request` will not construct one.

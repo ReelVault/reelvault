@@ -9,6 +9,11 @@ import { createLogger } from "@/utils/logging/logger.utils";
 
 const logger = createLogger("AccountFileCleanup");
 
+/** Cancels in-flight ffmpeg downloads and removes their rows/artifacts before a profile or account is deleted. */
+export async function removeProfileDownloads(profileIds: readonly string[]): Promise<void> {
+	await downloadsService.deleteAllForProfiles(profileIds);
+}
+
 /**
  * Runs the existing maintenance sweeps once for an account that was just deleted, instead of
  * waiting for their daily or TTL passes. The account and its profiles are already gone: avatar

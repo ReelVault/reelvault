@@ -67,8 +67,8 @@ describe("profilesService.copyPreferences", () => {
 		await seedProfiles();
 
 		await expect(profilesService.copyPreferences("mine-1", "someone-else", "user-1")).rejects.toMatchObject({
-			category: "forbidden",
-			code: "profile.not_owned",
+			category: "not_found",
+			code: "entity.not_found",
 		});
 
 		expect(await overridesOf("mine-1")).toEqual([

@@ -81,9 +81,11 @@ export function mergeTimings(inputs: readonly TimingsFile[], previous?: TimingsF
  * halfway merge below brings it down to its real cost over the next runs.
  */
 export function seedTimings(timings: TimingsFile, expected: ReadonlySet<string>): TimingsFile {
-	const weights = Object.values(timings.files);
-	const fallback = weights.length > 0 ? Math.max(...weights) : 0;
-	const files: Record<string, number> = { ...timings.files };
+	const known = Object.entries(timings.files).filter(([file]) => expected.has(file));
+	const weights = known.map(([, duration]) => duration);
+	// With no measurements yet every file gets the same positive weight, so the plan splits by file count.
+	const fallback = weights.length > 0 ? Math.max(...weights) : 1;
+	const files: Record<string, number> = Object.fromEntries(known);
 	for (const file of expected) {
 		if (!(file in files)) files[file] = fallback;
 	}

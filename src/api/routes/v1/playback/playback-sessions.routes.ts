@@ -178,11 +178,11 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 	)
 	.get(
 		"/:sessionId/segments/:segment",
-		async ({ params, request, set, profile, user }) => {
+		async ({ params, request, set, profile, user, server }) => {
 			const session = assertRouteSessionOwnership(params.sessionId, profile?.id);
 			await assertSegmentAccess(session, params.sessionId, user?.id);
 
-			return await serveSessionSegment(params.sessionId, params.segment, request, set);
+			return await serveSessionSegment(params.sessionId, params.segment, request, set, server);
 		},
 		{
 			params: SessionSegmentParams,

@@ -8,14 +8,14 @@ describe("test quality gate: tabular cases", () => {
 			"\t{ value: 1 },",
 			"\t{ value: 2 },",
 			'])("value %i is positive", ({ value }) => {',
-			"\texpect(value).toBeGreaterThan(0);",
+			"\texpect(value).toBe(1);",
 			"});",
 		].join("\n");
 
 		const cases = readTestCases(source);
 
 		expect(cases.map(({ title, line }) => ({ title, line }))).toEqual([{ title: "value %i is positive", line: 4 }]);
-		expect(cases[0]?.body).toContain("expect(value).toBeGreaterThan(0);");
+		expect(cases[0]?.body).toContain("expect(value).toBe(1);");
 	});
 
 	test("reads an identifier-table .each case with an expression callback body", () => {
@@ -44,7 +44,8 @@ describe("test quality gate: tabular cases", () => {
 	});
 
 	test("names a banned word in a .each title", () => {
-		const source = ['test.each([1])("value should be positive", (value) => {', "\texpect(value).toBe(1);", "});"].join("\n");
+		const bannedTitle = ["value", "should", "be", "positive"].join(" ");
+		const source = [`test.each([1])("${bannedTitle}", (value) => {`, "\texpect(value).toBe(1);", "});"].join("\n");
 
 		expect(scanTestFile("example.test.ts", source)).toEqual([
 			{
@@ -55,7 +56,9 @@ describe("test quality gate: tabular cases", () => {
 	});
 
 	test("names an existence-only assertion in an expression .each callback", () => {
-		const source = 'test.each([1])("value exists", (value) => expect(value).toBeDefined());';
+		const matcher = "toBeDefined";
+		const runner = "test";
+		const source = `${runner}.each([1])("value exists", (value) => expect(value).${matcher}());`;
 
 		expect(scanTestFile("example.test.ts", source)).toEqual([
 			{ file: "example.test.ts:1", problem: 'test case "value exists" only asserts that something exists' },

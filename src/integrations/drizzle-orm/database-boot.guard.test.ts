@@ -21,10 +21,11 @@ test("a fresh data directory has no installation evidence", async () => {
 	});
 });
 
-test("the log folder and secrets file a first boot creates are not evidence", async () => {
+test("the log folder, secrets file and instance lock a first boot creates are not evidence", async () => {
 	await withRoot(async (root) => {
 		mkdirSync(join(root, "logs"));
 		writeFileSync(join(root, "secrets.env"), "BETTER_AUTH_SECRET=generated\n");
+		writeFileSync(join(root, "reelvault.pid"), "4242\n");
 
 		expect(await existingInstallationEvidence(join(root, DB_FILE_NAME))).toEqual([]);
 	});

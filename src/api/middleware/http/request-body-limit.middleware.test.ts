@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import Elysia from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
-import { BACKUP_UPLOAD_MULTIPART_OVERHEAD_BYTES, DEFAULT_BACKUP_UPLOAD_MAX_BYTES } from "@/config/server/server.constants";
+import { DEFAULT_BACKUP_UPLOAD_MAX_BYTES, MARKER_IMPORT_MAX_BYTES, MULTIPART_FORM_OVERHEAD_BYTES } from "@/config/server/server.constants";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { requestBodyLimitFor, requestBodyLimitMiddleware } from "./request-body-limit.middleware";
 
@@ -78,10 +78,11 @@ test("an unrepresentable declared length is still refused before the handler run
 	expect(harness.loginCalls()).toBe(0);
 });
 
-test("an upload route accepts a declared body at its own cap", async () => {
+test("an upload route accepts a file at its cap plus multipart framing", async () => {
 	const harness = createHarness();
+	const limitBytes = UPLOAD_BODY_LIMIT_BYTES + MULTIPART_FORM_OVERHEAD_BYTES;
 
-	const response = await harness.app.handle(declaredBodyRequest("/v1/admin/plugins/uploads/validate", UPLOAD_BODY_LIMIT_BYTES));
+	const response = await harness.app.handle(declaredBodyRequest("/v1/admin/plugins/uploads/validate", limitBytes));
 
 	expect(response.status).toBe(200);
 	expect(harness.uploadCalls()).toBe(1);
@@ -89,14 +90,15 @@ test("an upload route accepts a declared body at its own cap", async () => {
 
 test("an upload route refuses a declared body above its own cap", async () => {
 	const harness = createHarness();
+	const limitBytes = UPLOAD_BODY_LIMIT_BYTES + MULTIPART_FORM_OVERHEAD_BYTES;
 
-	const response = await harness.app.handle(declaredBodyRequest("/v1/admin/plugins/uploads/validate", UPLOAD_BODY_LIMIT_BYTES + 1));
+	const response = await harness.app.handle(declaredBodyRequest("/v1/admin/plugins/uploads/validate", limitBytes + 1));
 
 	expect(response.status).toBe(413);
 	expect(await response.json()).toMatchObject({
 		statusCode: 413,
 		code: "validation.payload_too_large",
-		params: { limitBytes: UPLOAD_BODY_LIMIT_BYTES, receivedBytes: UPLOAD_BODY_LIMIT_BYTES + 1 },
+		params: { limitBytes, receivedBytes: limitBytes + 1 },
 	});
 	expect(harness.uploadCalls()).toBe(0);
 });
@@ -133,31 +135,33 @@ test("a body-bearing request with a non-numeric Content-Length is refused before
 });
 
 test("the path policy uses exact routes, not substrings", () => {
-	expect(requestBodyLimitFor("POST", "/v1/admin/plugins/uploads/validate")).toBe(UPLOAD_BODY_LIMIT_BYTES);
-	expect(requestBodyLimitFor("POST", "/v1/metadata/m1/images/upload")).toBe(UPLOAD_BODY_LIMIT_BYTES);
-	expect(requestBodyLimitFor("POST", "/v1/subtitles/upload")).toBe(1024 * 1024);
+	expect(requestBodyLimitFor("POST", "/v1/admin/plugins/uploads/validate")).toBe(UPLOAD_BODY_LIMIT_BYTES + MULTIPART_FORM_OVERHEAD_BYTES);
+	expect(requestBodyLimitFor("POST", "/v1/metadata/m1/images/upload")).toBe(UPLOAD_BODY_LIMIT_BYTES + MULTIPART_FORM_OVERHEAD_BYTES);
+	expect(requestBodyLimitFor("POST", "/v1/subtitles/upload")).toBe(1024 * 1024 + MULTIPART_FORM_OVERHEAD_BYTES);
 	expect(requestBodyLimitFor("POST", "/v1/auth/login")).toBe(DEFAULT_BODY_LIMIT_BYTES);
 	expect(requestBodyLimitFor("POST", "/v1/admin/plugins/uploads/validate/extra")).toBe(DEFAULT_BODY_LIMIT_BYTES);
 });
 
 test("the 1.7 upload routes get the same limit as their t.File schema", () => {
-	expect(requestBodyLimitFor("PUT", "/v1/metadata/m1/images/poster")).toBe(UPLOAD_BODY_LIMIT_BYTES);
-	expect(requestBodyLimitFor("POST", "/v1/subtitles")).toBe(1024 * 1024);
+	expect(requestBodyLimitFor("PUT", "/v1/metadata/m1/images/poster")).toBe(UPLOAD_BODY_LIMIT_BYTES + MULTIPART_FORM_OVERHEAD_BYTES);
+	expect(requestBodyLimitFor("POST", "/v1/subtitles")).toBe(1024 * 1024 + MULTIPART_FORM_OVERHEAD_BYTES);
 	// The JSON sibling of the same route is not an upload.
 	expect(requestBodyLimitFor("GET", "/v1/admin/database/backups")).toBe(DEFAULT_BODY_LIMIT_BYTES);
 	expect(requestBodyLimitFor("PUT", "/v1/metadata/m1/images/poster/extra")).toBe(DEFAULT_BODY_LIMIT_BYTES);
 });
 
 test("an avatar or library image upload gets the upload limit under its PUT route", () => {
-	expect(requestBodyLimitFor("PUT", "/v1/me/profiles/p1/avatar")).toBe(2 * 1024 * 1024);
-	expect(requestBodyLimitFor("PUT", "/v1/libraries/lib-1/image")).toBe(UPLOAD_BODY_LIMIT_BYTES);
+	expect(requestBodyLimitFor("PUT", "/v1/me/profiles/p1/avatar")).toBe(2 * 1024 * 1024 + MULTIPART_FORM_OVERHEAD_BYTES);
+	expect(requestBodyLimitFor("PUT", "/v1/libraries/lib-1/image")).toBe(UPLOAD_BODY_LIMIT_BYTES + MULTIPART_FORM_OVERHEAD_BYTES);
 	expect(requestBodyLimitFor("POST", "/v1/me/profiles/p1/avatar")).toBe(DEFAULT_BODY_LIMIT_BYTES);
 });
 
 test("a library icon upload gets its 256 KiB limit under its PUT route", () => {
-	expect(requestBodyLimitFor("PUT", "/v1/libraries/lib-1/icon")).toBe(256 * 1024);
+	expect(requestBodyLimitFor("PUT", "/v1/libraries/lib-1/icon")).toBe(256 * 1024 + MULTIPART_FORM_OVERHEAD_BYTES);
 	expect(requestBodyLimitFor("POST", "/v1/libraries/lib-1/icon")).toBe(DEFAULT_BODY_LIMIT_BYTES);
 	expect(requestBodyLimitFor("PUT", "/v1/libraries/lib-1/icon/extra")).toBe(DEFAULT_BODY_LIMIT_BYTES);
+	expect(requestBodyLimitFor("POST", "/v1/markers/import")).toBe(MARKER_IMPORT_MAX_BYTES);
+	expect(requestBodyLimitFor("POST", "/v1/markers/import/extra")).toBe(DEFAULT_BODY_LIMIT_BYTES);
 });
 
 test("a chunked library icon upload is refused with the envelope before the handler runs", async () => {
@@ -177,9 +181,10 @@ test("a chunked library icon upload is refused with the envelope before the hand
 	expect(harness.iconCalls()).toBe(0);
 });
 
-test("a declared library icon upload above 256 KiB is refused before the handler runs", async () => {
+test("a declared library icon upload above 256 KiB plus multipart framing is refused before the handler runs", async () => {
 	const harness = createHarness();
-	const receivedBytes = 256 * 1024 + 1;
+	const limitBytes = 256 * 1024 + MULTIPART_FORM_OVERHEAD_BYTES;
+	const receivedBytes = limitBytes + 1;
 	const request = new Request("http://localhost/v1/libraries/lib-1/icon", {
 		method: "PUT",
 		headers: { "content-type": "multipart/form-data; boundary=x", "content-length": String(receivedBytes) },
@@ -192,7 +197,7 @@ test("a declared library icon upload above 256 KiB is refused before the handler
 	expect(await response.json()).toMatchObject({
 		statusCode: 413,
 		code: "validation.payload_too_large",
-		params: { limitBytes: 256 * 1024, receivedBytes },
+		params: { limitBytes, receivedBytes },
 	});
 	expect(harness.iconCalls()).toBe(0);
 });
@@ -219,20 +224,16 @@ test("a chunked body is refused on every route with the envelope, so the Bun bac
 
 test("a backup upload admits the configurable backup ceiling plus multipart framing instead of the 50 MiB transport cap", () => {
 	expect(DEFAULT_BACKUP_UPLOAD_MAX_BYTES).toBe(BACKUP_UPLOAD_LIMIT_BYTES);
-	expect(requestBodyLimitFor("POST", "/v1/admin/database/backups")).toBe(
-		BACKUP_UPLOAD_LIMIT_BYTES + BACKUP_UPLOAD_MULTIPART_OVERHEAD_BYTES,
-	);
-	expect(requestBodyLimitFor("POST", "/v1/admin/database/backups/upload")).toBe(
-		BACKUP_UPLOAD_LIMIT_BYTES + BACKUP_UPLOAD_MULTIPART_OVERHEAD_BYTES,
-	);
+	expect(requestBodyLimitFor("POST", "/v1/admin/database/backups")).toBe(BACKUP_UPLOAD_LIMIT_BYTES + MULTIPART_FORM_OVERHEAD_BYTES);
+	expect(requestBodyLimitFor("POST", "/v1/admin/database/backups/upload")).toBe(BACKUP_UPLOAD_LIMIT_BYTES + MULTIPART_FORM_OVERHEAD_BYTES);
 
 	systemSettingsStore.setRuntimeValue("system.database.backupUploadMaxBytes", 3 * 1024 * 1024 * 1024);
-	expect(requestBodyLimitFor("POST", "/v1/admin/database/backups")).toBe(3 * 1024 * 1024 * 1024 + BACKUP_UPLOAD_MULTIPART_OVERHEAD_BYTES);
+	expect(requestBodyLimitFor("POST", "/v1/admin/database/backups")).toBe(3 * 1024 * 1024 * 1024 + MULTIPART_FORM_OVERHEAD_BYTES);
 });
 
 test("a declared backup upload above the configured cap plus framing is refused before the handler runs", async () => {
 	const harness = createHarness();
-	const bodyLimit = BACKUP_UPLOAD_LIMIT_BYTES + BACKUP_UPLOAD_MULTIPART_OVERHEAD_BYTES;
+	const bodyLimit = BACKUP_UPLOAD_LIMIT_BYTES + MULTIPART_FORM_OVERHEAD_BYTES;
 	const declared = bodyLimit + 1;
 	const request = new Request("http://localhost/v1/admin/database/backups", {
 		method: "POST",

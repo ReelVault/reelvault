@@ -59,7 +59,7 @@ export class PluginLockfileStore {
 		// The timestamp keeps its sub-millisecond precision: a lockfile rewritten
 		// in the same millisecond (an install right after another one) must not
 		// read as unchanged.
-		const signature = stats ? `${stats.size}:${stats.mtimeMs}` : "missing";
+		const signature = stats ? `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeMs}:${stats.ctimeMs}` : "missing";
 		// Callers mutate the lockfile they read before writing it back, so every read hands out a
 		// copy: a write that never reaches disk must not leave the cache holding the caller's edits.
 		if (this.cached?.signature === signature) return structuredClone(this.cached.lockfile);

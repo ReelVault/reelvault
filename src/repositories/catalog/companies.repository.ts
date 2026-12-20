@@ -1,5 +1,5 @@
 import type { CompanyFilters, CompanySorting, Metadata } from "@reelvault/sdk/common";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -7,6 +7,7 @@ import { filterLike } from "@/integrations/drizzle-orm/query/parsing/filtering.p
 import type { QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
+import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "@/repositories/catalog/metadata-filters.utils";
 import { defineNamedEntityRepository } from "./named-entity-repository.factory";
 import { type MetadataNewContentFields, withNewContentFields } from "./new-content.mapper";
 
@@ -38,16 +39,22 @@ const repository = defineNamedEntityRepository({
 async function findMetadata({
 	companyId,
 	limit,
+	contentRatingPolicy,
 }: {
 	companyId: string;
 	limit: number;
+	contentRatingPolicy?: ContentRatingPolicyFilter | undefined;
 }): Promise<Array<Metadata & MetadataNewContentFields>> {
+	const where = and(
+		eq(schema.metadataCompanies.companyId, companyId),
+		contentRatingPolicy ? buildContentRatingPolicyFilter(contentRatingPolicy) : undefined,
+	);
 	const rows = await databaseFactory
 		.getClient()
 		.select({ metadata: schema.metadata })
 		.from(schema.metadataCompanies)
 		.innerJoin(schema.metadata, eq(schema.metadata.id, schema.metadataCompanies.metadataId))
-		.where(eq(schema.metadataCompanies.companyId, companyId))
+		.where(where)
 		.orderBy(desc(schema.metadata.popularity), desc(schema.metadata.createdAt))
 		.limit(limit);
 

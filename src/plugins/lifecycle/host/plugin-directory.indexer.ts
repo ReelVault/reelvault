@@ -4,10 +4,27 @@ import { serverConfig } from "@/config/server/server.config";
 import { loadPluginManifest } from "@/plugins/lifecycle/plugin.manifest";
 import { mapConcurrent } from "@/utils/async/promise.utils";
 import { directoryExists, listDirectories } from "@/utils/filesystem/directory.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 
-/** `node_modules` (the SDK runtime shim) and dot-directories are never plugin packages. */
+const logger = createLogger("PluginDirectory");
+/** Mirrors the SDK's plugin-id rule so directory validation does not depend on an unpublished export. */
+const PLUGIN_DIRECTORY_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+function isSupportDirectoryName(name: string): boolean {
+	return name === "node_modules" || name.startsWith(".");
+}
+
+/** `node_modules` (the SDK runtime shim), dot-directories and names no plugin id can match are never packages. */
 export function isPluginDirectoryName(name: string): boolean {
-	return name !== "node_modules" && !name.startsWith(".");
+	return !isSupportDirectoryName(name) && PLUGIN_DIRECTORY_ID_PATTERN.test(name);
+}
+
+/** Logs stray directories whose names cannot match a plugin id, once per scan. */
+export function warnInvalidPluginDirectoryNames(names: readonly string[]): void {
+	for (const name of names) {
+		if (isSupportDirectoryName(name) || PLUGIN_DIRECTORY_ID_PATTERN.test(name)) continue;
+		logger.warn("Skipping plugin directory with an unsupported name", { directory: name });
+	}
 }
 
 /** Id→directory-name index over the plugins root, built from manifests and refreshed on demand. */
@@ -49,21 +66,32 @@ export class PluginDirectoryIndex {
 	 * and absent from the map — the caller reads those itself.
 	 */
 	async refresh(pluginsDirectory: string): Promise<{ directories: string[]; manifests: Map<string, PluginManifest | undefined> }> {
-		const dirNames = (await listDirectories(pluginsDirectory)).filter((name) => isPluginDirectoryName(name));
+		const allDirectories = await listDirectories(pluginsDirectory);
+		warnInvalidPluginDirectoryNames(allDirectories);
+		const dirNames = allDirectories.filter((name) => isPluginDirectoryName(name)).toSorted((left, right) => left.localeCompare(right));
 		const knownDirectories = new Set(this.entries.values());
 		const manifests = new Map<string, PluginManifest | undefined>();
 		await mapConcurrent(dirNames, serverConfig.plugins.lifecycle.loadConcurrency, async (dirName) => {
 			if (knownDirectories.has(dirName)) return;
 
 			try {
-				const manifest = await loadPluginManifest(join(pluginsDirectory, dirName));
-				manifests.set(dirName, manifest);
-				this.entries.set(manifest.id, dirName);
+				manifests.set(dirName, await loadPluginManifest(join(pluginsDirectory, dirName)));
 			} catch {
 				manifests.set(dirName, undefined);
 				// Not a loadable plugin directory — ignore.
 			}
 		});
+		// Apply results in sorted directory order so duplicate ids always resolve to the same winner.
+		for (const dirName of dirNames) {
+			const manifest = manifests.get(dirName);
+			if (!manifest) continue;
+			const existing = this.entries.get(manifest.id);
+			if (existing && existing !== dirName) {
+				logger.warn("Duplicate plugin directory; keeping the first", { pluginId: manifest.id, kept: existing, ignored: dirName });
+				continue;
+			}
+			this.entries.set(manifest.id, dirName);
+		}
 
 		return { directories: dirNames, manifests };
 	}

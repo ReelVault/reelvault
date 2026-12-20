@@ -1,10 +1,11 @@
 import { Database } from "bun:sqlite";
 import { afterAll, describe, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, statSync } from "node:fs";
+import { mkdtempSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { DatabaseFactory, pageCacheKiBForMemoryKiB } from "./database.factory";
+import { SqliteConnection } from "./database-connection.connection";
 
 const root = mkdtempSync(join(tmpdir(), "reelvault-pragmas-"));
 const created: DatabaseFactory[] = [];
@@ -92,6 +93,17 @@ describe("database connection pragmas", () => {
 		for (const suffix of ["", "-wal", "-shm"]) {
 			expect(statSync(`${factory.sqlite.filename}${suffix}`).mode & 0o777).toBe(0o600);
 		}
+	});
+
+	test("refuses a database path that is a symbolic link", () => {
+		const target = join(root, "symlink-target.sqlite");
+		const link = join(root, "symlink-db.sqlite");
+		writeFileSync(target, "", { mode: 0o600 });
+		symlinkSync(target, link);
+
+		expect(() => new SqliteConnection(link)).toThrow(
+			expect.objectContaining({ category: "validation", code: "validation.invalid_request" }),
+		);
 	});
 
 	test("sets an owner-only umask before opening a production database", () => {

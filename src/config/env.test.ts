@@ -3,9 +3,11 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	benchmarkEnvKeys,
 	betterAuthSecretStrengthIssue,
 	describeEnvIssues,
 	nonCanonicalIntegerVariables,
+	unknownEnvKeys,
 	withoutSecretEnv,
 	writeSecretsFile,
 } from "./env.config";
@@ -106,6 +108,27 @@ test("flags integer variables TypeBox would silently reinterpret", () => {
 	expect(nonCanonicalIntegerVariables(source)).toEqual(["APP_PORT", "APP_TRUSTED_PROXY_COUNT", "REELVAULT_RATE_LIMIT_GLOBAL_MAX"]);
 });
 
+test("flags configuration-like unknown keys and near-miss names while ignoring unrelated system variables", () => {
+	expect(
+		unknownEnvKeys({
+			APP_PORT: "3030",
+			APP_PORRT: "3030",
+			REELVAULT_BENCH_CORES: "4",
+			REELVAULT_UNKNOWN_FLAG: "1",
+			LOG_LEVL: "debug",
+			PATH: "/usr/bin",
+			GITHUB_ACTIONS: "true",
+			APP_BUN_FLAGS: "--smol",
+		}),
+	).toEqual(["APP_PORRT", "LOG_LEVL", "REELVAULT_UNKNOWN_FLAG"]);
+});
+
+test("lists benchmark-only variables present in the environment", () => {
+	expect(benchmarkEnvKeys({ REELVAULT_BENCH_CORES: "4", REELVAULT_BENCH_DISABLE_CACHES: "", PATH: "/bin" })).toEqual([
+		"REELVAULT_BENCH_CORES",
+	]);
+});
+
 test("accepts canonical integer values and ignores non-integer variables", () => {
 	const source = { APP_PORT: "3030", APP_TRUSTED_PROXY_COUNT: "0", REELVAULT_BENCH_CORES: "8", APP_HOST: "0.0.0.0", SETUP_TOKEN: "" };
 
@@ -200,6 +223,37 @@ test("creates a missing data directory owner-only", () => {
 
 	expect(result.exitCode).toBe(0);
 	expect(statSync(root).mode & 0o777).toBe(0o700);
+});
+
+test("warns about an unknown configuration key without refusing to boot", () => {
+	const root = mkdtempSync(join(tmpdir(), "rv-unknown-env-"));
+	tempDirs.push(root);
+
+	const result = boot(root, { APP_PORTT: "3030" });
+
+	expect(result.exitCode).toBe(0);
+	expect(result.stderr.toString()).toContain("APP_PORTT");
+});
+
+test("warns when benchmark-only variables are set in production", () => {
+	const root = mkdtempSync(join(tmpdir(), "rv-bench-env-"));
+	tempDirs.push(root);
+
+	const result = boot(root, { REELVAULT_BENCH_CORES: "4" });
+
+	expect(result.exitCode).toBe(0);
+	expect(result.stderr.toString()).toContain("REELVAULT_BENCH_CORES");
+});
+
+test("trims ROOT_DIR once for paths and persisted secrets", () => {
+	const parent = mkdtempSync(join(tmpdir(), "rv-root-trim-"));
+	tempDirs.push(parent);
+	const root = join(parent, "data");
+
+	const result = boot(root, { ROOT_DIR: `  ${root}  ` });
+
+	expect(result.exitCode).toBe(0);
+	expect(existsSync(join(root, "secrets.env"))).toBe(true);
 });
 
 test("refuses to boot when the environment supplies a short BETTER_AUTH_SECRET", () => {

@@ -44,6 +44,22 @@ describe("serveSessionSegment", () => {
 		});
 	});
 
+	test("extends the request idle timeout before waiting for a segment", async () => {
+		stubSegmentBytes();
+		const set: { headers: Record<string, unknown> } = { headers: {} };
+		const calls: Array<[Request, number]> = [];
+		const server = {
+			timeout: (request: Request, seconds: number) => {
+				calls.push([request, seconds]);
+			},
+		};
+		const request = new Request("http://localhost/seg_5.m4s");
+
+		await serveSessionSegment("session-1", "seg_5.m4s", request, set, server);
+
+		expect(calls).toEqual([[request, 255]]);
+	});
+
 	test("answers a satisfiable byte range with 206, the sliced bytes and the same headers", async () => {
 		stubSegmentBytes();
 		const set: { headers: Record<string, unknown> } = { headers: {} };

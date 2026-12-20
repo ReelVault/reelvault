@@ -40,6 +40,7 @@ describe("cross-origin preflight", () => {
 		expect(response.status).toBe(204);
 		expect(response.headers.get("access-control-allow-origin")).toBe("http://localhost:5173");
 		expect(response.headers.get("access-control-allow-credentials")).toBe("true");
+		expect(response.headers.get("access-control-max-age")).toBe("600");
 	});
 
 	test("emits the same allow-methods header for the array and joined cors methods forms", async () => {

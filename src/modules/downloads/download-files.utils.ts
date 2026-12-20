@@ -1,5 +1,6 @@
 import { rm, rmdir, unlink } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
+import type { Logger } from "@reelvault/sdk";
 import { file } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import type { DownloadQuality } from "@/integrations/drizzle-orm/constants/downloads.constants";
@@ -7,7 +8,7 @@ import { type DownloadRow, type DownloadSourcePath, downloadsRepository } from "
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
 import { PromiseTimeoutError } from "@/utils/async/promise.utils";
-import { DomainError, isMissingFile } from "@/utils/errors/domain.errors";
+import { DomainError, errorMessage, isMissingFile } from "@/utils/errors/domain.errors";
 import { getFileStats, isRegularFile, statWithTimeout } from "@/utils/filesystem/file.utils";
 import { isSubpath, resolveWithin } from "@/utils/filesystem/path.utils";
 import {
@@ -186,6 +187,33 @@ async function deleteDownloadPartial(
 ): Promise<void> {
 	const path = await findDownloadPartialPath(row, source);
 	if (path) await deleteDownloadOutput(path);
+}
+
+/** Deletes every download of the given profiles, cancelling in-flight ffmpeg runs first. */
+export async function deleteDownloadsForProfiles(
+	killInFlight: (downloadId: string) => void,
+	logger: Pick<Logger, "warn">,
+	profileIds: readonly string[],
+): Promise<void> {
+	for (const profileId of profileIds) {
+		for (;;) {
+			const rows = await downloadsRepository.findByProfile(profileId, 200);
+			if (rows.length === 0) break;
+			let progressed = false;
+			for (const row of rows) {
+				killInFlight(row.id);
+				try {
+					// awaits: sequential — the file is removed before its row, so a failed removal keeps the row to retry
+					await deleteDownloadFile(row);
+					await downloadsRepository.delete(row.id);
+					progressed = true;
+				} catch (error) {
+					logger.warn("Could not remove a deleted profile's download", { downloadId: row.id, error: errorMessage(error) });
+				}
+			}
+			if (!progressed || rows.length < 200) break;
+		}
+	}
 }
 
 export async function deleteDownloadFile(

@@ -22,6 +22,7 @@ const IP_SHAPED_HOST_PATTERN = /^[0-9.:*]+$/;
 const HOST_BRACKETS_PATTERN = /^\[|\]$/g;
 const NEVER_MATCH_REGEX = /(?!)/;
 const LOCAL_DOMAIN_SUFFIXES = [".lan", ".local", ".home", ".home.arpa", ".internal"];
+const FORWARDED_HOST_INVALID_PATTERN = /[/\\@\s]/;
 
 /**
  * Whether a hostname is loopback: `localhost`, any `127/8` address or `::1`
@@ -173,8 +174,21 @@ function getPublicUrlOrigin(): string | null {
  * With neither — a host-less request and no configured public URL — there is no origin to hand out, so the caller
  * is refused with `network.host_required` instead of an invented one.
  */
-export function resolvePublicOrigin(request: Request, configuredOrigin: string | null = getPublicUrlOrigin()): string {
-	const origin = configuredOrigin ?? parseOriginUrl(request.url)?.origin;
+export function resolvePublicOrigin(
+	request: Request,
+	configuredOrigin: string | null = getPublicUrlOrigin(),
+	trustedProxyCount: number = serverConfig.network.trustedProxyCount,
+): string {
+	if (configuredOrigin !== null) return configuredOrigin;
+
+	const forwardedHost = trustedProxyCount > 0 ? request.headers.get("x-forwarded-host")?.split(",")[0]?.trim() : undefined;
+	const requestUrl = browserRequestUrl(request, trustedProxyCount);
+	const parsed = parseOriginUrl(requestUrl);
+	let origin =
+		forwardedHost && forwardedHost.length > 0 && !FORWARDED_HOST_INVALID_PATTERN.test(forwardedHost) && parsed
+			? parseOriginUrl(`${parsed.protocol}//${forwardedHost}`)?.origin
+			: undefined;
+	origin ??= parsed?.origin;
 	if (!origin) {
 		throw new DomainError("validation", "Request has no Host header to build an absolute URL from", { code: "network.host_required" });
 	}
@@ -386,8 +400,8 @@ const PLAIN_HTTP_PREFIX = "http:";
  * is not decided by the inner hop's transport. Without a trusted proxy, or when
  * the attested hop is not HTTPS, the URL is returned unchanged.
  */
-export function browserRequestUrl(request: Request): string {
-	if (serverConfig.network.trustedProxyCount <= 0) return request.url;
+export function browserRequestUrl(request: Request, trustedProxyCount: number = serverConfig.network.trustedProxyCount): string {
+	if (trustedProxyCount <= 0) return request.url;
 	if (!request.url.startsWith(PLAIN_HTTP_PREFIX)) return request.url;
 	if (!isForwardedHttps(request.headers.get("x-forwarded-proto"))) return request.url;
 

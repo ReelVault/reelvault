@@ -112,6 +112,59 @@ describe("stored trigger cleanup", () => {
 	test("ensuring ids on a stored trigger drops the removed maxRuntimeMinutes field", () => {
 		expect(ensureTaskTriggerIds([legacyTrigger])).toEqual([{ id: "t1", type: "daily", timeOfDay: "04:30" }]);
 	});
+
+	test("deduplicates stored explicit trigger ids instead of throwing during scheduling", () => {
+		const triggers = ensureTaskTriggerIds([
+			{ id: "dup", type: "daily", timeOfDay: "03:00" },
+			{ id: "dup", type: "startup" },
+		]);
+
+		expect(triggers).toEqual([
+			{ id: "dup", type: "daily", timeOfDay: "03:00" },
+			{ id: "trigger-1", type: "startup" },
+		]);
+	});
+});
+
+describe("normalizeTaskTriggers", () => {
+	test("rejects duplicate explicit trigger ids within one list", () => {
+		expect(() =>
+			normalizeTaskTriggers(
+				[
+					{ id: "nightly", type: "daily", timeOfDay: "03:00" },
+					{ id: "nightly", type: "startup" },
+				],
+				new Set<string>(),
+			),
+		).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "validation.invalid_request",
+				params: { triggerId: "nightly" },
+			}),
+		);
+	});
+
+	test("rejects an explicit trigger id already owned by another registration", () => {
+		const usedIds = new Set(["nightly"]);
+
+		expect(() => normalizeTaskTriggers([{ id: "nightly", type: "startup" }], usedIds)).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "validation.invalid_request",
+				params: { triggerId: "nightly" },
+			}),
+		);
+		expect(usedIds).toEqual(new Set(["nightly"]));
+	});
+
+	test("forwards declared explicit ids once while assigning missing ones", () => {
+		const usedIds = new Set<string>();
+		const normalized = normalizeTaskTriggers([{ id: "nightly", type: "daily", timeOfDay: "03:00" }, { type: "startup" }], usedIds);
+
+		expect(normalized.ids).toEqual(["nightly", "trigger-1"]);
+		expect(usedIds).toEqual(new Set(["nightly", "trigger-1"]));
+	});
 });
 
 describe("computeNextRunAt", () => {

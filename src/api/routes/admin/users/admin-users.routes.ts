@@ -149,7 +149,7 @@ export const adminUsersRoutes = adminShell()
 		{
 			params: SessionIdParams,
 			rateLimit: routeLimit("admin-user-session-revoke", 60),
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
+			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 409: "error.response", 204: t.Null() },
 			detail: {
 				operationId: "revokeAdminSession",
 				summary: "End a session",
@@ -297,7 +297,7 @@ export const adminUsersRoutes = adminShell()
 		rateLimit: routeLimit("admin-users-update", 30),
 		params: UserIdParams,
 		body: "admin.updateUser",
-		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: "admin.user" },
+		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 409: "error.response", 200: "admin.user" },
 		detail: {
 			operationId: "updateAdminUser",
 			summary: "Change a user's role, account block status or session policy",
@@ -337,7 +337,7 @@ export const adminUsersRoutes = adminShell()
 			rateLimit: routeLimit("admin-users-delete", 10),
 			params: UserIdParams,
 			query: DryRunQuerySchema,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: AdminDeleteImpactSchema, 204: t.Null() },
+			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 409: "error.response", 200: AdminDeleteImpactSchema, 204: t.Null() },
 			detail: {
 				operationId: "deleteAdminUser",
 				summary: "Permanently delete an account and its cascaded profiles, sessions, and account data",

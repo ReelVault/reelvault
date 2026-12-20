@@ -28,7 +28,13 @@ import {
 	loadPendingDownload,
 	runClaimedDownload,
 } from "./download.runner";
-import { deleteDownloadFile, insertSharedCompletedDownload, loadSharedDownloadInputs, resolveDownloadFile } from "./download-files.utils";
+import {
+	deleteDownloadFile,
+	deleteDownloadsForProfiles,
+	insertSharedCompletedDownload,
+	loadSharedDownloadInputs,
+	resolveDownloadFile,
+} from "./download-files.utils";
 import { assertDownloadsEnabledForFilePath, assertDownloadsEnabledForPaths, type PrepareDownloadOptions } from "./download-policy";
 import { DEFAULT_DOWNLOAD_QUALITY } from "./download-quality.utils";
 import { runBeforeDownloadQueue } from "./download-queue.hooks";
@@ -379,6 +385,11 @@ class DownloadsService {
 		await requireOwnedDownload(jobId, profileId);
 
 		return await this.delete(jobId);
+	}
+
+	/** Cancels in-flight ffmpeg runs and removes every download row and artifact of the profiles being deleted. */
+	async deleteAllForProfiles(profileIds: readonly string[]): Promise<void> {
+		await deleteDownloadsForProfiles((downloadId) => this.killInFlight(downloadId), this.logger, profileIds);
 	}
 
 	/** Starts a failed or cancelled download again with the same file and quality, from an ownership-checked row (its own profile queues the replacement). The old row is replaced once the new one is queued. */

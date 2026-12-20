@@ -336,13 +336,56 @@ const envSchema = Type.Object({
 	METRICS_TOKEN: optional(Type.String({ minLength: 16 })),
 });
 
+const CONFIG_KEY_PREFIX = /^(?:APP_|REELVAULT_|BETTER_AUTH_)/;
+const CONFIG_ONE_OFF_KEYS = ["NODE_ENV", "LOG_LEVEL", "DB_FILE_NAME", "GITHUB_TOKEN", "METRICS_TOKEN", "OPENAPI_DOCS_ENABLED"];
+const LAUNCHER_ENV_KEYS: ReadonlySet<string> = new Set(["APP_BUN_FLAGS"]);
+
+function editDistance(left: string, right: string): number {
+	const previous = Array.from({ length: right.length + 1 }, (_, index) => index);
+	for (let leftIndex = 1; leftIndex <= left.length; leftIndex++) {
+		let diagonal = previous[0] ?? 0;
+		previous[0] = leftIndex;
+		for (let rightIndex = 1; rightIndex <= right.length; rightIndex++) {
+			const saved = previous[rightIndex] ?? 0;
+			const substitution = left[leftIndex - 1] === right[rightIndex - 1] ? 0 : 1;
+			previous[rightIndex] = Math.min((previous[rightIndex] ?? 0) + 1, (previous[rightIndex - 1] ?? 0) + 1, diagonal + substitution);
+			diagonal = saved;
+		}
+	}
+
+	return previous[right.length] ?? 0;
+}
+
+/** Environment keys that look like server configuration but are not in the schema (typos and stale names). */
+export function unknownEnvKeys(source: Record<string, string | undefined>): string[] {
+	const properties: unknown = Reflect.get(envSchema, "properties");
+	const knownKeys = new Set(isRecord(properties) ? Object.keys(properties) : []);
+	const unknown: string[] = [];
+	for (const [key, value] of Object.entries(source)) {
+		if (value === undefined || value === "" || knownKeys.has(key) || LAUNCHER_ENV_KEYS.has(key)) continue;
+		const looksLikeConfig = CONFIG_KEY_PREFIX.test(key) || CONFIG_ONE_OFF_KEYS.some((known) => editDistance(key, known) <= 2);
+		if (looksLikeConfig) unknown.push(key);
+	}
+
+	return unknown.toSorted((left, right) => left.localeCompare(right));
+}
+
+/** Benchmark escape hatches present in the process environment, for a production-mode warning. */
+export function benchmarkEnvKeys(source: Record<string, string | undefined>): string[] {
+	return Object.entries(source)
+		.filter(([key, value]) => key.startsWith("REELVAULT_BENCH_") && value !== undefined && value !== "")
+		.map(([key]) => key)
+		.toSorted((left, right) => left.localeCompare(right));
+}
+
 /**
  * Validates an environment against the schema, exiting with the readable report
  * when it is invalid. Defaults and coercion run before the check: env values are
  * always strings.
  */
 function parseEnvOrExit(source: Record<string, string>): typeof envSchema.static {
-	const nonCanonicalIntegers = nonCanonicalIntegerVariables(source);
+	const normalizedSource = trimRootDirSource(source);
+	const nonCanonicalIntegers = nonCanonicalIntegerVariables(normalizedSource);
 	if (nonCanonicalIntegers.length > 0) {
 		console.error(
 			describeEnvIssues(
@@ -355,13 +398,28 @@ function parseEnvOrExit(source: Record<string, string>): typeof envSchema.static
 		process.exit(1);
 	}
 
-	const input = Value.Convert(envSchema, Value.Default(envSchema, source));
+	const input = Value.Convert(envSchema, Value.Default(envSchema, normalizedSource));
 	if (!Value.Check(envSchema, input)) {
 		console.error(describeEnvIssues([...Value.Errors(envSchema, input)]));
 		process.exit(1);
 	}
 
 	return input;
+}
+
+/** One trimmed ROOT_DIR for every config reader; whitespace-only means unset like resolveRootDir. */
+function trimRootDirSource(source: Record<string, string>): Record<string, string> {
+	const rootDir = source.ROOT_DIR;
+	if (rootDir === undefined) return source;
+	const trimmed = rootDir.trim();
+	const normalized: Record<string, string> = {};
+	for (const [key, value] of Object.entries(source)) {
+		if (key === "ROOT_DIR") continue;
+		normalized[key] = value;
+	}
+	if (trimmed.length > 0) normalized.ROOT_DIR = trimmed;
+
+	return normalized;
 }
 
 /** A canonical integer env value: decimal digits only. */
@@ -576,6 +634,19 @@ if (betterAuthSecretIssue) {
 }
 
 export const env = envInput;
+
+const unknownKeys = unknownEnvKeys(process.env);
+if (unknownKeys.length > 0) {
+	console.warn(`Ignoring unrecognized environment variables: ${unknownKeys.join(", ")}`);
+}
+if (envInput.NODE_ENV === "production") {
+	const benchKeys = benchmarkEnvKeys(process.env);
+	if (benchKeys.length > 0) {
+		console.warn(
+			`Benchmark-only variables are set in production: ${benchKeys.join(", ")}. Leave REELVAULT_BENCH_* unset in normal operation.`,
+		);
+	}
+}
 
 /**
  * LOG_LEVEL as the operator set it, or undefined when the value is only the

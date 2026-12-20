@@ -217,7 +217,7 @@ describe("profile ownership", () => {
 		const removed = await send("DELETE", `/v1/me/profiles/${PROFILE.foreign}`, { role: "user" });
 		const [row] = await client.select({ name: profiles.name }).from(profiles).where(eq(profiles.id, PROFILE.foreign));
 
-		expect([read.status, renamed.status, removed.status]).toEqual([403, 403, 403]);
+		expect([read.status, renamed.status, removed.status]).toEqual([404, 404, 404]);
 		expect(await read.text()).not.toContain("Isolation foreign");
 		expect(row?.name).toBe("Isolation foreign");
 	});

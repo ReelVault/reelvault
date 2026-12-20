@@ -42,11 +42,11 @@ export const castStreamRoutes = new Elysia({ prefix: "/playback-sessions", tags:
 	)
 	.get(
 		"/:sessionId/cast/:link/segments/:segment",
-		async ({ params, request, set }) => {
+		async ({ params, request, set, server }) => {
 			const { claims, session } = resolveCastStream(params.sessionId, params.link);
 			await assertSegmentAccess(session, params.sessionId, claims.userId);
 
-			return await serveSessionSegment(params.sessionId, params.segment, request, set);
+			return await serveSessionSegment(params.sessionId, params.segment, request, set, server);
 		},
 		{
 			params: CastSegmentParams,

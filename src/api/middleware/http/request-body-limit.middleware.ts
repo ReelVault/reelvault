@@ -1,7 +1,8 @@
 import { Elysia } from "elysia";
 import {
-	BACKUP_UPLOAD_MULTIPART_OVERHEAD_BYTES,
+	MARKER_IMPORT_MAX_BYTES,
 	MAX_REQUEST_BODY_BYTES,
+	MULTIPART_FORM_OVERHEAD_BYTES,
 	PROFILE_AVATAR_UPLOAD_MAX_SIZE,
 	SUBTITLE_UPLOAD_MAX_SIZE,
 } from "@/config/server/server.constants";
@@ -25,7 +26,7 @@ interface RequestBodyLimitPolicy {
 
 function backupUploadLimitBytes(): number {
 	// The setting bounds the SQLite file part; multipart framing gets a small fixed allowance.
-	return systemSettingsStore.get("system.database.backupUploadMaxBytes") + BACKUP_UPLOAD_MULTIPART_OVERHEAD_BYTES;
+	return systemSettingsStore.get("system.database.backupUploadMaxBytes") + MULTIPART_FORM_OVERHEAD_BYTES;
 }
 
 /**
@@ -46,15 +47,32 @@ export const REQUEST_BODY_LIMIT_POLICIES: readonly RequestBodyLimitPolicy[] = [
 		limitBytes: MAX_REQUEST_BODY_BYTES,
 		dynamicLimitBytes: backupUploadLimitBytes,
 	},
-	{ method: "POST", path: /^\/v1\/admin\/plugins\/uploads\/validate\/?$/, limitBytes: MAX_REQUEST_BODY_BYTES },
-	{ method: "POST", path: /^\/v1\/admin\/plugins\/uploads\/?$/, limitBytes: MAX_REQUEST_BODY_BYTES },
-	{ method: "POST", path: /^\/v1\/subtitles\/?$/, limitBytes: SUBTITLE_UPLOAD_MAX_SIZE },
-	{ method: "POST", path: /^\/v1\/subtitles\/upload\/?$/, limitBytes: SUBTITLE_UPLOAD_MAX_SIZE },
-	{ method: "PUT", path: /^\/v1\/metadata\/[^/]+\/images\/[^/]+\/?$/, limitBytes: MAX_REQUEST_BODY_BYTES },
-	{ method: "POST", path: /^\/v1\/metadata\/[^/]+\/images\/upload\/?$/, limitBytes: MAX_REQUEST_BODY_BYTES },
-	{ method: "PUT", path: /^\/v1\/libraries\/[^/]+\/image\/?$/, limitBytes: MAX_REQUEST_BODY_BYTES },
-	{ method: "PUT", path: /^\/v1\/libraries\/[^/]+\/icon\/?$/, limitBytes: LIBRARY_ICON_MAX_BYTES },
-	{ method: "PUT", path: /^\/v1\/me\/profiles\/[^/]+\/avatar\/?$/, limitBytes: PROFILE_AVATAR_UPLOAD_MAX_SIZE },
+	{
+		method: "POST",
+		path: /^\/v1\/admin\/plugins\/uploads\/validate\/?$/,
+		limitBytes: MAX_REQUEST_BODY_BYTES + MULTIPART_FORM_OVERHEAD_BYTES,
+	},
+	{ method: "POST", path: /^\/v1\/admin\/plugins\/uploads\/?$/, limitBytes: MAX_REQUEST_BODY_BYTES + MULTIPART_FORM_OVERHEAD_BYTES },
+	{ method: "POST", path: /^\/v1\/subtitles\/?$/, limitBytes: SUBTITLE_UPLOAD_MAX_SIZE + MULTIPART_FORM_OVERHEAD_BYTES },
+	{ method: "POST", path: /^\/v1\/subtitles\/upload\/?$/, limitBytes: SUBTITLE_UPLOAD_MAX_SIZE + MULTIPART_FORM_OVERHEAD_BYTES },
+	{ method: "POST", path: /^\/v1\/markers\/import\/?$/, limitBytes: MARKER_IMPORT_MAX_BYTES },
+	{
+		method: "PUT",
+		path: /^\/v1\/metadata\/[^/]+\/images\/[^/]+\/?$/,
+		limitBytes: MAX_REQUEST_BODY_BYTES + MULTIPART_FORM_OVERHEAD_BYTES,
+	},
+	{
+		method: "POST",
+		path: /^\/v1\/metadata\/[^/]+\/images\/upload\/?$/,
+		limitBytes: MAX_REQUEST_BODY_BYTES + MULTIPART_FORM_OVERHEAD_BYTES,
+	},
+	{ method: "PUT", path: /^\/v1\/libraries\/[^/]+\/image\/?$/, limitBytes: MAX_REQUEST_BODY_BYTES + MULTIPART_FORM_OVERHEAD_BYTES },
+	{ method: "PUT", path: /^\/v1\/libraries\/[^/]+\/icon\/?$/, limitBytes: LIBRARY_ICON_MAX_BYTES + MULTIPART_FORM_OVERHEAD_BYTES },
+	{
+		method: "PUT",
+		path: /^\/v1\/me\/profiles\/[^/]+\/avatar\/?$/,
+		limitBytes: PROFILE_AVATAR_UPLOAD_MAX_SIZE + MULTIPART_FORM_OVERHEAD_BYTES,
+	},
 ];
 
 /** The body cap for a request: its exact upload policy, or the ordinary-route default. */

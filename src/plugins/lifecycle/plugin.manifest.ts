@@ -102,7 +102,7 @@ const manifestCache = new MemoryCache<{ signature: string; manifest: PluginManif
 export async function loadPluginManifest(pluginDir: string, options?: { fresh?: boolean | undefined }): Promise<PluginManifest> {
 	const manifestPath = join(pluginDir, "plugin.json");
 	const stats = await getFileStats(manifestPath);
-	const signature = stats ? `${stats.size}:${stats.mtimeMs}` : "missing";
+	const signature = stats ? `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeMs}:${stats.ctimeMs}` : "missing";
 	const cached = manifestCache.get(manifestPath);
 	if (!options?.fresh && cached?.signature === signature) return cached.manifest;
 

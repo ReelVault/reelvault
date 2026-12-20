@@ -217,12 +217,11 @@ jobs:
           COVERAGE: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'coverage') }}
         run: |
           set -euo pipefail
-          if [ -f test-timings.json ]; then
-            bun scripts/ci/test-timings.script.ts seed test-timings.json
-            cp test-timings.json shard-timings.json
-          else
-            printf '{"version":1,"files":{}}\n' > shard-timings.json
+          if [ ! -f test-timings.json ]; then
+            printf '{"version":1,"files":{}}\n' > test-timings.json
           fi
+          bun scripts/ci/test-timings.script.ts seed test-timings.json
+          cp test-timings.json shard-timings.json
           selected=()
           coverage=()
           if [ -n "${CHANGED_BASE:-}" ]; then

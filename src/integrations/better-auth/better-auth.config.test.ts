@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { trustedOriginsFor } from "@/integrations/better-auth/better-auth.config";
+import { resolveBetterAuthBaseUrl, trustedOriginsFor } from "@/integrations/better-auth/better-auth.config";
 import { isOriginAllowed } from "@/utils/http/origin-trust.utils";
 
 // The settings store is process-global: never leak a LAN setting into other tests.
@@ -172,5 +172,31 @@ describe("Better Auth trusted origin lists", () => {
 		const afterUnrelatedWrite = trustedOriginsFor(undefined);
 		expect(afterUnrelatedWrite.at(-1)).toBe("https://b.example");
 		expect(afterUnrelatedWrite).not.toContain("https://a.example");
+	});
+});
+
+describe("Better Auth base URL", () => {
+	test("uses APP_PUBLIC_URL when configured, otherwise derives from APP_HOST and APP_PORT", () => {
+		expect(resolveBetterAuthBaseUrl({ appPublicUrl: "https://tv.example.com", appHost: "192.168.1.20", appPort: 3030 })).toEqual({
+			baseUrl: "https://tv.example.com/",
+			warning: undefined,
+		});
+		expect(resolveBetterAuthBaseUrl({ appPublicUrl: undefined, appHost: "192.168.1.20", appPort: 4040 })).toEqual({
+			baseUrl: "http://192.168.1.20:4040",
+			warning: undefined,
+		});
+		expect(resolveBetterAuthBaseUrl({ appPublicUrl: undefined, appHost: "192.168.1.20", appPort: 4040, appSecure: "true" })).toEqual({
+			baseUrl: "https://192.168.1.20:4040",
+			warning: undefined,
+		});
+	});
+
+	test("warns only for a wildcard bind and keeps the localhost fallback", () => {
+		const wildcard = resolveBetterAuthBaseUrl({ appPublicUrl: undefined, appHost: "0.0.0.0", appPort: 3030 });
+		const unset = resolveBetterAuthBaseUrl({ appPublicUrl: undefined, appHost: undefined, appPort: 3030 });
+
+		expect(wildcard.baseUrl).toBe("http://localhost:3030");
+		expect(wildcard.warning).toContain("APP_PUBLIC_URL");
+		expect(unset).toEqual({ baseUrl: "http://localhost:3030", warning: undefined });
 	});
 });

@@ -61,4 +61,12 @@ describe("seedTimings", () => {
 	test("keeps a recorded time", () => {
 		expect(seedTimings(timings({ "a.test.ts": 10 }), new Set(["a.test.ts"])).files).toEqual({ "a.test.ts": 10 });
 	});
+
+	test("drops stale paths and gives every file a positive weight when the record is empty", () => {
+		expect(seedTimings(timings({ "gone.test.ts": 99, "a.test.ts": 10 }), new Set(["a.test.ts", "new.test.ts"])).files).toEqual({
+			"a.test.ts": 10,
+			"new.test.ts": 10,
+		});
+		expect(seedTimings(timings({}), new Set(["a.test.ts", "b.test.ts"])).files).toEqual({ "a.test.ts": 1, "b.test.ts": 1 });
+	});
 });

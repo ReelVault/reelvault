@@ -5,7 +5,8 @@ import { file as bunFile, write as bunWrite } from "bun";
 import { timeoutSignal } from "@/utils/async/cancellation.utils";
 import { PromiseTimeoutError } from "@/utils/async/promise.utils";
 import { MIB } from "@/utils/bytes/bytes.utils";
-import { DomainError, fsErrorCode, isMissingFile } from "@/utils/errors/domain.errors";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { DomainError, errorMessage, fsErrorCode, isMissingFile } from "@/utils/errors/domain.errors";
 import { bulkDownloadFetchSession, guardedFetch, sharedDnsCache } from "@/utils/http/url-guard.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { getStorageHealthPort, storageUnavailableError, withStorageHealth } from "@/utils/storage/storage-health.ports";
@@ -206,11 +207,19 @@ export async function getFileLinkStats(path: string) {
  * Best effort: a filesystem without POSIX modes (exFAT, some network shares) keeps whatever it has, and a
  * path that is gone is skipped, because a failed hardening step must never stop the file from being used.
  */
+const ownerRestrictionWarnings = new MemoryCache<true>({ ttlMs: -1, maxSize: 500, name: "owner-restriction-warnings" });
+
 export function restrictToOwnerSync(path: string, kind: "file" | "directory" = "file"): void {
 	try {
 		chmodSync(path, kind === "file" ? 0o600 : 0o700);
-	} catch {
-		// Not supported here, or the path does not exist yet; the file stays usable either way.
+	} catch (error) {
+		// A path that does not exist yet (e.g. a WAL/SHM sidecar before the first write) is not a failure.
+		if (fsErrorCode(error) === "ENOENT") return;
+		// Warn once per path so a filesystem without POSIX modes does not flood the log on every write.
+		if (ownerRestrictionWarnings.get(path) === null) {
+			ownerRestrictionWarnings.set(path, true);
+			logger.warn("Could not restrict path to owner-only permissions", { path, kind, error: errorMessage(error) });
+		}
 	}
 }
 

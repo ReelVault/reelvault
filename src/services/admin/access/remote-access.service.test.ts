@@ -12,6 +12,24 @@ test("the nginx snippet forwards WebSocket upgrades and enables HSTS", () => {
 	expect(snippet).toContain("proxy_set_header X-Forwarded-Proto $scheme;");
 });
 
+test("the nginx snippet redirects HTTP to HTTPS, caps request bodies and strips a public URL path prefix", () => {
+	const snippet = buildNginxConfig("https://tv.example.com/reelvault");
+
+	expect(snippet).toContain("listen 80;");
+	expect(snippet).toContain("return 301 https://$host$request_uri;");
+	expect(snippet).toContain("client_max_body_size ");
+	expect(snippet).toContain("location /reelvault/ {");
+	expect(snippet).toContain("proxy_pass http://127.0.0.1:");
+	expect(snippet).toContain("/;");
+	expect(snippet).toContain("location = /reelvault {");
+});
+
+test("the Caddy snippet routes a public URL path prefix through handle_path", () => {
+	const snippet = buildCaddyfile("https://tv.example.com/reelvault");
+
+	expect(snippet).toContain("handle_path /reelvault/* {");
+});
+
 test("the Caddy snippet enables HSTS for the proxied host", () => {
 	const snippet = buildCaddyfile("https://tv.example.com");
 

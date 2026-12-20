@@ -136,7 +136,7 @@ describe("DatabaseBackupService", () => {
 		}
 	});
 
-	it("reuses one verification for an unchanged backup and re-hashes after a change", async () => {
+	it("lists backups from the manifest summary without hashing them and leaves checksum checks to downloads and restores", async () => {
 		const backup = await databaseBackupService.createBackup();
 		const backupPath = join(serverConfig.paths.backups, backup.fileName);
 		const hashesAfterCreate = hashCalls;
@@ -152,8 +152,14 @@ describe("DatabaseBackupService", () => {
 			await writeFile(backupPath, bytes);
 			await utimes(backupPath, changedAt, changedAt);
 
+			// Same size, same mtime-independent summary: listing does not read the file bytes.
 			const listed = (await databaseBackupService.listBackups()).find((item) => item.fileName === backup.fileName);
-			expect(listed?.manifestStatus).toBe("invalid");
+			expect(listed?.manifestStatus).toBe("valid");
+			expect(hashCalls).toBe(hashesAfterCreate);
+
+			// The download/restore lookup verifies the checksum and catches the changed byte.
+			const located = await databaseBackupService.findBackupFile(backup.fileName);
+			expect(located.manifestStatus).toBe("invalid");
 			expect(hashCalls).toBe(hashesAfterCreate + 1);
 		} finally {
 			await databaseBackupService.deleteBackup(backup.fileName);
@@ -248,7 +254,7 @@ describe("DatabaseBackupService abandoned staging", () => {
 });
 
 describe("DatabaseBackupService manifest checks", () => {
-	it("hashes a changed backup once for concurrent listings", async () => {
+	it("does not hash a backed-up file during concurrent cold-cache listings", async () => {
 		const backup = await databaseBackupService.createBackup();
 		const backupPath = join(serverConfig.paths.backups, backup.fileName);
 
@@ -266,9 +272,9 @@ describe("DatabaseBackupService manifest checks", () => {
 				databaseBackupService.listBackups(),
 			]);
 
-			expect(hashCalls - hashesBefore).toBe(1);
+			expect(hashCalls - hashesBefore).toBe(0);
 			for (const listing of listings) {
-				expect(listing.find((item) => item.fileName === backup.fileName)?.manifestStatus).toBe("invalid");
+				expect(listing.find((item) => item.fileName === backup.fileName)?.manifestStatus).toBe("valid");
 			}
 		} finally {
 			await databaseBackupService.deleteBackup(backup.fileName);
@@ -280,8 +286,7 @@ describe("DatabaseBackupService manifest checks", () => {
 		const backup = await databaseBackupService.createBackup();
 
 		try {
-			// The manifest write hashes the file once; verification compares the sidecar on disk with
-			// the manifest just written, and the verified result is kept for the listing.
+			// The manifest write hashes the file once; listing reads only the sidecar summary.
 			expect(hashCalls - hashesBefore).toBe(1);
 			expect((await databaseBackupService.listBackups()).find((item) => item.fileName === backup.fileName)?.manifestStatus).toBe("valid");
 			expect(hashCalls - hashesBefore).toBe(1);
@@ -376,30 +381,15 @@ describe("DatabaseBackupService heartbeat and manifest timestamps", () => {
 		}
 	});
 
-	it("seeds the heartbeat from the newest valid backup on disk", async () => {
+	it("seeds the heartbeat from the newest verified backup, not a summary-only listing", async () => {
 		const stamp = "2026-02-03T04:05:06.000Z";
-		const list = stubMethod(databaseBackupService, "listBackups", async () => [
-			{
-				fileName: "reelvault_backup_newer_invalid.sqlite",
-				filePath: "/backups/newer-invalid.sqlite",
-				sizeBytes: 1,
-				createdAt: "2026-03-01T00:00:00.000Z",
-				manifestStatus: "invalid" as const,
-			},
-			{
-				fileName: "reelvault_backup_valid.sqlite",
-				filePath: "/backups/valid.sqlite",
-				sizeBytes: 1,
-				createdAt: stamp,
-				manifestStatus: "valid" as const,
-			},
-		]);
+		const verified = stubMethod(databaseBackupService, "getLatestVerifiedBackupSummary", async () => ({ createdAt: stamp }));
 		try {
 			await databaseBackupService.seedHeartbeatFromDisk();
 
 			expect(databaseBackupService.getHeartbeat()).toEqual({ lastRunAt: stamp, lastSuccessAt: stamp, lastFailureAt: null });
 		} finally {
-			list.restore();
+			verified.restore();
 		}
 	});
 });

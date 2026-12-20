@@ -1,10 +1,11 @@
 import type { RemoteAccessCheck, RemoteAccessDiagnostics } from "@reelvault/sdk/common";
-import { env } from "@/config/env.config";
+import { env, parseAppPublicUrl } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
+import { MAX_BACKUP_UPLOAD_TRANSPORT_BYTES } from "@/config/server/server.constants";
+import { MIB } from "@/utils/bytes/bytes.utils";
 import { applyDeploymentTier } from "./remote-access-tier";
 
 const TRAILING_SLASH_RE = /\/$/;
-const HTTP_URL_RE = /^https?:\/\//;
 
 async function checkSelfReachable(publicUrl: string): Promise<{ ok: boolean } | null> {
 	try {
@@ -22,28 +23,51 @@ function hostPort(): { host: string; port: string } {
 	return { host: "127.0.0.1", port: String(env.APP_PORT) };
 }
 
+function proxyTarget(publicUrl: string | null): { host: string; basePath: string } {
+	if (!publicUrl) return { host: "tv.example.com", basePath: "" };
+	const parsed = parseAppPublicUrl(publicUrl);
+	const host = parsed?.host ?? "tv.example.com";
+	const pathname = parsed?.pathname.replace(TRAILING_SLASH_RE, "") ?? "";
+
+	return { host, basePath: pathname === "/" ? "" : pathname };
+}
+
 export function buildCaddyfile(publicUrl: string | null): string {
-	const host = publicUrl ? publicUrl.replace(HTTP_URL_RE, "").replace(TRAILING_SLASH_RE, "") : "tv.example.com";
+	const { host, basePath } = proxyTarget(publicUrl);
 	const { host: bindHost, port } = hostPort();
 	const hstsMaxAge = serverConfig.security.hstsMaxAgeSeconds;
 	const hstsLine = hstsMaxAge > 0 ? `\theader Strict-Transport-Security "max-age=${hstsMaxAge}"\n` : "";
+	const proxy = basePath
+		? `\thandle_path ${basePath}/* {\n\t\treverse_proxy ${bindHost}:${port}\n\t}`
+		: `\treverse_proxy ${bindHost}:${port}`;
 
 	return `${host} {
 	# Automatic HTTPS (Caddy obtains the certificate itself)
-${hstsLine}	reverse_proxy ${bindHost}:${port}
+${hstsLine}${proxy}
 }`;
 }
 
 export function buildNginxConfig(publicUrl: string | null): string {
-	const host = publicUrl ? publicUrl.replace(HTTP_URL_RE, "").replace(TRAILING_SLASH_RE, "") : "tv.example.com";
+	const { host, basePath } = proxyTarget(publicUrl);
 	const { port } = hostPort();
 	const hstsMaxAge = serverConfig.security.hstsMaxAgeSeconds;
 	const hstsLine = hstsMaxAge > 0 ? `\tadd_header Strict-Transport-Security "max-age=${hstsMaxAge}" always;\n` : "";
+	const locationPath = basePath ? `${basePath}/` : "/";
+	const proxyPass = basePath ? `http://127.0.0.1:${port}/` : `http://127.0.0.1:${port}`;
+	const pathRedirect = basePath && basePath.length > 0 ? `\tlocation = ${basePath} {\n\t\treturn 301 ${basePath}/;\n\t}\n` : "";
+	const bodyLimitMiB = Math.ceil(MAX_BACKUP_UPLOAD_TRANSPORT_BYTES / MIB);
 
 	return `# WebSocket upgrades (realtime, event stream): empty unless the client asked for one.
 map $http_upgrade $connection_upgrade {
 	default upgrade;
 	''      close;
+}
+
+# Redirect plain HTTP to HTTPS.
+server {
+	listen 80;
+	server_name ${host};
+	return 301 https://$host$request_uri;
 }
 
 # TLS: certificate e.g. via certbot --nginx
@@ -52,8 +76,11 @@ server {
 	server_name ${host};
 	ssl_protocols TLSv1.2 TLSv1.3;
 ${hstsLine}
-	location / {
-		proxy_pass http://127.0.0.1:${port};
+	# Match the server's upload transport ceiling; per-route caps are enforced by the server.
+	client_max_body_size ${bodyLimitMiB}m;
+${pathRedirect}
+	location ${locationPath} {
+		proxy_pass ${proxyPass};
 		proxy_http_version 1.1;
 		proxy_set_header Host $host;
 		proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;

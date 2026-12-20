@@ -29,9 +29,9 @@ The anonymous reads answer without a session. The server still enforces authoriz
 `Permission` is a closed SDK union (`admin.access`, `library.manage`, `metadata.edit`,
 `metadata.delete`, `metadata.refresh`, `media.manage`, `user.manage`, `plugin.manage`,
 `server.update`, `settings.manage`, `audit.read`, `download.manage`, `playback.play`,
-`watchlist.manage.own`). `getPermissions()` in `src/services/auth/permission.service.ts` maps a
+`playlists.manage.own`). `getPermissions()` in `src/services/auth/permissions/permission.service.ts` maps a
 principal to that list: admins receive all permissions, other signed-in users receive
-`playback.play` and `watchlist.manage.own`, anonymous requests receive none. `getNavigation()`
+`playback.play` and `playlists.manage.own`, anonymous requests receive none. `getNavigation()`
 derives route ids from the same list; plugin pages are reserved and currently empty. The list
 stays role-based: per-profile policy blobs such as `blockPlayback`/`blockDownloads` are applied in
 navigation and object actions, not folded into `GET /me/permissions`.
@@ -47,8 +47,8 @@ specific object playable right now?" — that is an action.
 - **Actions** are server-owned policy for one object: `actions` is an optional
   `ResourceActionsSchema` block on details views, media DTOs, admin users, plugins, updates and
   downloads. Each present field is an `ActionDecision`: `{ allowed: true }` or
-  `{ allowed: false, reason: "<stable code>" }`. A **missing** action means it is not offered; a
-  `reason` is a machine code for the client to translate, never a user-facing message.
+  `{ allowed: false, code: "<stable code>" }`. A **missing** action means it is not offered; a
+  `code` is a machine code for the client to translate, never a user-facing message.
 
 Decision builders live in `src/services/auth/`:
 
@@ -87,11 +87,11 @@ path would change playback behavior and needs a product decision first.
 
 1. Add the literal to `PermissionSchema` in the SDK (`sdk/common/contract/actions.ts`) and add its
    test literals. This is a contract change: follow `rv-contract-sync`.
-2. Add it to the role lists in `src/services/auth/permission.service.ts`; add navigation route ids
+2. Add it to the role lists in `src/services/auth/permissions/permission.service.ts`; add navigation route ids
    there only if the permission gates a page. Keep `adminOnly` or an equivalent route guard as the
    enforcement point — a new string in a response never protects a route by itself.
 3. Update consumers: the SDK build, the server pin, the website viewer (`useViewer()` has
-   `hasPermission`) and any plugin. Add a translation key for a new refusal reason if one is used.
+   `hasPermission`) and any plugin. Add a translation key for a new refusal code if one is used.
 4. Test both sides with literals: the permission list for a role, navigation inclusion/exclusion,
    and a route that refuses a caller without the permission. Assert `code`, not message text.
 
@@ -101,13 +101,13 @@ path would change playback behavior and needs a product decision first.
    additive: existing DTOs must still validate without it.
 2. Add a decision builder in the owning module (`resource-actions.service.ts` for catalog/media
    objects, `admin-actions.service.ts` for admin objects). Derive inputs from the viewer context
-   and object facts only; return a stable `reason` code for every refusal. Do not put a display
+   and object facts only; return a stable `code` for every refusal. Do not put a display
    string or a role name in the decision.
 3. Attach the decision with `withActions()` where the DTO is built. Include `actions` in the
    route's TypeBox response schema through the SDK DTO; never widen a response with an unlisted
    field.
-4. Render it in the website from the DTO (`actions.<name>.allowed`, `actions.<name>.reason`) and
-   translate the reason with `translateByKey`. Do not add a local role check beside it.
+4. Render it in the website from the DTO (`actions.<name>.allowed`, `actions.<name>.code`) and
+   translate the code with `translateByKey`. Do not add a local role check beside it.
 5. Verify: SDK `build`/`lint`/`check-types`/`test`; server `format`/`lint`/`test`; website
    `format`/`lint`/`check-types`/`test` plus `react-doctor` for changed components. Contract
    changes require the SDK publication gate in `release-1.4.0.md`.

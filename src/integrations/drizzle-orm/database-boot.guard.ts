@@ -1,12 +1,14 @@
 import { readdir, stat } from "node:fs/promises";
 import { basename, dirname } from "node:path";
+import { INSTANCE_LOCK_FILE_NAME } from "@/utils/process/instance-lock.utils";
 
 /**
- * Entries the boot itself creates before the database opens: the log folder and
- * the secrets file. Everything else in the data directory was left by an earlier
- * run or by the operator, so it is evidence that an installation lived here.
+ * Entries the boot itself creates before the database opens: the log folder,
+ * the secrets file and the instance lock. Everything else in the data directory
+ * was left by an earlier run or by the operator, so it is evidence that an
+ * installation lived here.
  */
-const BOOT_OWNED_ENTRIES: ReadonlySet<string> = new Set(["logs", "secrets.env"]);
+const BOOT_OWNED_ENTRIES: ReadonlySet<string> = new Set(["logs", "secrets.env", INSTANCE_LOCK_FILE_NAME]);
 
 /** A SQLite database file is never empty: a zero-byte file is one an interrupted open created. */
 async function isMissingOrEmpty(path: string): Promise<boolean> {

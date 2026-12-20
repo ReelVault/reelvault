@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { systemResourcesService } from "@/config/system-resources.service";
+import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
+import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { databaseBackupService } from "@/services/admin/database/database-backup.service";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
@@ -94,5 +97,36 @@ describe("metrics latest backup series", () => {
 		expect(exposition).not.toContain("reelvault_last_backup_");
 		// The rest of the scrape still answers.
 		expect(exposition).toContain("reelvault_libraries_total");
+	});
+});
+
+describe("metrics gauge safety", () => {
+	test("omits a gauge whose value is not finite instead of reporting zero", async () => {
+		stubBackupSummary();
+		stubs.push(
+			stubMethod(workerJobRepository, "getStats", () => Promise.resolve([])),
+			stubMethod(streamingManager, "getActiveSessions", () => Number.NaN),
+			stubMethod(systemResourcesService, "detectAvailableCores", () => Number.POSITIVE_INFINITY),
+		);
+
+		const exposition = await metricsService.render();
+
+		expect(exposition).not.toContain("reelvault_streams_active");
+		expect(exposition).not.toContain("reelvault_process_cpu_cores");
+		expect(exposition).toContain("reelvault_build_info");
+	});
+});
+
+describe("metrics slow query counter", () => {
+	test("exposes the database slow-query counter", async () => {
+		stubBackupSummary();
+		stubs.push(
+			stubMethod(workerJobRepository, "getStats", () => Promise.resolve([])),
+			stubMethod(databaseFactory, "getQueryStats", () => ({ queryCount: 10, slowQueryCount: 3 })),
+		);
+
+		const exposition = await metricsService.render();
+
+		expect(exposition).toContain("reelvault_db_slow_queries 3");
 	});
 });

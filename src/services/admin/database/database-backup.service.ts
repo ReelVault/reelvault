@@ -90,11 +90,10 @@ class DatabaseBackupService {
 		return { ...this.heartbeat };
 	}
 
-	/** Seeds the in-memory heartbeat from the newest valid backup on disk after a restart. */
+	/** Seeds the in-memory heartbeat from the newest verified backup on disk after a restart. */
 	async seedHeartbeatFromDisk(): Promise<void> {
 		await runSafely(this, "seedHeartbeatFromDisk", async () => {
-			const backups = await this.listBackups();
-			const newest = backups.find((backup) => backup.manifestStatus === "valid");
+			const newest = await this.getLatestVerifiedBackupSummary();
 			if (!newest) return;
 
 			this.heartbeat = { lastRunAt: newest.createdAt, lastSuccessAt: newest.createdAt, lastFailureAt: null };
@@ -224,7 +223,7 @@ class DatabaseBackupService {
 				try {
 					// awaits: sequential — the manifest is inspected only for files that are known to exist
 					stats = await statWithTimeout(fullPath);
-					inspection = await cachedBackupManifestInspection(fullPath);
+					inspection = await readBackupManifestSummary(fullPath);
 				} catch (error) {
 					if (isMissingFile(error)) return null;
 
@@ -252,7 +251,8 @@ class DatabaseBackupService {
 
 	/**
 	 * Latest backup for metrics: one stat and a manifest read, no checksum pass over
-	 * every retained file. Admin listings still verify in full.
+	 * every retained file. Admin listings use the same cheap summary; downloads and
+	 * restores still verify the checksum in full.
 	 */
 	async getLatestBackupSummary(): Promise<{ createdAt: string; status: BackupManifestStatus } | null> {
 		// awaits: sequential — the backups directory exists before it is read

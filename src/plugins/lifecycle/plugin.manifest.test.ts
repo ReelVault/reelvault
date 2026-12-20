@@ -1,12 +1,18 @@
 import { describe, expect, it } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defineConfig, field, PLUGIN_PROVIDER_KINDS, type PluginManifest, type PluginUiSchemaSurface } from "@reelvault/sdk/plugin";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { validatePluginSchema } from "./manifest/schema.validator";
 import { validatePluginUiManifest } from "./manifest/ui.validator";
-import { resolvePluginEntry, resolvePluginUiSchemas, validatePluginConfig, validatePluginManifest } from "./plugin.manifest";
+import {
+	loadPluginManifest,
+	resolvePluginEntry,
+	resolvePluginUiSchemas,
+	validatePluginConfig,
+	validatePluginManifest,
+} from "./plugin.manifest";
 
 // Built at runtime so the linter's no-script-url rule does not flag the fixture.
 const SCRIPT_URL = ["javascript", "alert(1)"].join(":");
@@ -974,6 +980,48 @@ describe("plugin declarative schema", () => {
 		);
 	});
 
+	it("accepts text length and pattern constraints on a field", () => {
+		let rejection: unknown = null;
+		try {
+			validatePluginSchema(
+				{
+					body: [
+						{
+							type: "field",
+							name: "webhookUrl",
+							input: "text",
+							label: "Webhook",
+							minLength: 12,
+							maxLength: 200,
+							pattern: { source: "^https:", flags: "i" },
+						},
+					],
+				},
+				"ui",
+			);
+		} catch (error) {
+			rejection = error;
+		}
+
+		expect(rejection).toBeNull();
+	});
+
+	it("rejects invalid field length and pattern constraints", () => {
+		const field = { type: "field", name: "webhookUrl", input: "text", label: "Webhook" };
+		for (const constraints of [
+			{ minLength: -1 },
+			{ maxLength: 12.5 },
+			{ minLength: "12" },
+			{ pattern: { source: "^https:" } },
+			{ pattern: { source: "(", flags: "" } },
+			{ pattern: { source: "^https:", flags: "z" } },
+		]) {
+			expect(() => validatePluginSchema({ body: [{ ...field, ...constraints }] }, "ui")).toThrow(
+				expect.objectContaining({ category: "validation", code: "plugin.ui.field_invalid" }),
+			);
+		}
+	});
+
 	it("rejects a field with an unsupported input", () => {
 		expect(() => validatePluginSchema({ body: [{ type: "field", name: "x", input: "color", label: "X" }] }, "ui")).toThrow(
 			expect.objectContaining({ category: "validation", code: "plugin.ui.field_unsupported" }),
@@ -1000,5 +1048,27 @@ describe("plugin declarative schema", () => {
 		expect(() => validatePluginSchema({ body: [{ type: "button", label: "Go", action: { type: "explode" } }] }, "ui")).toThrow(
 			expect.objectContaining({ category: "validation", code: "plugin.ui.field_unsupported" }),
 		);
+	});
+});
+
+describe("plugin manifest cache", () => {
+	it("re-reads a manifest rewritten with the same size and mtime", async () => {
+		const directory = mkdtempSync(join(tmpdir(), "reelvault-plugin-manifest-cache-"));
+		const manifestPath = join(directory, "plugin.json");
+		const mtime = new Date("2026-01-01T00:00:00.000Z");
+		const content = (version: string) =>
+			JSON.stringify({ id: "org.reelvault.cache", name: "Cache", version, entry: "./index.mjs", capabilities: ["eventHandler"] });
+		try {
+			writeFileSync(manifestPath, content("1.0.0"));
+			utimesSync(manifestPath, mtime, mtime);
+			expect((await loadPluginManifest(directory)).version).toBe("1.0.0");
+
+			writeFileSync(manifestPath, content("2.0.0"));
+			utimesSync(manifestPath, mtime, mtime);
+
+			expect((await loadPluginManifest(directory)).version).toBe("2.0.0");
+		} finally {
+			removeTreeSync(directory);
+		}
 	});
 });

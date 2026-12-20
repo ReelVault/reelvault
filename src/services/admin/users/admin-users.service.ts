@@ -51,7 +51,7 @@ import { assertExists, assertFound, assertPresent, DomainError } from "@/utils/e
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { assertDateRange } from "@/utils/time/time.utils";
-import { cleanupDeletedAccountFiles } from "./account-file-cleanup.service";
+import { cleanupDeletedAccountFiles, removeProfileDownloads } from "./account-file-cleanup.service";
 import {
 	type AdminDeleteImpact,
 	type AdminUserUpdate,
@@ -378,7 +378,7 @@ class AdminUsersService {
 				role: normalizeAccountRole(user.role),
 				profiles: profiles.map((profile) => ({ id: profile.id, name: profile.name })),
 			});
-			await revokeUserSessions([userId], context);
+			await Promise.all([removeProfileDownloads(profiles.map((profile) => profile.id)), revokeUserSessions([userId], context)]);
 			// removeUser needs the caller's better-auth session; an API-key caller has
 			// none, and the host has already authorized the actor above, so the record
 			// is removed through the same internal cleanup directly.
@@ -559,6 +559,7 @@ class AdminUsersService {
 		return await runSafely(this, "deleteProfile", async () => {
 			const profile = await this.getOwnedProfile(userId, profileId);
 			// awaits: sequential — the profile row goes first, so a failed delete never ends its streams
+			await removeProfileDownloads([profile.id]);
 			await profilesRepository.deleteOwned({ profileId: profile.id, userId });
 			await endProfileStreams(profile.id);
 			await quickConnectService.removeForProfile(profile.id);

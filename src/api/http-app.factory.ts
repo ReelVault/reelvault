@@ -25,6 +25,7 @@ import { apiRouter } from "./routes/api.routes";
 import { createLegacyApiRoutes } from "./routes/compat/api-1-6.routes";
 import { metricsRoutes } from "./routes/metrics.routes";
 import { robotsRoutes } from "./routes/robots.routes";
+import { securityTxtRoutes } from "./routes/security-txt.routes";
 import { buildWebStaticRoutes, type WebStaticRouteHandler, webStaticPlugin } from "./web/web-static.plugin";
 
 interface HttpListenOptions {
@@ -112,6 +113,8 @@ export interface HttpApp {
 	handle(request: Request): Promise<Response>;
 }
 
+const operatorRoutes = new Elysia().use(metricsRoutes).use(robotsRoutes).use(securityTxtRoutes);
+
 /** The HTTP server: the middleware stack in its required order, the API router and the bundled web UI. */
 export function createHttpApp(): HttpApp {
 	// Setup Elysia — domainErrorsMiddleware catches DomainError subclasses and maps
@@ -144,6 +147,8 @@ export function createHttpApp(): HttpApp {
 			cors({
 				origin: (request) => isCastStreamPath(getNormalizedPathname(request)) || isRequestOriginAllowed(request),
 				methods: "GET, POST, PUT, DELETE, PATCH, OPTIONS",
+				// Cache successful preflights for 10 minutes instead of the plugin's 5-second default.
+				maxAge: 600,
 				allowedHeaders: [
 					"Content-Type",
 					"Authorization",
@@ -185,9 +190,8 @@ export function createHttpApp(): HttpApp {
 		.use(apiRouter)
 		// 1.6 clients until their update lands: translations onto the router above, outside its contract table.
 		.use(createLegacyApiRoutes((request) => apiRouter.handle(request)))
-		// Root-level scrape paths before the SPA wildcard; scrapers need no /v1 prefix.
-		.use(metricsRoutes)
-		.use(robotsRoutes)
+		// Root-level operator paths before the SPA wildcard; scrapers need no /v1 prefix.
+		.use(operatorRoutes)
 		// After the API router: the wildcard serves the bundled web UI without ever
 		// shadowing /v1 or /openapi (API paths yield to keep the JSON 404 envelope).
 		.use(webStaticPlugin);

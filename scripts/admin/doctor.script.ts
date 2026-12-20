@@ -10,11 +10,8 @@ import { serverConfig } from "@/config/server/server.config";
 import { resolveWebDistRoot } from "@/config/server/web-dist.utils";
 import { MIN_BUN_VERSION } from "@/config/version.constants";
 import { MIGRATIONS_DIR } from "@/integrations/drizzle-orm/constants/migrations.constants";
-import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
-import { migrateWithBackup } from "@/services/admin/database/migration-safety.service";
-import { detectStalePathSettings } from "@/services/admin/settings/stale-paths.service";
-import { DomainError } from "@/utils/errors/domain.errors";
-import { quickCheckProblems } from "./database-integrity.script";
+import { DomainError, errorMessage } from "@/utils/errors/domain.errors";
+import { acquireInstanceLock, INSTANCE_LOCK_FILE_NAME, releaseInstanceLock } from "@/utils/process/instance-lock.utils";
 
 type Level = "ok" | "warn" | "fail";
 interface Check {
@@ -94,7 +91,7 @@ async function checkDisk(): Promise<Check> {
 	}
 }
 
-async function checkDatabase(): Promise<Check> {
+async function checkDatabase(migrateWithBackup: () => Promise<{ applied: number }>, quickCheckProblems: () => string[]): Promise<Check> {
 	try {
 		const { applied } = await migrateWithBackup();
 		const problems = quickCheckProblems();
@@ -120,7 +117,9 @@ async function checkDatabase(): Promise<Check> {
 	}
 }
 
-async function checkPaths(): Promise<Check> {
+async function checkPaths(
+	detectStalePathSettings: () => Promise<Array<{ key: string; value: string; defaultPath: string }>>,
+): Promise<Check> {
 	try {
 		const warnings = await detectStalePathSettings();
 		if (warnings.length === 0) return { name: "paths", level: "ok", detail: "stored data paths exist" };
@@ -157,24 +156,49 @@ async function checkWebUi(): Promise<Check> {
 	}
 }
 
-const checks: Check[] = [
-	{
-		name: "bun",
-		level: atLeast(Bun.version, MIN_BUN) ? "ok" : "fail",
-		detail: atLeast(Bun.version, MIN_BUN) ? `v${Bun.version}` : `v${Bun.version} is too old — ${MIN_BUN.join(".")}+ is required`,
-	},
-	await checkTool("ffmpeg", serverConfig.ffmpeg.path),
-	await checkTool("ffprobe", serverConfig.ffprobe.path),
-	await checkDataDirectory(),
-	await checkDisk(),
-	await checkDatabase(),
-	await checkPaths(),
-	await checkWebUi(),
-];
+// A running server owns the database and migrations; doctor takes the same lock
+// instead of inspecting (and migrating) under a live process.
+const lockPath = join(env.ROOT_DIR, INSTANCE_LOCK_FILE_NAME);
+try {
+	acquireInstanceLock(lockPath);
+} catch (error) {
+	console.error(`${ICONS.fail} instance lock  ${errorMessage(error)}`);
+	console.log("\n1 problem needs fixing.");
+	process.exit(1);
+}
+
+let checks: Check[] = [];
+let shutdownDatabase: (() => void) | undefined;
+try {
+	// Imports that open the database happen only after this process owns the instance lock.
+	const [databaseModule, migrationModule, stalePathsModule, integrityModule] = await Promise.all([
+		import("@/integrations/drizzle-orm/database.factory"),
+		import("@/services/admin/database/migration-safety.service"),
+		import("@/services/admin/settings/stale-paths.service"),
+		import("./database-integrity.script"),
+	]);
+	shutdownDatabase = () => databaseModule.databaseFactory.shutdown();
+	checks = [
+		{
+			name: "bun",
+			level: atLeast(Bun.version, MIN_BUN) ? "ok" : "fail",
+			detail: atLeast(Bun.version, MIN_BUN) ? `v${Bun.version}` : `v${Bun.version} is too old — ${MIN_BUN.join(".")}+ is required`,
+		},
+		await checkTool("ffmpeg", serverConfig.ffmpeg.path),
+		await checkTool("ffprobe", serverConfig.ffprobe.path),
+		await checkDataDirectory(),
+		await checkDisk(),
+		await checkDatabase(migrationModule.migrateWithBackup, integrityModule.quickCheckProblems),
+		await checkPaths(stalePathsModule.detectStalePathSettings),
+		await checkWebUi(),
+	];
+} finally {
+	shutdownDatabase?.();
+	releaseInstanceLock(lockPath);
+}
 
 for (const check of checks) console.log(`${ICONS[check.level]} ${check.name.padEnd(15)} ${check.detail}`);
 
-databaseFactory.shutdown();
 const failed = checks.filter((check) => check.level === "fail").length;
 const warned = checks.filter((check) => check.level === "warn").length;
 let summary = "All checks passed.";

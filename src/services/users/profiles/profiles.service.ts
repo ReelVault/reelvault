@@ -18,6 +18,7 @@ import { serverConfig } from "@/config/server/server.config";
 import type { DefinedPage } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { parseStandardQuery } from "@/integrations/drizzle-orm/query/parsing/query.parser";
+import { downloadsService } from "@/modules/downloads/downloads.service";
 import { imageProcessingService } from "@/modules/images/image-processing.service";
 import { imageUploadService } from "@/modules/images/image-upload.service";
 import { WS_CLOSE_TRY_AGAIN_LATER } from "@/modules/realtime/realtime.constants";
@@ -418,6 +419,7 @@ class ProfilesService {
 			const profile = await this.findOwnedProfile(profileId, userId);
 			await assertCanManage(actor, profile, { deletion: true });
 
+			await downloadsService.deleteAllForProfiles([profileId]);
 			await profilesRepository.deleteOwned({ profileId, userId });
 			await endProfileStreams(profileId);
 			await quickConnectService.removeForProfile(profileId);
@@ -525,9 +527,9 @@ class ProfilesService {
 		});
 	}
 
-	/** Fetches a profile and asserts the authenticated user owns it (404, then 403). */
+	/** Fetches a profile and asserts the authenticated user owns it; a foreign profile reads as absent (404). */
 	private async findOwnedProfile(profileId: string, userId?: string): Promise<ProfileRow> {
-		return await requireOwnedProfile({ userId, profileId, onForeign: "forbidden" });
+		return await requireOwnedProfile({ userId, profileId, onForeign: "not_found" });
 	}
 }
 

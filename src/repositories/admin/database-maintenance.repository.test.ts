@@ -1,5 +1,6 @@
+import { Database } from "bun:sqlite";
 import { afterEach, beforeAll, beforeEach, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
@@ -37,4 +38,20 @@ test("accepts a real backup whose quick check and migration journal pass in the 
 	await databaseFactory.backup(path);
 
 	expect(await databaseMaintenanceRepository.verifyBackupFile(path)).toBe(true);
+});
+
+test("remaps paths in a staging copy without leaving a rollback journal behind", async () => {
+	const path = join(tempDir, "remap.sqlite");
+	await databaseFactory.backup(path);
+	const writable = new Database(path);
+	writable.run("PRAGMA journal_mode = WAL");
+	writable.run(
+		"INSERT INTO library_paths (id, library_id, stable_key, path, created_at, updated_at) VALUES ('lp-1', 'lib-1', 'lp-1', '/old/movies', 0, 0)",
+	);
+	writable.close();
+
+	const result = databaseMaintenanceRepository.applyPathRemaps(path, [{ from: "/old", to: "/new" }]);
+
+	expect(result.libraryPaths).toBe(1);
+	expect(existsSync(`${path}-journal`)).toBe(false);
 });

@@ -2,7 +2,7 @@ import { join } from "node:path";
 import type { PluginManifest } from "@reelvault/sdk/plugin";
 import { loadPluginManifest } from "@/plugins/lifecycle/plugin.manifest";
 import { listDirectories } from "@/utils/filesystem/directory.utils";
-import { isPluginDirectoryName } from "./plugin-directory.indexer";
+import { isPluginDirectoryName, warnInvalidPluginDirectoryNames } from "./plugin-directory.indexer";
 
 /**
  * Walks the plugins root and yields every loadable manifest with its directory.
@@ -10,9 +10,11 @@ import { isPluginDirectoryName } from "./plugin-directory.indexer";
  * match or duplicate cleanup share this one walk.
  */
 export async function* readPluginManifests(pluginsDirectory: string): AsyncGenerator<{ directoryName: string; manifest: PluginManifest }> {
-	for (const directoryName of await listDirectories(pluginsDirectory)) {
-		if (!isPluginDirectoryName(directoryName)) continue;
-
+	const directories = await listDirectories(pluginsDirectory);
+	warnInvalidPluginDirectoryNames(directories);
+	for (const directoryName of directories
+		.filter((name) => isPluginDirectoryName(name))
+		.toSorted((left, right) => left.localeCompare(right))) {
 		try {
 			yield { directoryName, manifest: await loadPluginManifest(join(pluginsDirectory, directoryName)) };
 		} catch {

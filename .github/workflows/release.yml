@@ -187,10 +187,29 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: ./scripts/smoke-release.sh "dist/release/ReelVault-Server-${VERSION}-linux-x64.tar.gz" "$VERSION"
 
+      # Curated CHANGELOG section when the version has one; generated notes only as a fallback.
+      - name: Prepare release notes
+        id: notes
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          status=0
+          bun scripts/release-notes.script.ts "$VERSION" --output release-notes.md || status=$?
+          if [ "$status" -eq 0 ]; then
+            echo "file=release-notes.md" >> "$GITHUB_OUTPUT"
+          elif [ "$status" -eq 1 ]; then
+            echo "No CHANGELOG section for v$VERSION — using generated release notes."
+            echo "file=" >> "$GITHUB_OUTPUT"
+          else
+            exit "$status"
+          fi
+
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
+          NOTES_FILE: ${{ steps.notes.outputs.file }}
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -207,8 +226,14 @@ jobs:
           if [[ "$VERSION" == *-* ]]; then
             prerelease=(--prerelease)
           fi
+          notes=()
+          if [ -n "$NOTES_FILE" ]; then
+            notes=(--notes-file "$NOTES_FILE")
+          else
+            notes=(--generate-notes)
+          fi
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "ReelVault Server v$VERSION" \
             "${prerelease[@]}" \
-            --generate-notes "${assets[@]}"
+            "${notes[@]}" "${assets[@]}"

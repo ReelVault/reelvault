@@ -1215,6 +1215,29 @@ describe("DownloadsService.resolveFileForRow", () => {
 	});
 });
 
+describe("DownloadsService.deleteAllForProfiles", () => {
+	test("removes a deleted profile's download rows and artifacts eagerly and keeps another profile's row", async () => {
+		await insertDownload({ id: "dl-gone", status: "completed", sizeBytes: 11, fileName: "My.Movie.720p-mobile.mp4" });
+		await insertDownload({
+			id: "dl-other",
+			profileId: "profile-2",
+			mediaFileId: "file-2",
+			status: "completed",
+			sizeBytes: 11,
+			fileName: "Other.720p-mobile.mp4",
+		});
+		const artifactPath = processedArtifactPath("My.Movie.720p-mobile.mp4");
+		mkdirSync(dirname(artifactPath), { recursive: true });
+		writeFileSync(artifactPath, "video-bytes");
+
+		await downloadsService.deleteAllForProfiles(["profile-1"]);
+
+		expect(await downloadsRepository.findById("dl-gone")).toBeUndefined();
+		expect(await downloadsRepository.findById("dl-other")).toBeDefined();
+		expect(await fileExists(artifactPath)).toBe(false);
+	});
+});
+
 describe("DownloadsService.process", () => {
 	test("runs a pending download to completed and records the artifact size", async () => {
 		await insertDownload({ id: "dl-1" });

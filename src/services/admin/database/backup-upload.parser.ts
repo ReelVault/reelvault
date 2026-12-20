@@ -1,5 +1,5 @@
 import { type FileHandle, open } from "node:fs/promises";
-import { BACKUP_UPLOAD_MULTIPART_OVERHEAD_BYTES } from "@/config/server/server.constants";
+import { MULTIPART_FORM_OVERHEAD_BYTES } from "@/config/server/server.constants";
 import { DomainError } from "@/utils/errors/domain.errors";
 
 /**
@@ -7,7 +7,7 @@ import { DomainError } from "@/utils/errors/domain.errors";
  * Only multipart framing (headers and the boundary window) stays in memory; the
  * file bytes are written chunk by chunk, so a multi-gigabyte backup never sits
  * in the heap. The file part is bounded by `maxBytes`; the whole body may add at
- * most {@link BACKUP_UPLOAD_MULTIPART_OVERHEAD_BYTES} of multipart framing.
+ * most {@link MULTIPART_FORM_OVERHEAD_BYTES} of multipart framing.
  */
 
 const MAX_HEADER_BYTES = 16 * 1024;
@@ -218,7 +218,7 @@ export async function streamMultipartFileToPath(request: Request, destinationPat
 
 	const file = await open(destinationPath, "w", 0o600);
 	const parser = new MultipartFileParser(boundary, file, maxBytes);
-	const maxBodyBytes = maxBytes + BACKUP_UPLOAD_MULTIPART_OVERHEAD_BYTES;
+	const maxBodyBytes = maxBytes + MULTIPART_FORM_OVERHEAD_BYTES;
 	let totalBytes = 0;
 	try {
 		const reader = request.body.getReader();

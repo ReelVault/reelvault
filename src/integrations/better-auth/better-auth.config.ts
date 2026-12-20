@@ -15,10 +15,44 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { hashAccountPassword, verifyAccountPassword } from "@/utils/crypto/password-hash.utils";
 import { CLIENT_IP_HEADER } from "@/utils/http/client-ip.utils";
 import { getTrustedOriginPatterns, isRequestOriginAllowed } from "@/utils/http/origin-trust.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { isRecord } from "@/utils/types/type.utils";
 
-const publicUrl = parseAppPublicUrl(env.APP_PUBLIC_URL)?.toString();
-const baseUrl = publicUrl ?? `http://localhost:${env.APP_PORT}`;
+const logger = createLogger("BetterAuth");
+
+interface BetterAuthBaseUrlInput {
+	appPublicUrl: string | undefined;
+	appHost: string | undefined;
+	appPort: number;
+	appSecure?: "true" | "false" | undefined;
+}
+
+/** The absolute URL Better Auth builds callbacks and trusted-origin checks on. */
+export function resolveBetterAuthBaseUrl(input: BetterAuthBaseUrlInput): { baseUrl: string; warning: string | undefined } {
+	const publicUrl = parseAppPublicUrl(input.appPublicUrl)?.toString();
+	if (publicUrl) return { baseUrl: publicUrl, warning: undefined };
+
+	const configuredHost = input.appHost?.trim();
+	const wildcardBind = configuredHost === "0.0.0.0" || configuredHost === "::";
+	const host = configuredHost === undefined || configuredHost === "" || wildcardBind ? "localhost" : configuredHost;
+	const urlHost = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+	const scheme = input.appSecure === "true" ? "https" : "http";
+	const baseUrl = `${scheme}://${urlHost}:${input.appPort}`;
+	const warning = wildcardBind
+		? `APP_HOST is a wildcard bind; Better Auth falls back to ${scheme}://localhost:${input.appPort}. Set APP_PUBLIC_URL or APP_HOST for a stable base URL.`
+		: undefined;
+
+	return { baseUrl, warning };
+}
+
+const resolvedBaseUrl = resolveBetterAuthBaseUrl({
+	appPublicUrl: env.APP_PUBLIC_URL,
+	appHost: env.APP_HOST,
+	appPort: env.APP_PORT,
+	appSecure: env.APP_SECURE,
+});
+if (resolvedBaseUrl.warning) logger.warn(resolvedBaseUrl.warning);
+const baseUrl = resolvedBaseUrl.baseUrl;
 
 /**
  * Sync read of the session lifetime straight from the settings table. better-auth
@@ -34,9 +68,15 @@ function readSessionLifetimeSeconds(): number {
 			.where(eq(schema.systemSettings.key, "auth.sessionLifetimeDays"))
 			.get();
 		const days = row === undefined ? Number.NaN : Number(row.value);
+		if (Number.isFinite(days) && days >= 1) return sessionLifetimeSeconds(days);
+		if (row !== undefined) {
+			logger.warn("Stored auth.sessionLifetimeDays is invalid; using the default session lifetime", { value: row.value });
+		}
 
-		return Number.isFinite(days) && days >= 1 ? sessionLifetimeSeconds(days) : AUTH_SESSION_LIFETIME_SECONDS;
-	} catch {
+		return AUTH_SESSION_LIFETIME_SECONDS;
+	} catch (error) {
+		logger.warn("Could not read auth.sessionLifetimeDays at boot; using the default session lifetime until restart", { error });
+
 		return AUTH_SESSION_LIFETIME_SECONDS;
 	}
 }

@@ -33,7 +33,7 @@ const PUBLIC_ROUTES: Record<string, { statuses: number[]; reason: string }> = {
 		reason: "provider redirect target forwards query parameters to the client, which finishes the flow through complete",
 	},
 	"GET /v1/images/:imageId": { statuses: [200, 404], reason: "poster and backdrop files are public by design (isImageAssetPath)" },
-	"GET /v1/plugins/ui/*": { statuses: [200, 404], reason: "plugin UI bundles are static and secret-free (isPluginUiPath)" },
+	"GET /v1/plugins/ui/:pluginId/*": { statuses: [200, 404], reason: "plugin UI bundles are static and secret-free (isPluginUiPath)" },
 };
 
 /**
@@ -41,6 +41,13 @@ const PUBLIC_ROUTES: Record<string, { statuses: number[]; reason: string }> = {
  * request below runs on a fresh budget, so a rate-limit answer would mask a real authorization gap.
  */
 const REJECTED_STATUSES = [400, 401, 403, 404, 405, 413, 422];
+
+test("every pinned public route still exists in the router", () => {
+	const routes = new Set(listApiRoutes().map(routeKey));
+	const stale = Object.keys(PUBLIC_ROUTES).filter((key) => !routes.has(key));
+
+	expect(stale).toEqual([]);
+});
 
 test("every route rejects anonymous requests unless it is public on purpose", async () => {
 	const findings: string[] = [];

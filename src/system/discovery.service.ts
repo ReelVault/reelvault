@@ -115,8 +115,10 @@ function externalIpv4Infos(interfaces: InterfaceTable): NetworkInterfaceInfo[] {
 }
 
 /** The base URL for a host and port; an IPv6 literal is bracketed. */
-function baseUrl(host: string, port: number): string {
-	return host.includes(":") ? `http://[${host}]:${port}` : `http://${host}:${port}`;
+function baseUrl(host: string, port: number, secure = false): string {
+	const scheme = secure ? "https" : "http";
+
+	return host.includes(":") ? `${scheme}://[${host}]:${port}` : `${scheme}://${host}:${port}`;
 }
 
 /**
@@ -145,6 +147,8 @@ export interface AdvertisedAddressInput {
 	readonly port: number;
 	readonly sender: string;
 	readonly interfaces: InterfaceTable;
+	/** Whether advertised URLs should use https (APP_SECURE=true). */
+	readonly secure?: boolean | undefined;
 }
 
 /**
@@ -158,7 +162,7 @@ export function advertisedAddressFor(input: AdvertisedAddressInput): string | un
 	const host = WILDCARD_BIND_HOSTS.has(input.bindHost) ? lanAddressFor(input.sender, input.interfaces) : input.bindHost;
 	if (!host) return undefined;
 
-	return baseUrl(host, input.port);
+	return baseUrl(host, input.port, input.secure === true);
 }
 
 export interface LanBaseUrlsInput {
@@ -166,6 +170,8 @@ export interface LanBaseUrlsInput {
 	readonly bindHost: string;
 	readonly port: number;
 	readonly interfaces: InterfaceTable;
+	/** Whether advertised URLs should use https (APP_SECURE=true). */
+	readonly secure?: boolean | undefined;
 }
 
 /** One reachable LAN endpoint with the interface label the setup screen can show. */
@@ -182,10 +188,10 @@ function isLinkLocalIpv6(address: string): boolean {
 }
 
 /** Link-local IPv6 URLs carry the interface zone id, otherwise a browser cannot pick the outbound interface. */
-function endpointUrl(address: string, family: "IPv4" | "IPv6", interfaceName: string, port: number): string {
+function endpointUrl(address: string, family: "IPv4" | "IPv6", interfaceName: string, port: number, secure = false): string {
 	const urlHost = family === "IPv6" && isLinkLocalIpv6(address) ? `${address}%25${encodeURIComponent(interfaceName)}` : address;
 
-	return baseUrl(urlHost, port);
+	return baseUrl(urlHost, port, secure);
 }
 
 function externalInterfaceEntries(interfaces: InterfaceTable): Array<{ interface: string; info: NetworkInterfaceInfo }> {
@@ -210,7 +216,9 @@ export function lanEndpoints(input: LanBaseUrlsInput): LanEndpoint[] {
 
 		return [
 			{
-				url: matching ? endpointUrl(input.bindHost, family, interfaceName, input.port) : baseUrl(input.bindHost, input.port),
+				url: matching
+					? endpointUrl(input.bindHost, family, interfaceName, input.port, input.secure)
+					: baseUrl(input.bindHost, input.port, input.secure),
 				address: input.bindHost,
 				family,
 				interface: interfaceName,
@@ -224,7 +232,7 @@ export function lanEndpoints(input: LanBaseUrlsInput): LanEndpoint[] {
 	return externalInterfaceEntries(input.interfaces)
 		.filter(({ info }) => advertiseIpv6 || info.family === "IPv4")
 		.map(({ interface: interfaceName, info }) => ({
-			url: endpointUrl(info.address, info.family, interfaceName, input.port),
+			url: endpointUrl(info.address, info.family, interfaceName, input.port, input.secure),
 			address: info.address,
 			family: info.family,
 			interface: interfaceName,
@@ -397,6 +405,7 @@ function advertisedAddressForSender(sender: string): string | undefined {
 		port: env.APP_PORT,
 		sender,
 		interfaces: networkInterfaces(),
+		secure: env.APP_SECURE === "true",
 	});
 }
 
@@ -410,7 +419,12 @@ export interface LanAccessStatus {
 
 /** The LAN access this host has now: its base URLs on the bound addresses, and whether the discovery listener is answering. */
 export function currentLanAccess(): LanAccessStatus {
-	const endpoints = lanEndpoints({ bindHost: serverConfig.network.host, port: env.APP_PORT, interfaces: networkInterfaces() });
+	const endpoints = lanEndpoints({
+		bindHost: serverConfig.network.host,
+		port: env.APP_PORT,
+		interfaces: networkInterfaces(),
+		secure: env.APP_SECURE === "true",
+	});
 
 	return {
 		lanAddresses: endpoints.map((endpoint) => endpoint.url),

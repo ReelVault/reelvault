@@ -544,7 +544,7 @@ test("include=preferences answers entity.not_found for a missing profile", async
 	});
 });
 
-test("include=preferences refuses another account's profile with profile.not_owned", async () => {
+test("include=preferences reads another account's profile as absent", async () => {
 	await client().insert(schema.users).values({ id: "user-2", name: "Other", email: "other@example.com", emailVerified: true });
 	await client().insert(schema.profiles).values({ id: "profile-3", userId: "user-2", name: "Eve" });
 	signInAsUser1();
@@ -553,6 +553,6 @@ test("include=preferences refuses another account's profile with profile.not_own
 		new Request("http://localhost/me/profiles/profile-3?include=preferences", { headers: { authorization: "Bearer test" } }),
 	);
 
-	expect(response.status).toBe(403);
-	expect(await response.json()).toMatchObject({ code: "profile.not_owned" });
+	expect(response.status).toBe(404);
+	expect(await response.json()).toMatchObject({ code: "entity.not_found" });
 });

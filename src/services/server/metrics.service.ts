@@ -3,6 +3,7 @@ import { env } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { API_CONTRACT_VERSION, SERVER_VERSION } from "@/config/version.constants";
+import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { adminStatsRepository } from "@/repositories/admin/admin-stats.repository";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
@@ -12,6 +13,7 @@ import type { WorkerItemStats } from "@/repositories/workers/worker-jobs.types";
 import { databaseBackupService } from "@/services/admin/database/database-backup.service";
 import { discoverRefreshMetrics } from "@/services/users/discover/discover-refresh.metrics";
 import { discoverSnapshotStore } from "@/services/users/discover/discover-snapshot.store";
+import { withTimeout } from "@/utils/async/promise.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { createLogger } from "@/utils/logging/logger.utils";
 
@@ -21,6 +23,8 @@ const logger = createLogger("MetricsService");
 const LATEST_BACKUP_CACHE_TTL_MS = 60_000;
 /** …and a dead backups mount costs a scrape two seconds, never the scrape itself. */
 const LATEST_BACKUP_LOAD_TIMEOUT_MS = 2_000;
+/** Each uncached source gets a bounded deadline so one slow aggregate cannot stall a scrape. */
+const METRICS_SOURCE_TIMEOUT_MS = 5_000;
 
 type LatestBackupSummary = Awaited<ReturnType<typeof databaseBackupService.getLatestBackupSummary>>;
 
@@ -41,7 +45,7 @@ const LABEL_ESCAPE_PATTERN = /[\\"\n]/g;
 /** One scrape must not fail because a single source is unavailable; that source is simply omitted. */
 async function read<T>(source: string, load: () => Promise<T>): Promise<T | undefined> {
 	try {
-		return await load();
+		return await withTimeout(load(), METRICS_SOURCE_TIMEOUT_MS, `metrics source ${source}`);
 	} catch (error) {
 		logger.warn("Metrics source unavailable", { source, error });
 
@@ -67,9 +71,9 @@ function formatLabels(labels: Record<string, string>): string {
 
 /** Every series carries its own HELP/TYPE pair, as Prometheus text format requires. */
 function gauge(name: string, help: string, value: number, labels: Record<string, string> = {}): string {
-	const number = Number.isFinite(value) ? String(value) : "0";
+	if (!Number.isFinite(value)) return "";
 
-	return `# HELP ${name} ${help}\n# TYPE ${name} gauge\n${name}${formatLabels(labels)} ${number}\n`;
+	return `# HELP ${name} ${help}\n# TYPE ${name} gauge\n${name}${formatLabels(labels)} ${String(value)}\n`;
 }
 
 function ageSeconds(timestamp: number, now: number): number {
@@ -110,6 +114,7 @@ export const metricsService = {
 	async render(): Promise<string> {
 		const now = Date.now();
 		const memory = process.memoryUsage();
+		const queryStats = databaseFactory.getQueryStats();
 		const activeStreams = streamingManager.getActiveSessions();
 		const streamCapacity = serverConfig.stream.maxSessions;
 
@@ -137,6 +142,7 @@ export const metricsService = {
 			gauge("reelvault_process_cpu_cores", "CPU cores available to the server process.", systemResourcesService.detectAvailableCores()),
 			gauge("reelvault_streams_active", "Playback streams attached right now.", activeStreams),
 			gauge("reelvault_streams_capacity", "Configured maximum number of concurrent playback streams.", streamCapacity),
+			gauge("reelvault_db_slow_queries", "SQLite statements at or above the slow-query threshold since start.", queryStats.slowQueryCount),
 		];
 
 		if (libraryCount !== undefined) {

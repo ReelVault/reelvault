@@ -85,11 +85,11 @@ describe("PluginLockfileStore", () => {
 		expect(leftovers).toEqual([]);
 	});
 
-	test("serves an unchanged lockfile from its cache on a second read", async () => {
+	test("re-reads a lockfile rewritten with the same size and mtime", async () => {
 		const lockfilePath = join(pluginsDirectory, "plugins.lock.json");
 		const contents = (version: string) =>
 			JSON.stringify({ version: 1, plugins: { "org.reelvault.a": { ...createRecord("org.reelvault.a"), version } } });
-		// A whole-second mtime survives the rewrite exactly, so size+mtime match.
+		// A whole-second mtime survives the rewrite exactly, so only the inode/ctime distinguish the files.
 		const fixedMtime = new Date("2026-01-01T00:00:00.000Z");
 		await writeFile(lockfilePath, contents("1.0.0"));
 		utimesSync(lockfilePath, fixedMtime, fixedMtime);
@@ -98,7 +98,7 @@ describe("PluginLockfileStore", () => {
 		await writeFile(lockfilePath, contents("2.0.0"));
 		utimesSync(lockfilePath, fixedMtime, fixedMtime);
 
-		expect((await store.read()).plugins["org.reelvault.a"]?.version).toBe("1.0.0");
+		expect((await store.read()).plugins["org.reelvault.a"]?.version).toBe("2.0.0");
 	});
 
 	test("a caller mutating the lockfile it read leaves the registry the next read returns unchanged", async () => {

@@ -261,6 +261,20 @@ test("stays silent for a server bound to loopback when no public origin is set",
 	).toBeUndefined();
 });
 
+test("advertises https for LAN addresses when APP_SECURE is enabled", () => {
+	expect(
+		advertisedAddressFor({
+			publicOrigin: undefined,
+			bindHost: "192.168.1.20",
+			port: 3030,
+			sender: "192.168.1.9",
+			interfaces: {},
+			secure: true,
+		}),
+	).toBe("https://192.168.1.20:3030");
+	expect(lanBaseUrls({ bindHost: "192.168.1.20", port: 3030, interfaces: {}, secure: true })).toEqual(["https://192.168.1.20:3030"]);
+});
+
 test("announces the bound LAN address when the server is bound to one", () => {
 	expect(
 		advertisedAddressFor({ publicOrigin: undefined, bindHost: "192.168.1.20", port: 3030, sender: "192.168.1.9", interfaces: {} }),

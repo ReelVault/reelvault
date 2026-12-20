@@ -51,11 +51,14 @@ export const DEFAULT_BACKUP_UPLOAD_MAX_BYTES = 2 * GIB;
 /** Hard upper bound accepted by the backup-upload setting and the Bun transport backstop. */
 export const MAX_BACKUP_UPLOAD_MAX_BYTES = 16 * GIB;
 
-/** Framing allowance (multipart headers/boundaries) for a backup upload whose file part is exactly at the cap. */
-export const BACKUP_UPLOAD_MULTIPART_OVERHEAD_BYTES = 64 * KIB;
+/** Framing allowance (multipart headers/boundaries) so a file part exactly at the cap still fits the request body. */
+export const MULTIPART_FORM_OVERHEAD_BYTES = 64 * KIB;
+
+/** Largest NDJSON marker import body accepted (text/plain, length-bounded by the route schema). */
+export const MARKER_IMPORT_MAX_BYTES = 10_000_000;
 
 /** Hard request-body ceiling for the backup upload route and the Bun transport backstop. */
-export const MAX_BACKUP_UPLOAD_TRANSPORT_BYTES = MAX_BACKUP_UPLOAD_MAX_BYTES + BACKUP_UPLOAD_MULTIPART_OVERHEAD_BYTES;
+export const MAX_BACKUP_UPLOAD_TRANSPORT_BYTES = MAX_BACKUP_UPLOAD_MAX_BYTES + MULTIPART_FORM_OVERHEAD_BYTES;
 
 /** Largest subtitle file an administrator can upload (SRT, WebVTT or ASS). */
 export const SUBTITLE_UPLOAD_MAX_SIZE = MIB;

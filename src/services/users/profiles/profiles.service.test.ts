@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { env } from "@/config/env.config";
+import { downloadsService } from "@/modules/downloads/downloads.service";
 import { imageProcessingService } from "@/modules/images/image-processing.service";
 import { imageUploadService } from "@/modules/images/image-upload.service";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
@@ -135,8 +136,8 @@ describe("profilesService.getById", () => {
 		await seedProfile({ id: "profile-other", userId: "user-2", name: "NotMine" });
 
 		await expect(profilesService.getById("profile-other", undefined, "user-1")).rejects.toMatchObject({
-			category: "forbidden",
-			code: "profile.not_owned",
+			category: "not_found",
+			code: "entity.not_found",
 		});
 	});
 });
@@ -169,12 +170,12 @@ describe("profilesService.getByIdWithPreferences", () => {
 		});
 	});
 
-	test("refuses another account's profile with profile.not_owned", async () => {
+	test("reads another account's profile as not found", async () => {
 		await seedProfile({ id: "profile-other", userId: "user-2", name: "NotMine" });
 
 		await expect(profilesService.getByIdWithPreferences("profile-other", undefined, "user-1")).rejects.toMatchObject({
-			category: "forbidden",
-			code: "profile.not_owned",
+			category: "not_found",
+			code: "entity.not_found",
 		});
 	});
 });
@@ -267,8 +268,8 @@ describe("profilesService.switch", () => {
 		await seedProfile({ id: "profile-other", userId: "user-2", name: "NotMine" });
 
 		await expect(profilesService.switch({ profileId: "profile-other" }, "user-1")).rejects.toMatchObject({
-			category: "forbidden",
-			code: "profile.not_owned",
+			category: "not_found",
+			code: "entity.not_found",
 		});
 	});
 });
@@ -786,6 +787,26 @@ describe("profilesService.update realtime scope", () => {
 		await profilesService.update("profile-1", { name: "Renamed" }, undefined, "user-1", { activeProfileId: "profile-1" });
 
 		expect(socket.closed).toBe(false);
+	});
+});
+
+describe("profilesService.delete downloads", () => {
+	test("removes the deleted profile's downloads before the profile row goes", async () => {
+		await seedProfile({ id: "profile-kids", userId: "user-1", name: "Kids" });
+		await seedProfile({ id: "profile-adult", userId: "user-1", name: "Adult" });
+		const calls: string[][] = [];
+		stubs.push(
+			stubMethod(downloadsService, "deleteAllForProfiles", (profileIds) => {
+				calls.push([...profileIds]);
+
+				return Promise.resolve();
+			}),
+		);
+
+		await profilesService.delete("profile-kids", "user-1");
+
+		expect(calls).toEqual([["profile-kids"]]);
+		expect(await storedProfile("profile-kids")).toBeUndefined();
 	});
 });
 

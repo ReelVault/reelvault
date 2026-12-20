@@ -43,11 +43,40 @@ function statusOf(consent: PluginConsent, grant: PluginGrant | null | undefined)
 	return "granted";
 }
 
+/** The subset of the hashed consent scope exposed in the admin view. */
+export interface PluginGrantScopeView {
+	hosts: string[];
+	quotas: Record<string, number>;
+	routes: Array<{ method: string; path: string; access: string }>;
+	providers: Array<{ id: string; kind: string }>;
+	operations: Array<{ id: string; phase: string; priority?: number }>;
+	csp: Record<string, string[]>;
+}
+
+type PluginGrantViewWithScope = PluginGrantView & { scope?: PluginGrantScopeView };
+
+function viewScopeOf(consent: PluginConsent): PluginGrantScopeView {
+	const scope = consent.scope;
+
+	return {
+		hosts: [...(scope?.hosts ?? [])],
+		quotas: { ...scope?.quotas },
+		routes: (scope?.routes ?? []).map((route) => ({ method: route.method, path: route.path, access: route.access })),
+		providers: (scope?.providers ?? []).map((provider) => ({ id: provider.id, kind: provider.kind })),
+		operations: (scope?.operations ?? []).map((operation) =>
+			operation.priority === undefined
+				? { id: operation.id, phase: operation.phase }
+				: { id: operation.id, phase: operation.phase, priority: operation.priority },
+		),
+		csp: Object.fromEntries(Object.entries(scope?.csp ?? {}).map(([directive, values]) => [directive, [...values]])),
+	};
+}
+
 function viewOf(
 	consent: PluginConsent,
 	grant: PluginGrant | null | undefined,
 	permissions: readonly Permission[] | undefined,
-): PluginGrantView {
+): PluginGrantViewWithScope {
 	const canManage = permissions?.includes("plugin.manage") ?? false;
 	const status = statusOf(consent, grant);
 	const hasActiveGrant = isNotNullish(grant) && grant.revokedAt === null;
@@ -57,6 +86,7 @@ function viewOf(
 		apiVersion: consent.apiVersion,
 		capabilities: [...consent.capabilities],
 		permissions: consent.permissions.map((permission) => ({ name: permission.name, reason: permission.reason })),
+		scope: viewScopeOf(consent),
 		currentHash: pluginPermissionsHash(consent),
 		status,
 		grant: grant ?? null,
@@ -68,7 +98,7 @@ function viewOf(
 }
 
 /** What the manifest asks for and what consent is stored, with the hash the admin must approve. */
-export async function getPluginGrant(pluginId: string, permissions?: readonly Permission[]): Promise<PluginGrantView> {
+export async function getPluginGrant(pluginId: string, permissions?: readonly Permission[]): Promise<PluginGrantViewWithScope> {
 	const [consent, grant] = await Promise.all([pluginManager.getDeclaredConsent(pluginId), pluginGrantsService.findByPluginId(pluginId)]);
 
 	return viewOf(consent, grant, permissions);
@@ -97,7 +127,7 @@ export async function approvePluginGrant(
 	approvedBy: string,
 	capabilities: readonly PluginCapabilityName[] | undefined,
 	context?: AdminAuditContext,
-): Promise<PluginGrantView> {
+): Promise<PluginGrantViewWithScope> {
 	const consent = await pluginManager.getDeclaredConsent(pluginId);
 	assertV2Consent(consent);
 	const before = (await pluginGrantsService.findByPluginId(pluginId)) ?? null;
@@ -109,7 +139,7 @@ export async function approvePluginGrant(
 }
 
 /** Revokes consent and unloads the plugin so a running instance keeps no granted capabilities. */
-export async function revokePluginGrant(pluginId: string, context?: AdminAuditContext): Promise<PluginGrantView> {
+export async function revokePluginGrant(pluginId: string, context?: AdminAuditContext): Promise<PluginGrantViewWithScope> {
 	const [consent, before] = await Promise.all([pluginManager.getDeclaredConsent(pluginId), pluginGrantsService.findByPluginId(pluginId)]);
 	assertV2Consent(consent);
 	await pluginGrantsService.revoke(pluginId);

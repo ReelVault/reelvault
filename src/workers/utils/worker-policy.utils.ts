@@ -228,7 +228,15 @@ export function normalizeTaskTriggers(triggers: readonly TaskTrigger[] | undefin
 	const source = triggers ?? [];
 	const explicitIds = new Set<string>();
 	for (const trigger of source) {
-		if (trigger.id !== undefined && trigger.id.length > 0) explicitIds.add(trigger.id);
+		if (trigger.id !== undefined && trigger.id.length > 0) {
+			if (explicitIds.has(trigger.id) || usedIds.has(trigger.id)) {
+				throw new DomainError("validation", `Task trigger id '${trigger.id}' is registered more than once`, {
+					code: "validation.invalid_request",
+					params: { triggerId: trigger.id },
+				});
+			}
+			explicitIds.add(trigger.id);
+		}
 	}
 
 	let counter = 0;
@@ -262,11 +270,27 @@ export function normalizeTaskTriggers(triggers: readonly TaskTrigger[] | undefin
  * filling missing ones on read for definitions that predate server-owned ids.
  */
 export function ensureTaskTriggerIds(triggers: TaskTrigger[] | undefined): TaskTrigger[] | undefined {
-	if (
-		triggers === undefined ||
-		triggers.every((trigger) => trigger.id !== undefined && trigger.id.length > 0 && !Object.hasOwn(trigger, "maxRuntimeMinutes"))
-	)
-		return triggers;
+	if (triggers === undefined) return undefined;
+	const seen = new Set<string>();
+	let needsNormalization = false;
+	const sanitized: TaskTrigger[] = [];
+	for (const trigger of triggers) {
+		const id = trigger.id;
+		if (id !== undefined && id.length > 0) {
+			if (seen.has(id)) {
+				needsNormalization = true;
+				const { id: _duplicateId, ...withoutId } = trigger;
+				sanitized.push(withoutId);
+				continue;
+			}
+			seen.add(id);
+		} else {
+			needsNormalization = true;
+		}
+		if (Object.hasOwn(trigger, "maxRuntimeMinutes")) needsNormalization = true;
+		sanitized.push(trigger);
+	}
+	if (!needsNormalization) return triggers;
 
-	return normalizeTaskTriggers(triggers, new Set<string>()).triggers;
+	return normalizeTaskTriggers(sanitized, new Set<string>()).triggers;
 }

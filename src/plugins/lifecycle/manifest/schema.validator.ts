@@ -90,6 +90,37 @@ export function validatePluginSchema(
 	validateSchemaNodes(value.body, `${field}.body`, 0, counter, dialogIds);
 }
 
+/** A UI length constraint is a non-negative integer; negative or fractional values never reach the form. */
+function assertOptionalFieldLength(value: unknown, field: string): void {
+	if (value === undefined) return;
+	if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
+		throw new DomainError("validation", `Plugin ui.json ${field} must be a non-negative integer`, {
+			code: "plugin.ui.field_invalid",
+			params: { field },
+		});
+	}
+}
+
+/** A field pattern is plain data the host compiles; refuse malformed shapes and expressions at load. */
+function validateSchemaFieldPattern(value: unknown, field: string): void {
+	if (!isRecord(value) || typeof value.source !== "string" || typeof value.flags !== "string") {
+		throw new DomainError("validation", `Plugin ui.json ${field} must be an object with string source and flags`, {
+			code: "plugin.ui.field_invalid",
+			params: { field },
+		});
+	}
+
+	try {
+		new RegExp(value.source, value.flags).toString();
+	} catch (error) {
+		throw new DomainError("validation", `Plugin ui.json ${field} is not a valid regular expression`, {
+			cause: error,
+			code: "plugin.ui.field_invalid",
+			params: { field },
+		});
+	}
+}
+
 function validateSchemaField(entry: Record<string, unknown>, fieldName: string): void {
 	assertNonEmptyString(entry.name, `${fieldName}.name`);
 	if (typeof entry.input !== "string" || !SCHEMA_FIELD_INPUTS.has(entry.input)) {
@@ -105,6 +136,9 @@ function validateSchemaField(entry: Record<string, unknown>, fieldName: string):
 	if (entry.placeholder !== undefined) assertLocalizedText(entry.placeholder, `${fieldName}.placeholder`);
 
 	assertOptionalType(entry.required, "boolean", `${fieldName}.required`);
+	assertOptionalFieldLength(entry.minLength, `${fieldName}.minLength`);
+	assertOptionalFieldLength(entry.maxLength, `${fieldName}.maxLength`);
+	if (entry.pattern !== undefined) validateSchemaFieldPattern(entry.pattern, `${fieldName}.pattern`);
 
 	if (entry.options !== undefined) {
 		if (!Array.isArray(entry.options))

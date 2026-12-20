@@ -43,7 +43,7 @@ import { basename, dirname, join, relative } from "node:path";
 import { collectTypeScriptFilesSync } from "./source-files.script";
 
 /** The directories the rules apply to. */
-const GUARDED_ROOTS = ["src", "tests"] as const;
+const GUARDED_ROOTS = ["src", "tests", "scripts", "packages/benchkit"] as const;
 
 /** The alias the production code imports through. */
 const SOURCE_ALIAS = "@/";
@@ -340,6 +340,10 @@ function resolveProductionModule(specifier: string, directory: string): string |
 	return undefined;
 }
 
+function isGuardedProductionModule(module: string): boolean {
+	return GUARDED_ROOTS.some((root) => module === root || module.startsWith(`${root}/`));
+}
+
 /** Every production module a file imports, static or dynamic. */
 function readImportedModules(source: string, directory: string): string[] {
 	const modules = new Set<string>();
@@ -347,7 +351,7 @@ function readImportedModules(source: string, directory: string): string[] {
 	let match = pattern.exec(source);
 	while (match !== null) {
 		const resolved = resolveProductionModule(match[1] ?? "", directory);
-		if (resolved?.startsWith(SOURCE_ROOT)) modules.add(resolved);
+		if (resolved && isGuardedProductionModule(resolved)) modules.add(resolved);
 		match = pattern.exec(source);
 	}
 	return [...modules];
@@ -383,7 +387,7 @@ function readSubjectModules(file: string, source: string): string[] {
 	const directory = dirname(file);
 	const base = file.split("/").pop()?.replace(".test.ts", "") ?? "";
 	const namesake = resolveProductionModule(`./${base}`, directory);
-	if (namesake?.startsWith(SOURCE_ROOT)) return [namesake];
+	if (namesake && isGuardedProductionModule(namesake)) return [namesake];
 	const modules = new Set<string>();
 	for (const module of readImportedModules(source, directory)) {
 		if (dirname(module) === directory) modules.add(module);
@@ -655,6 +659,12 @@ function scanOwnership(file: string, source: string): Finding[] {
 		return moduleFolder === ownFolder || moduleFolder.startsWith(`${ownFolder}/`);
 	});
 	if (touchesOwnFolder) return [];
+	// Spawned CLIs and grit rule tests outside src/ reference their sibling subject by path instead of importing it.
+	if (!file.startsWith(`${SOURCE_ROOT}/`)) {
+		const base = basename(file).replace(".test.ts", "");
+		const siblingSubject = [`${base}.ts`, `${base}.script.ts`, `${base}.grit`].some((name) => existsSync(join(directory, name)));
+		if (siblingSubject) return [];
+	}
 	return [{ file, problem: "the file exercises no module from its own folder — it belongs to the folder of the code it covers" }];
 }
 

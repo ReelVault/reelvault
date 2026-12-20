@@ -54,7 +54,7 @@ const FAKE_SFTP_SCRIPT = [
 	"      fi",
 	"      ;;",
 	'    put) mkdir -p "$(dirname -- "$3")" && cp -- "$2" "$3" || exit 1 ;;',
-	'    get) cp -- "$2" "$3" || exit 1 ;;',
+	'    get) if [ -e "$3" ]; then stat -c "%a" "$3" >> "$RV_FAKE_SFTP_MODE_LOG"; fi; cp -- "$2" "$3" || exit 1 ;;',
 	'    rm) rm -f -- "$2" ;;',
 	'    *) echo "unknown command: $cmd" >&2 && exit 1 ;;',
 	"  esac",
@@ -94,6 +94,8 @@ async function installFakeSftp(retentionCount = 7): Promise<FakeSftp> {
 	const savedPath = Bun.env.PATH ?? "";
 	Bun.env.PATH = `${binDir}:${savedPath}`;
 	Bun.env.RV_FAKE_SFTP_LOG = logPath;
+	Bun.env.RV_FAKE_SFTP_MODE_LOG = join(dir, "modes.log");
+	await writeFile(Bun.env.RV_FAKE_SFTP_MODE_LOG, "");
 	Bun.env.RV_FAKE_SFTP_COUNT = join(dir, "count");
 	Bun.env.RV_FAKE_SFTP_EARLY_EXIT_AFTER = "";
 	Bun.env.RV_FAKE_SFTP_FLOOD_BYTES = "";
@@ -101,6 +103,7 @@ async function installFakeSftp(retentionCount = 7): Promise<FakeSftp> {
 	const cleanup = async () => {
 		Bun.env.PATH = savedPath;
 		Bun.env.RV_FAKE_SFTP_LOG = "";
+		Bun.env.RV_FAKE_SFTP_MODE_LOG = "";
 		Bun.env.RV_FAKE_SFTP_COUNT = "";
 		Bun.env.RV_FAKE_SFTP_EARLY_EXIT_AFTER = "";
 		Bun.env.RV_FAKE_SFTP_FLOOD_BYTES = "";
@@ -277,13 +280,12 @@ test("retention does not protect a corrupt newest remote copy over a verified ol
 	expect(remaining).toEqual([middle, newest]);
 });
 
-test("a verification download of a world-readable remote copy is owner-only before it is hashed", async () => {
+test("a verification download of a world-readable remote copy is owner-only before sftp writes or hashing reads it", async () => {
 	const backup = await createTestBackup();
 	activeBackups.push(backup);
 	const fake = await installFakeSftp(1);
 	const name = "reelvault_backup_2026-11-29_00-00-00-000.sqlite";
 	await copyTestBackup(backup.replication, fake.remoteDir, name);
-	// `sftp get` gives the local temp copy the remote file's mode.
 	await chmod(join(fake.remoteDir, name), 0o644);
 	hashedModes.length = 0;
 
@@ -291,6 +293,7 @@ test("a verification download of a world-readable remote copy is owner-only befo
 	await applySftpRetention(fake.target, new AbortController().signal, "reelvault_backup_2026-11-30_00-00-00-000.sqlite");
 
 	expect(hashedModes).toEqual([0o600]);
+	expect((await readFile(Bun.env.RV_FAKE_SFTP_MODE_LOG ?? "", "utf8")).trim().split("\n")).toContain("600");
 });
 
 test("retention reuses the upload's verification instead of downloading the newest copy again", async () => {

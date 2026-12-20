@@ -243,6 +243,8 @@ export const databaseMaintenanceRepository = {
 		}
 
 		try {
+			// This is a throwaway copy: a MEMORY rollback journal leaves no 0644 journal file if the process is interrupted.
+			db.run("PRAGMA journal_mode = MEMORY");
 			return db.transaction(() => {
 				let libraryPaths = 0;
 				let mediaFiles = 0;
