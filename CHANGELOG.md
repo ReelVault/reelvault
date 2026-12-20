@@ -481,6 +481,8 @@
 
 ### Performance
 
+- **The trickplay manifest upgrade stops rescanning once it is provably done** - the marker advances only when every remaining skip is a pre-path-keyed layout: steady boot **~174 -> ~37 ms** on a real catalog, the first boot upgrading the same 1,908 manifests, and degraded catalogs deliberately keep rescanning.
+- **The XML parse threshold scales with the boot speed factor** - a 202 KiB NFO document drops its event-loop stall from **~19-21 ms to ~1.3-1.9 ms** on a 0.35-core host (about +2 ms wall), with identical parse output.
 - **Account-password hashing shares the capped crypto slot** - scrypt queues behind the same two-slot limiter as PIN hashing: 4 concurrent hashes peak at **301 MiB instead of 533 MiB** (OWASP parameters unchanged), taking two waves (~403 ms instead of ~228 ms).
 - **A refused Host logs one warning per window instead of one per request** - 1,000 refusals produce **1 record** instead of 1,000, with the same response and rate-limit accounting.
 - **Backward iterations use index loops instead of reversed copies** — the trickplay migration/rollback, installer restore and plugin after/around chains no longer materialize a reversed array (n=120: **275 → 125 ns**, ranges disjoint), with the same visit order.

@@ -4,6 +4,7 @@ import { CORE_ARTIFACTS_OWNER } from "@/integrations/drizzle-orm/constants/media
 import { TRICKPLAY_ARTIFACT_KIND } from "@/modules/trickplay/trickplay-artifacts.utils";
 import {
 	computeTrickplayPathKey,
+	isPathKeyedTrickplayStorageKey,
 	MANIFEST_VERSION,
 	resolveArtifactPath,
 	resolveTrickplayDirectory,
@@ -60,6 +61,14 @@ export interface TrickplayManifestUpgradeResult {
  * rebuilt from the generation's rows and cue track. A boot whose marker still names this catalog skips the row
  * load entirely; stored, removed or rewritten artifact rows change the fingerprint and run the upgrade again, as
  * do a server or manifest-format change and a restored older database, which carries no matching marker.
+ *
+ * The marker may advance while generations remain skipped, but only when every skip is one this catalog can never
+ * upgrade: a generation whose artifacts were stored in the pre-path-keyed layout, where no manifest for the video can
+ * ever live. That layout cannot start matching without the artifact rows being rewritten, which changes the fingerprint
+ * the marker compares (a summary - a same-second rewrite of equal key length is not distinguishable, as before). Skips
+ * that a disk or catalog change alone could undo - an unreadable cue track, unavailable storage, a missing media row, a
+ * video that moved (its generation matches again when it moves back) - keep the marker back so the next boot retries
+ * them.
  */
 export async function upgradeTrickplayManifests(): Promise<TrickplayManifestUpgradeResult> {
 	// awaits: sequential — the fingerprint read decides whether the row load below may be skipped at all
@@ -72,11 +81,14 @@ export async function upgradeTrickplayManifests(): Promise<TrickplayManifestUpgr
 	let current = 0;
 	let written = 0;
 	let skipped = 0;
+	// Skips a later boot could still upgrade (unreadable cue track, unavailable storage, a missing media row).
+	let retriable = 0;
 
 	for (const [mediaFileId, rows] of groups) {
 		const source = paths.get(mediaFileId);
 		if (!source) {
 			skipped++;
+			retriable++;
 			continue;
 		}
 		const first = firstRow(rows);
@@ -87,6 +99,9 @@ export async function upgradeTrickplayManifests(): Promise<TrickplayManifestUpgr
 			// Rows in the pre-path-keyed layout, or of a video that moved since, do not sit beside their own manifest.
 			if (resolve(directory) !== resolve(resolveTrickplayDirectory(mode, source.filePath, pathKey))) {
 				skipped++;
+				// A path-keyed generation mismatches only while its video is elsewhere; moving it back makes the
+				// generation upgradable again, so only the pre-path-keyed layout is provably hopeless here.
+				if (isPathKeyedTrickplayStorageKey(first.storageKey)) retriable++;
 				continue;
 			}
 			if (await hasOwnTrickplayManifest(directory, pathKey)) {
@@ -96,6 +111,7 @@ export async function upgradeTrickplayManifests(): Promise<TrickplayManifestUpgr
 			const manifest = (await readTrickplayManifest(directory, pathKey)) ?? (await reconstructManifest(rows, source.filePath));
 			if (!manifest) {
 				skipped++;
+				retriable++;
 				continue;
 			}
 			await writeTrickplayManifest({
@@ -111,13 +127,15 @@ export async function upgradeTrickplayManifests(): Promise<TrickplayManifestUpgr
 			written++;
 		} catch (error) {
 			skipped++;
+			retriable++;
 			log.warn("Could not give a trickplay generation its own manifest", { mediaFileId, error: errorMessage(error) });
 		}
 	}
 
-	// A generation left alone may become readable later (its cue track restored), so the marker only advances on a
-	// clean run; the value names the catalog as it was before this run, so rows stored during it rerun the upgrade.
-	if (skipped === 0) await systemSettingsRepository.setMany([{ key: TRICKPLAY_MANIFEST_UPGRADE_MARKER_KEY, value: markerValue }]);
+	// A generation left alone may become readable later (its cue track restored), so the marker only advances when
+	// every remaining skip is one this catalog can never upgrade (see the function comment). The value names the
+	// catalog as it was before this run, so rows stored during it rerun the upgrade.
+	if (retriable === 0) await systemSettingsRepository.setMany([{ key: TRICKPLAY_MANIFEST_UPGRADE_MARKER_KEY, value: markerValue }]);
 
 	return { current, written, skipped };
 }

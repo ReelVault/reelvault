@@ -2,6 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { systemResourcesService } from "@/config/system-resources.service";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { registerStorageHealthPort } from "@/utils/storage/storage-health.ports";
@@ -14,6 +15,7 @@ import {
 	MAX_XML_DOCUMENT_BYTES,
 	readSidecarText,
 	readXmlDocument,
+	resolveXmlParseWorkerThresholdBytes,
 } from "./xml-document.reader";
 
 describe("loadXmlDocumentFile", () => {
@@ -238,9 +240,67 @@ describe("readXmlDocument", () => {
 	});
 
 	test("parses a sidecar over the threshold in a real worker", async () => {
-		const document = await readXmlDocument("<movie><title>Real worker</title></movie>", { thresholdBytes: 8 });
+		const input = "<movie><title>Real worker</title></movie>";
+		const inline = await readXmlDocument(input, { thresholdBytes: input.length });
+		const document = await readXmlDocument(input, { thresholdBytes: 8 });
 
+		expect(document).toEqual(inline);
 		expect(document?.values).toEqual({ movie: { title: "Real worker" } });
+	});
+});
+
+describe("readXmlDocument threshold", () => {
+	test("the same document parses identically just below and just above the threshold", async () => {
+		const documents = [
+			`<movie><title>Boundary &amp; friends</title>${"<genre>Drama</genre>".repeat(200)}</movie>`,
+			`<movie><title>Unicode ż 😀</title>${"<tag><![CDATA[raw <text>]]></tag>".repeat(100)}</movie>`,
+			`<movie><title>Malformed</title>${"<tag>open".repeat(100)}</movie>`,
+		];
+		let pooledCalls = 0;
+		const parseInWorker = async (text: string) => {
+			pooledCalls++;
+			return { ok: true, document: await parseXmlDocumentInline(text) };
+		};
+		for (const input of documents) {
+			// Same bytes: at the threshold the document parses inline, one byte over it in the pool.
+			const inline = await readXmlDocument(input, { thresholdBytes: input.length });
+			const pooled = await readXmlDocument(input, { thresholdBytes: input.length - 1, parseInWorker });
+
+			expect(pooled).toEqual(inline);
+		}
+		// Pins the routing, not just the equality: every document really took the pooled path.
+		expect(pooledCalls).toBe(documents.length);
+	});
+
+	test("the default threshold shrinks on a slower core so the inline stall stays bounded", async () => {
+		const input = `<movie><title>Scaled</title>${"<tag>value</tag>".repeat(12_000)}</movie>`;
+		// 0.35 x 512 KiB = 183,501 bytes: the document is above the slow-core threshold and below the modern-core one.
+		expect(input.length).toBeGreaterThan(183_501);
+		expect(input.length).toBeLessThan(524_288);
+
+		const speed = spyOn(systemResourcesService, "getSpeedFactor").mockReturnValue(0.35);
+		try {
+			let workerCalls = 0;
+			await readXmlDocument(input, {
+				parseInWorker: async (text) => {
+					workerCalls++;
+					return { ok: true, document: await parseXmlDocumentInline(text) };
+				},
+			});
+			expect(workerCalls).toBe(1);
+
+			speed.mockReturnValue(1);
+			workerCalls = 0;
+			await readXmlDocument(input, {
+				parseInWorker: () => {
+					workerCalls++;
+					return Promise.resolve(null);
+				},
+			});
+			expect(workerCalls).toBe(0);
+		} finally {
+			speed.mockRestore();
+		}
 	});
 });
 
@@ -371,6 +431,16 @@ test("assertXmlDocumentSize accepts a missing size and the exact cap, and refuse
 			});
 		},
 	);
+});
+
+test("the worker threshold scales with the speed factor between the measured cap and floor", () => {
+	expect(resolveXmlParseWorkerThresholdBytes(1)).toBe(512 * 1024);
+	// A faster host keeps the measured ceiling - more inline work is still cheap there.
+	expect(resolveXmlParseWorkerThresholdBytes(1.5)).toBe(512 * 1024);
+	expect(resolveXmlParseWorkerThresholdBytes(0.5)).toBe(256 * 1024);
+	// The slowest factor the boot measurement reports, and anything below it, takes the floor.
+	expect(resolveXmlParseWorkerThresholdBytes(0.35)).toBe(183_501);
+	expect(resolveXmlParseWorkerThresholdBytes(0.1)).toBe(183_501);
 });
 
 test("readXmlDocument survives arbitrary bytes: never rejects, guards DTD/entity input, and is deterministic", async () => {

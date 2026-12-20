@@ -120,6 +120,15 @@ export function isSidecarStorageKey(storageKey: string): boolean {
 	return storageKey.startsWith(SIDECAR_PREFIX);
 }
 
+/**
+ * Whether the key names a file in the path-keyed layout, whose directory is derived from the video path.
+ * A key written before that layout (`<uuid>/<uuid>` under the artifacts root) is readable where it is,
+ * but no video path can ever make its directory the one a manifest belongs in.
+ */
+export function isPathKeyedTrickplayStorageKey(storageKey: string): boolean {
+	return storageKey.startsWith(GLOBAL_PREFIX) || storageKey.startsWith(SIDECAR_PREFIX);
+}
+
 /** The single place that maps a stored artifact key to a file, for all storage modes. */
 export function resolveArtifactPath(storageKey: string): string {
 	if (storageKey.startsWith(GLOBAL_PREFIX)) {

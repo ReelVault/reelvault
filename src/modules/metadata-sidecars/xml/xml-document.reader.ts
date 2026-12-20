@@ -1,8 +1,10 @@
+import { systemResourcesService } from "@/config/system-resources.service";
 import { delay, throwIfAborted, timeoutSignal } from "@/utils/async/cancellation.utils";
 import { KIB, MIB } from "@/utils/bytes/bytes.utils";
 import { DomainError, errorMessage } from "@/utils/errors/domain.errors";
 import { getFileLinkStats, getFileStats } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
+import { clamp } from "@/utils/math/math.utils";
 import { isRecord } from "@/utils/types/type.utils";
 import { hasForbiddenXmlDeclaration, parseXmlDocumentInline, workerReplyDocument, type XmlDocument } from "./xml-document.parser";
 import { parseXmlInPool, XML_PARSE_WORKER_TIMEOUT_MS } from "./xml-parse.pool";
@@ -16,12 +18,25 @@ const BYTES_PER_MB = MIB;
 export const MAX_XML_DOCUMENT_BYTES = 2 * BYTES_PER_MB;
 
 /**
- * Inline parsing stalls the event loop linearly (~76 ms per MiB measured), so
- * 512 KiB is roughly 38 ms inline: below that the pooled-worker round-trip and
- * message clone cost more than the stall they remove; above it, parsing moves
- * to a worker thread to keep the loop responsive.
+ * Inline parsing stalls the event loop linearly (~55 ms per MiB measured on a
+ * modern core), so 512 KiB is roughly 28 ms inline: below that the
+ * pooled-worker round-trip and message clone cost more than the stall they
+ * remove; above it, parsing moves to a worker thread to keep the loop
+ * responsive. A slower core stalls proportionally longer on the same
+ * document, so the threshold scales with the measured speed factor (the
+ * compression ceilings' pattern): the worst-case inline stall stays bounded
+ * on Pi-class hardware. Capped at 1 - fast hosts keep the measured value -
+ * and floored at the slowest factor the boot measurement reports. More
+ * documents reach the pool on a slow host; its bounded queue and the
+ * per-dispatch deadline are the backpressure, and a queue that stays full
+ * fails the parse instead of falling back to an inline stall.
  */
 const XML_PARSE_WORKER_THRESHOLD_BYTES = 512 * KIB;
+const XML_PARSE_THRESHOLD_MIN_FACTOR = 0.35;
+
+export function resolveXmlParseWorkerThresholdBytes(speedFactor: number): number {
+	return Math.round(XML_PARSE_WORKER_THRESHOLD_BYTES * clamp(speedFactor, XML_PARSE_THRESHOLD_MIN_FACTOR, 1));
+}
 
 /** How often a queue-full parse retries pool admission while it waits for capacity. */
 const XML_PARSE_QUEUE_RETRY_MS = 25;
@@ -206,7 +221,7 @@ export async function readXmlDocument(input: string, options: ReadXmlDocumentOpt
 		});
 	}
 
-	const thresholdBytes = options.thresholdBytes ?? XML_PARSE_WORKER_THRESHOLD_BYTES;
+	const thresholdBytes = options.thresholdBytes ?? resolveXmlParseWorkerThresholdBytes(systemResourcesService.getSpeedFactor());
 	if (input.length <= thresholdBytes || hasForbiddenXmlDeclaration(input)) {
 		return await parseXmlDocumentInline(input);
 	}

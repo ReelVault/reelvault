@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { eq } from "drizzle-orm";
 import { SERVER_VERSION } from "@/config/version.constants";
 import { CORE_ARTIFACTS_OWNER } from "@/integrations/drizzle-orm/constants/media-artifacts.constants";
@@ -58,6 +58,22 @@ async function seedGeneration(name: string, cues: number): Promise<SeededVideo> 
 	);
 
 	return { filePath, pathKey };
+}
+
+/**
+ * A generation in the pre-path-keyed layout: its artifacts sit under the artifacts root, where no
+ * manifest for the video can ever live, so the upgrade can never give it one.
+ */
+async function seedLegacyGeneration(name: string): Promise<void> {
+	const filePath = join(libraryRoot, `${name}.mkv`);
+	const mediaFileId = await insertMovieMediaFile(db.client(), filePath, name);
+	// The historical layout: two ids under the artifacts root, not the path-keyed tree.
+	const storageKey = `${crypto.randomUUID()}/${crypto.randomUUID()}`;
+	await mkdir(dirname(resolveArtifactPath(storageKey)), { recursive: true });
+	await writeFile(resolveArtifactPath(storageKey), "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nsprite#xywh=0,0,320,180\n");
+	await mediaArtifactsService.adoptStored(CORE_ARTIFACTS_OWNER, [
+		{ id: `${name}-vtt`, mediaFileId, kind: "trickplay" as const, contentType: "text/vtt" as const, storageKey },
+	]);
 }
 
 async function readOwnManifest(video: SeededVideo) {
@@ -198,6 +214,35 @@ describe("upgradeTrickplayManifests", () => {
 
 		expect(await upgradeTrickplayManifests()).toEqual({ current: 0, written: 1, skipped: 0 });
 		expect(await readOwnManifest(broken)).toMatchObject({ filePath: broken.filePath, frames: 1 });
+	});
+});
+
+describe("upgradeTrickplayManifests with a generation that can never be upgraded", () => {
+	test("records the marker when the only generation left is in a layout that can never be upgraded", async () => {
+		const video = await seedGeneration("movie-theatrical", 1);
+		await seedLegacyGeneration("movie-legacy");
+
+		// The legacy generation is skipped for good; the other still gets its manifest.
+		expect(await upgradeTrickplayManifests()).toEqual({ current: 0, written: 1, skipped: 1 });
+		expect(await readOwnManifest(video)).toMatchObject({ filePath: video.filePath, frames: 1 });
+		expect(await upgradeMarkerValues()).toHaveLength(1);
+
+		// Second boot: the marker short-circuits the scan, so the permanent skip is not redone.
+		expect(await upgradeTrickplayManifests()).toEqual({ current: 0, written: 0, skipped: 0 });
+	});
+
+	test("keeps the marker back while a path-keyed generation's video is elsewhere, and upgrades it after a move back", async () => {
+		const video = await seedGeneration("movie-moved", 1);
+		const movedPath = join(libraryRoot, "elsewhere", "movie-moved.mkv");
+		await db.client().update(schema.mediaFiles).set({ filePath: movedPath }).where(eq(schema.mediaFiles.filePath, video.filePath));
+
+		// The generation's directory no longer matches the video path, but a move back can restore it.
+		expect(await upgradeTrickplayManifests()).toEqual({ current: 0, written: 0, skipped: 1 });
+		expect(await upgradeMarkerValues()).toEqual([]);
+
+		await db.client().update(schema.mediaFiles).set({ filePath: video.filePath }).where(eq(schema.mediaFiles.filePath, movedPath));
+
+		expect(await upgradeTrickplayManifests()).toEqual({ current: 0, written: 1, skipped: 0 });
 	});
 });
 
