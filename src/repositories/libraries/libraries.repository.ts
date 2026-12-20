@@ -20,6 +20,7 @@ import {
 	findAllIds,
 	findById,
 	findHealthPaths,
+	findLibraryPaths,
 	findMany,
 	findPage,
 	findSidecarStorageLibrary,
@@ -68,6 +69,11 @@ const overrides = {
 	/** One library's own paths (id and root) for its health fragment; undefined when the library is gone. */
 	async findHealthPaths(libraryId: string) {
 		return await findHealthPaths(libraryId);
+	},
+
+	/** One library's stored path rows, shared with a detail read that serves them too. */
+	async findLibraryPaths(libraryId: string) {
+		return await findLibraryPaths(libraryId);
 	},
 
 	async findPage<F extends string>(

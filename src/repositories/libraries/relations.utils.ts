@@ -57,10 +57,14 @@ export async function loadRelations<F extends string>(
 	}
 
 	let pathsPromise: PromiseLike<Array<typeof schema.libraryPaths.$inferSelect>>;
-	if (shouldLoadPaths) {
-		pathsPromise = client.select().from(schema.libraryPaths).where(inArray(schema.libraryPaths.libraryId, libraryIds));
-	} else {
+	if (!shouldLoadPaths) {
 		pathsPromise = Promise.resolve([]);
+	} else if (options?.paths) {
+		// The caller already read this library's complete path list (the health
+		// fragment shares its read with the detail answer): never select it twice.
+		pathsPromise = Promise.resolve(options.paths);
+	} else {
+		pathsPromise = client.select().from(schema.libraryPaths).where(inArray(schema.libraryPaths.libraryId, libraryIds));
 	}
 	let mediaFilesPromise: PromiseLike<Array<typeof schema.mediaFiles.$inferSelect>>;
 	if (!shouldLoadMediaFiles) {

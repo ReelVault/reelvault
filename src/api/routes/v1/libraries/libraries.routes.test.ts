@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Elysia } from "elysia";
@@ -12,9 +12,11 @@ import { imageRepository } from "@/repositories/images/images.repository";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import { libraryWatcherService } from "@/services/libraries/watching/library-watcher.service";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
+import { getStorageHealthPort, registerStorageHealthPort } from "@/utils/storage/storage-health.ports";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import { PNG_ICON, SCRIPT_SVG_ICON } from "../../../../../tests/helpers/library-icon.fixture";
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../../tests/helpers/module-mock.helper";
 import {
 	insertLibraries,
 	insertLibraryPaths,
@@ -23,6 +25,7 @@ import {
 	insertMovies,
 	insertWorkerOperations,
 } from "../../../../../tests/helpers/rows.fixture";
+import { countStatements } from "../../../../../tests/helpers/statement-count.helper";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { librariesRoutes } from "./libraries.routes";
 
@@ -40,6 +43,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	for (const stub of stubs.splice(0).toReversed()) stub.restore();
+	restoreModuleMocks();
 	for (const dir of tempDirs.splice(0)) removeTreeSync(dir);
 });
 
@@ -430,6 +434,71 @@ test("a missing library answers 404 with include=health even when the health rea
 	expect(((await missing.json()) as { code: string }).code).toBe("entity.not_found");
 	expect(present.status).toBe(500);
 	expect(((await present.json()) as { code: string }).code).toBe("internal");
+});
+
+test("include=paths,health reads the path rows once and stats each path once", async () => {
+	stubs.push(stubSignedInSession("admin-1", "admin"));
+	const root = mkdtempSync(join(tmpdir(), "rv-include-shared-"));
+	tempDirs.push(root);
+	const first = join(root, "movies");
+	const second = join(root, "shows");
+	mkdirSync(first);
+	mkdirSync(second);
+	await insertLibraries(db.client(), { id: "lib-shared", name: "Shared movies", type: "movies" });
+	await insertLibraryPaths(db.client(), [
+		{ id: "p-shared-1", libraryId: "lib-shared", stableKey: "lib-shared:1", path: first },
+		{ id: "p-shared-2", libraryId: "lib-shared", stableKey: "lib-shared:2", path: second },
+	]);
+	const described: string[] = [];
+	mockModuleWithRealExports("@/services/libraries/libraries.utils", {
+		describePath: (path: string) => {
+			described.push(path);
+
+			return Promise.resolve({ exists: true, isDirectory: true });
+		},
+	});
+	// Restoring the health read makes the request select the paths a second time (and the counter below catch it).
+	stubs.push(stubMethod(librariesRepository, "findHealthPaths", () => Promise.reject(new Error("health must reuse the shared path read"))));
+
+	const { result, statements } = await countStatements(db.sqlite(), () =>
+		app.handle(libraryRequest("lib-shared", "?include=paths,health")),
+	);
+	const body = (await result.json()) as LibraryBody;
+
+	expect(result.status).toBe(200);
+	expect(body.paths?.map((path) => path.path).toSorted()).toEqual([first, second].toSorted());
+	expect(body.health?.paths.map((path) => path.path).toSorted()).toEqual([first, second].toSorted());
+	expect(described.toSorted()).toEqual([first, second].toSorted());
+	expect(statements.filter((sql) => sql.includes('"library_paths"'))).toHaveLength(1);
+});
+
+test("a degraded path root still reports unhealthy when the path rows are shared", async () => {
+	stubs.push(stubSignedInSession("admin-1", "admin"));
+	const root = mkdtempSync(join(tmpdir(), "rv-include-degraded-"));
+	tempDirs.push(root);
+	await insertLibraries(db.client(), { id: "lib-degraded", name: "Degraded movies", type: "movies" });
+	await insertLibraryPaths(db.client(), [{ id: "p-degraded", libraryId: "lib-degraded", stableKey: "lib-degraded:root", path: root }]);
+
+	const healthy = (await (await app.handle(libraryRequest("lib-degraded", "?include=paths,health"))).json()) as LibraryBody;
+	const previousPort = getStorageHealthPort();
+	// A dead mount: the recovery probe on the root fails, so every bounded stat is refused.
+	registerStorageHealthPort({
+		getRootForPath: () => "/nonexistent-rv-b2-dead-mount",
+		isRootDegraded: () => true,
+		recordFailure: () => undefined,
+		recordSuccess: () => undefined,
+	});
+	try {
+		const degraded = (await (await app.handle(libraryRequest("lib-degraded", "?include=paths,health"))).json()) as LibraryBody;
+
+		expect(healthy.health?.paths).toEqual([{ pathId: "p-degraded", path: root, exists: true, isDirectory: true, watchStatus: "watching" }]);
+		expect(degraded.paths?.map((path) => path.path)).toEqual([root]);
+		expect(degraded.health?.paths).toEqual([
+			{ pathId: "p-degraded", path: root, exists: false, isDirectory: false, watchStatus: "watching" },
+		]);
+	} finally {
+		registerStorageHealthPort(previousPort);
+	}
 });
 
 test("include=scan answers null when no scan is queued or running for the library", async () => {

@@ -39,8 +39,10 @@ import { serverCapabilitiesService } from "@/services/server/server-capabilities
 import { resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { isRecord } from "@/utils/types/type.utils";
 import {
+	type FragmentOutcome,
 	LIBRARY_STAT_KEYS,
 	LibraryByIdResponseWithCountersSchema,
+	type LibraryHealthEntry,
 	LibraryListItemWithCountersSchema,
 	libraryFragmentMaps,
 	libraryListRow,
@@ -183,22 +185,42 @@ export const librariesRoutes = new Elysia({
 			const requested = requestedFields(query.fields);
 			const isAdmin = await isAdminFragmentCaller(user, profile, profileLocked, apiKey);
 			const withSiblings = query.siblings === true;
-			// The scan and health fragments need only the library id, so they start beside the core
-			// read instead of after it; their outcomes are inspected only once the core read has
-			// answered, which keeps a missing library's 404 ahead of any fragment failure.
-			const scanOutcomePromise = included.has("scan") ? settled(librariesService.getScanProgress()) : undefined;
-			const healthOutcomePromise =
-				included.has("health") && isAdmin ? settled(librariesService.getHealthForLibrary(params.libraryId)) : undefined;
 			const keepPaths = included.has("paths") && isAdmin;
 			const keepStats = LIBRARY_STAT_KEYS.some((key) => requested.has(key));
+			// The scan fragment needs only the library id, so it starts beside the core read.
+			const scanOutcomePromise = included.has("scan") ? settled(librariesService.getScanProgress()) : undefined;
+			// When the answer keeps the paths too, the health fragment and the detail read share one
+			// path read instead of selecting the same rows twice; health still stats every path itself.
+			// A siblings answer loads the paths of a whole page, so there is nothing to replace there.
+			let healthPathsPromise: ReturnType<typeof librariesService.getHealthPaths> | undefined;
+			if (included.has("health") && isAdmin && keepPaths && !withSiblings) {
+				healthPathsPromise = librariesService.getHealthPaths(params.libraryId);
+			}
+			// The health fragment starts beside the core read; its outcome is inspected only once the
+			// core read has answered, which keeps a missing library's 404 ahead of any fragment failure.
+			let healthOutcomePromise: Promise<FragmentOutcome<LibraryHealthEntry | undefined>> | undefined;
+			if (included.has("health") && isAdmin) {
+				healthOutcomePromise = settled(librariesService.getHealthForLibrary(params.libraryId, healthPathsPromise));
+			}
 			let loadOptions: Parameters<typeof librariesService.getById>[2];
 			if (withSiblings) {
 				loadOptions = { siblings: true, skipPaths: !isAdmin };
 			} else {
+				// A failed shared read stays a fragment failure (settled above): the core read falls
+				// back to its own path select and still answers its 404 first.
+				let sharedPaths: Awaited<ReturnType<typeof librariesService.getHealthPaths>> | undefined;
+				if (healthPathsPromise !== undefined) {
+					try {
+						sharedPaths = await healthPathsPromise;
+					} catch {
+						// The health fragment outcome owns the error; the core read keeps its own path read.
+					}
+				}
 				loadOptions = {
 					skipPaths: !keepPaths,
 					skipStats: !(keepPaths || keepStats),
 					skipProviderPriorities: !requested.has("providerPriorities"),
+					paths: sharedPaths,
 				};
 			}
 			const entity = await librariesService.getById(

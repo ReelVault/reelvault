@@ -15,6 +15,17 @@ const MAX_HEALTH_LIBRARIES = 200;
 
 type UnwatchableCode = "library.path_missing" | "library.watcher_error" | "library.watch_failed";
 
+/** One stored path row, as the detail relations load it. */
+type LibraryPaths = Awaited<ReturnType<typeof librariesRepository.findLibraryPaths>>;
+
+/**
+ * The stored path rows of one library, for a detail request that answers both the paths and the
+ * health fragment: the one read feeds the health check and the detail relations.
+ */
+export async function getLibraryHealthPaths(libraryId: string): Promise<LibraryPaths> {
+	return await librariesRepository.findLibraryPaths(libraryId);
+}
+
 /**
  * The watcher's failure reason as a stable code. The reason keeps the exception text for the server log, so the text
  * itself is never returned to a client.
@@ -86,11 +97,22 @@ export async function getLibraryHealth(): Promise<LibraryHealthResponse> {
 /**
  * One library's path health, for a detail read that keeps only its own entry: its own paths get
  * stat-ed and its own last scan is read — no other library's paths are touched.
- * Undefined when the library does not exist.
+ * `paths` is an already-started path read ({@link getLibraryHealthPaths}) a detail request shares
+ * with its own relations; absent, this reads the paths itself.
+ * Undefined when the library does not exist (and no path read was supplied).
  */
-export async function getLibraryHealthForLibrary(libraryId: string): Promise<LibraryHealth | undefined> {
+export async function getLibraryHealthForLibrary(
+	libraryId: string,
+	paths?: Promise<LibraryPaths | undefined>,
+): Promise<LibraryHealth | undefined> {
 	return await runSafely(librariesLog, "getHealthForLibrary", async () => {
-		const libraryPaths = await librariesRepository.findHealthPaths(libraryId);
+		// What the check reads from a path row, whichever of the two reads supplied it.
+		let libraryPaths: Array<{ id: string; path: string }> | undefined;
+		if (paths === undefined) {
+			libraryPaths = await librariesRepository.findHealthPaths(libraryId);
+		} else {
+			libraryPaths = await paths;
+		}
 		if (!libraryPaths) return;
 
 		const unwatchable = toMap(libraryWatcherService.getUnwatchablePaths(), (failure) => failure.pathId);

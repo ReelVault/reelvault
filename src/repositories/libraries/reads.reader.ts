@@ -19,7 +19,7 @@ import { findPageWithQueryMap } from "@/integrations/drizzle-orm/query/table-acc
 import type { ProjectedSelectParams } from "@/integrations/drizzle-orm/query/table-access/table-access.types";
 import { defineFindByIdForRead } from "@/repositories/shared/find-by-id-for-read.utils";
 import type { LocalLibraryFilters, LocalLibraryType, LocalLibraryWithRelations } from "@/utils/media/library.types";
-import type { LibraryRelationsLoadOptions, LibraryStatsCaches } from "./libraries.types";
+import type { LibraryPathRow, LibraryRelationsLoadOptions, LibraryStatsCaches } from "./libraries.types";
 import { libraries } from "./libraries-tables.utils";
 import { LIBRARY_CONFIGURATION_KEYS, loadRelations, toLibraryWithRelations } from "./relations.utils";
 
@@ -176,6 +176,15 @@ export async function findHealthPaths(libraryId: string): Promise<LibraryHealthP
 	return rows.flatMap((row) => (row.pathId === null || row.path === null ? [] : [{ id: row.pathId, path: row.path }]));
 }
 
+/**
+ * One library's stored path rows: the same rows, in the same order, the detail
+ * read loads. A detail request that also needs them elsewhere (the health
+ * fragment) reads them once here and hands them to the relation loader.
+ */
+export async function findLibraryPaths(libraryId: string): Promise<LibraryPathRow[]> {
+	return await databaseFactory.getClient().select().from(schema.libraryPaths).where(eq(schema.libraryPaths.libraryId, libraryId));
+}
+
 export async function findWithPaths(
 	caches: LibraryStatsCaches,
 	libraryId: string,
@@ -244,13 +253,13 @@ export async function findMany<F extends string>(
 
 export async function findById<F extends string>(
 	caches: LibraryStatsCaches,
-	{ primaryId, fields, tx, skipPaths, skipStats }: PrimaryIdReadParams<F> & LibraryRelationsLoadOptions,
+	{ primaryId, fields, tx, skipPaths, skipStats, paths }: PrimaryIdReadParams<F> & LibraryRelationsLoadOptions,
 ): Promise<SelectFields<LocalLibraryWithRelations, F> | undefined> {
 	const library = await libraries.selectFirstById({ primaryId, tx });
 
 	if (!library) return undefined;
 
-	const relations = await loadRelations(caches, [library.id], tx, fields, { skipPaths, skipStats });
+	const relations = await loadRelations(caches, [library.id], tx, fields, { skipPaths, skipStats, paths });
 
 	return toLibraryWithRelations(library, relations, fields);
 }

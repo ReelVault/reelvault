@@ -145,6 +145,29 @@ describe("library health", () => {
 	});
 });
 
+describe("library health with shared paths", () => {
+	test("one library's health uses the path rows a detail read shares instead of reading them again", async () => {
+		const root = mkdtempSync(join(tmpdir(), "reelvault-health-shared-"));
+		tempDirs.push(root);
+		const existing = join(root, "movies");
+		mkdirSync(existing);
+
+		await insertLibraries(client(), { id: "lib-shared", name: "Shared", type: "movies" });
+		await insertLibraryPaths(client(), [{ id: "p-shared", libraryId: "lib-shared", stableKey: "lib-shared:root", path: existing }]);
+		// The shared read is the only path read: a second one would hit this stub.
+		stubs.push(stubMethod(librariesRepository, "findHealthPaths", () => Promise.reject(new Error("paths must not be read again"))));
+
+		const sharedPaths = await librariesService.getHealthPaths("lib-shared");
+		const health = await librariesService.getHealthForLibrary("lib-shared", Promise.resolve(sharedPaths));
+
+		expect(health).toEqual({
+			libraryId: "lib-shared",
+			lastScanAt: null,
+			paths: [{ pathId: "p-shared", path: existing, exists: true, isDirectory: true, watchStatus: "watching" }],
+		});
+	});
+});
+
 describe("library health page read", () => {
 	test("the health report reads the library page without stats (the call is the invariant: health stats each path itself)", async () => {
 		const root = mkdtempSync(join(tmpdir(), "reelvault-health-skipstats-"));

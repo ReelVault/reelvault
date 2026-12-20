@@ -481,6 +481,7 @@
 
 ### Performance
 
+- **Library details with paths and health read the paths once** — the health check reuses the path rows the detail answer already loaded instead of selecting them again, removing one statement per request (warm 4 → 3, cold 6 → 5) with byte-identical responses.
 - **Thrown 4xx responses log through the fast access line** — the 4xx record drops **3,432 → 672 ns** (−80%) by reusing the fast path that writes the same fields and values, instead of the full pino path.
 - **Access log lines are written straight from the encoder** — a 282-character line encodes in **142 → 66 ns** (−54%) because the coalescing stream holds `Uint8Array` instead of re-wrapping a string in a `Buffer`.
 - **The quiet-path check is two comparisons instead of two regexes** — **31 → 7 ns** per successful request (−76%), with the same set of quiet paths.

@@ -13,6 +13,9 @@ export interface LibraryPathStats {
 
 export type EnrichedLibraryPath = typeof schema.libraryPaths.$inferSelect & LibraryPathStats & { size: number };
 
+/** One stored library path row, as the detail read loads it. */
+export type LibraryPathRow = typeof schema.libraryPaths.$inferSelect;
+
 export interface LibraryRelations {
 	paths: Map<string, EnrichedLibraryPath[]>;
 	mediaFiles: Map<string, Array<typeof schema.mediaFiles.$inferSelect>>;
@@ -30,6 +33,12 @@ export interface LibraryRelations {
 export interface LibraryRelationsLoadOptions {
 	skipPaths?: boolean | undefined;
 	skipStats?: boolean | undefined;
+	/**
+	 * Path rows the caller already read for the requested library (by-id reads
+	 * only): the relation loader uses them instead of selecting the rows again.
+	 * They must be the library's complete path list, or paths would be lost.
+	 */
+	paths?: LibraryPathRow[] | undefined;
 }
 
 /** Aggregates served from memory; every write to a library or its paths clears them. */
