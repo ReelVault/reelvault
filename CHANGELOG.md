@@ -480,6 +480,7 @@
 
 ### Performance
 
+- **Auth-session expiry sweeps are paced by the next known expiry** — the streaming reaper sweeps once a minute instead of on every 10-second tick and immediately when a tracked session can expire: ~214 → ~52 µs of sweep work per minute (6 → 1 sweep) on a 1.1 GB catalog, with the same ended-session set and explicit revocations still released immediately.
 - **Artifact serving stats each file once** — the existence probe and the size probe are one bounded stat (a second only when the resolved path differs), **11.3 → 8.7 µs** per probe pair (−23%) and **23.9 → 21.4 µs** for a sprite serve (−10%), with identical served outcomes for missing, directory, zero-byte, unicode and confined/escaping symlink paths.
 - **Log records and key redaction do less per call** — the log context is read once and no meta copy happens when there is none, and the sensitive-key check prefilters on a separator-collapsed substring before splitting: sanitizing a 9-key object drops **1.60 → 0.73 µs** (−54%) and a full log record **−38…−40%**, with byte-identical sanitized output over 59 keys × 4 values and 7 nested payloads, every previously redacted spelling still redacted (including unicode case-folding forms like `piİn`).
 - **The docs-page hook no longer taxes every request** — the robots-meta injection is a synchronous hook that creates a promise only on the docs page, saving a paired **37.2 ns** per ordinary request; the docs page and the spec stay byte-identical (real dispatch difference is within routing noise).

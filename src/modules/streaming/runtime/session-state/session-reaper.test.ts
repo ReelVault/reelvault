@@ -1,13 +1,19 @@
 import { describe, expect, test } from "bun:test";
 import { spawn } from "bun";
+import { MINUTE } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { SessionSeeker } from "@/modules/streaming/seeking/session.seeker";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { createMockPlaybackDecision } from "../../../../../tests/helpers/streaming.helper";
-import { SessionReaper } from "./session.reaper";
+import { type AuthSessionSweepResult, SessionReaper } from "./session.reaper";
 import { SessionStore } from "./session.store";
 import { SessionReservationTracker } from "./session-reservation.tracker";
+
+/** Lets the reaper's detached sweep tasks (synchronous SQLite under the hood) run to completion. */
+async function flushDetachedTasks(): Promise<void> {
+	for (let turn = 0; turn < 10; turn++) await Promise.resolve();
+}
 
 function registration(store: SessionStore, id: string) {
 	store.register({
@@ -20,7 +26,7 @@ function registration(store: SessionStore, id: string) {
 	});
 }
 
-function createReaper(releaseExpiredAuthSessions?: (now: number) => Promise<unknown>) {
+function createReaper(releaseExpiredAuthSessions?: (now: number) => Promise<AuthSessionSweepResult>) {
 	const store = new SessionStore();
 	const reservations = new SessionReservationTracker(store, 5);
 	const implicitSeekInvalidations: string[] = [];
@@ -159,22 +165,98 @@ describe("session reaper", () => {
 			await reaper.shutdown(async () => "released");
 		}
 	});
+});
 
-	test("each tick sweeps streams whose auth session expired", async () => {
+describe("session reaper: auth session sweep", () => {
+	test("without a tracked auth session the sweep re-checks every tick", async () => {
 		const observed: number[] = [];
 		const { reaper, store } = createReaper((now) => {
 			observed.push(now);
 
-			return Promise.resolve(0);
+			return Promise.resolve({ released: 0, nextCheckAt: null });
 		});
 		registration(store, "s1");
 		const now = 1_800_000_000_000;
 
 		reaper.runReaperTick(now, { inactivityTimeout: () => 60_000 }, async () => "released");
-		await Promise.resolve();
-		await Promise.resolve();
+		await flushDetachedTasks();
+		reaper.runReaperTick(now + 10_000, { inactivityTimeout: () => 60_000 }, async () => "released");
+		await flushDetachedTasks();
 
-		expect(observed).toEqual([now]);
+		expect(observed).toEqual([now, now + 10_000]);
+	});
+
+	test("auth sweeps are paced to once a minute while no tracked expiry is due", async () => {
+		const observed: number[] = [];
+		const { reaper, store } = createReaper((now) => {
+			observed.push(now);
+
+			return Promise.resolve({ released: 0, nextCheckAt: now + 5 * MINUTE });
+		});
+		registration(store, "s1");
+		const start = 1_800_000_000_000;
+		const config = { inactivityTimeout: () => 60_000 };
+
+		reaper.runReaperTick(start, config, async () => "released");
+		await flushDetachedTasks();
+		// Inside the minute and before the tracked expiry: no second DB read.
+		reaper.runReaperTick(start + 10_000, config, async () => "released");
+		await flushDetachedTasks();
+		expect(observed).toEqual([start]);
+
+		// The fallback minute re-checks even though the tracked expiry is far away.
+		reaper.runReaperTick(start + 61_000, config, async () => "released");
+		await flushDetachedTasks();
+		expect(observed).toEqual([start, start + 61_000]);
+	});
+
+	test("a tick at the tracked expiry sweeps immediately, before the fallback minute", async () => {
+		const observed: number[] = [];
+		const { reaper, store } = createReaper((now) => {
+			observed.push(now);
+
+			return Promise.resolve({ released: 0, nextCheckAt: now + 30_000 });
+		});
+		registration(store, "s1");
+		const start = 1_800_000_000_000;
+		const config = { inactivityTimeout: () => 60_000 };
+
+		reaper.runReaperTick(start, config, async () => "released");
+		await flushDetachedTasks();
+		reaper.runReaperTick(start + 10_000, config, async () => "released");
+		await flushDetachedTasks();
+		expect(observed).toEqual([start]);
+
+		// Exactly at the tracked moment, not at the next minute boundary.
+		reaper.runReaperTick(start + 30_000, config, async () => "released");
+		await flushDetachedTasks();
+		expect(observed).toEqual([start, start + 30_000]);
+	});
+
+	test("a failed auth sweep is retried on the next tick, not after the fallback minute", async () => {
+		const start = 1_800_000_000_000;
+		let calls = 0;
+		const { reaper, store } = createReaper(() => {
+			calls++;
+			if (calls === 1) return Promise.resolve({ released: 0, nextCheckAt: start + 5 * MINUTE });
+			if (calls === 2) return Promise.reject(new Error("database unavailable"));
+
+			return Promise.resolve({ released: 0, nextCheckAt: Number.POSITIVE_INFINITY });
+		});
+		registration(store, "s1");
+		const config = { inactivityTimeout: () => 60_000 };
+
+		reaper.runReaperTick(start, config, async () => "released");
+		await flushDetachedTasks();
+		// The fallback minute dispatches again; this sweep fails.
+		reaper.runReaperTick(start + MINUTE, config, async () => "released");
+		await flushDetachedTasks();
+		// The failed sweep's unknown state must be retried at once even though the
+		// last successful sweep tracked a far-away expiry.
+		reaper.runReaperTick(start + MINUTE + 10_000, config, async () => "released");
+		await flushDetachedTasks();
+
+		expect(calls).toBe(3);
 	});
 });
 

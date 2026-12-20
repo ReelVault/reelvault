@@ -21,12 +21,12 @@ import type {
 import { resolveSeekTimelineStart } from "@/modules/streaming/utils/seek-timeline.utils";
 import { PLAYLIST_FILE_NAME, parseSegmentName } from "@/modules/streaming/utils/segment-name.utils";
 import { cleanupIntervalMs, playlistTimeoutMs } from "@/modules/streaming/utils/stream-timings.utils";
-import { findUnusableAuthSessionIds } from "@/services/auth/sessions/session-validity.service";
+import { findAuthSessionValidity } from "@/services/auth/sessions/session-validity.service";
 import { detachCatching } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { isFiniteNumber } from "@/utils/types/type.utils";
-import { SessionReaper } from "./session-state/session.reaper";
+import { type AuthSessionSweepResult, SessionReaper } from "./session-state/session.reaper";
 import { type SessionContext, SessionStore } from "./session-state/session.store";
 import { SessionReservationTracker } from "./session-state/session-reservation.tracker";
 import { buildSessionDiagnostics, type StreamEnvironment, toProfileSessionView } from "./session-views.mapper";
@@ -472,25 +472,29 @@ class StreamingManager {
 	 * Ends every live playback session whose sign-in auth session has naturally
 	 * expired or disappeared, so a cast receiver does not outlive its sign-in
 	 * until the cast link expires. API-key streams carry no auth session id and
-	 * are not matched.
+	 * are not matched. Reports the earliest moment a remaining live auth session
+	 * can become unusable so the reaper paces its next sweep without ever
+	 * sweeping later than an expiry.
 	 */
-	async releaseExpiredAuthSessions(now: number = Date.now()): Promise<number> {
+	async releaseExpiredAuthSessions(now: number = Date.now()): Promise<AuthSessionSweepResult> {
 		const authSessionIds = new Set<string>();
 		for (const session of this.store.values()) {
 			if (session.state === "ending") continue;
 			const authSessionId = this.store.getContext(session.id)?.authSessionId;
 			if (authSessionId !== undefined) authSessionIds.add(authSessionId);
 		}
-		if (authSessionIds.size === 0) return 0;
+		if (authSessionIds.size === 0) return { released: 0, nextCheckAt: null };
 
-		const unusable = await findUnusableAuthSessionIds([...authSessionIds], new Date(now));
-		if (unusable.size === 0) return 0;
+		const { unusable, nextCheckAt } = await findAuthSessionValidity([...authSessionIds], new Date(now));
+		if (unusable.size === 0) return { released: 0, nextCheckAt };
 
-		return await this.releaseSessionsMatching((sessionId) => {
+		const released = await this.releaseSessionsMatching((sessionId) => {
 			const context = this.store.getContext(sessionId);
 
 			return context?.authSessionId !== undefined && unusable.has(context.authSessionId);
 		}, "auth-session-expired");
+
+		return { released, nextCheckAt };
 	}
 
 	/**

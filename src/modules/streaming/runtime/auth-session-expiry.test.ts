@@ -78,11 +78,45 @@ test("natural expiry of an auth session ends its playback stream while a live se
 	registerStream("playback-idle", "auth-idle");
 	registerStream("playback-api-key", undefined);
 
-	expect(await streamingManager.releaseExpiredAuthSessions(NOW.getTime())).toBe(2);
+	const sweep = await streamingManager.releaseExpiredAuthSessions(NOW.getTime());
 
+	expect(sweep.released).toBe(2);
+	// The still-live sign-in is the only tracked one; its stored expiry bounds the next check.
+	expect(sweep.nextCheckAt).toBe(new Date("2026-06-02T12:00:00.000Z").getTime());
 	expect(streamingManager.getSessionAccess("playback-expired")).toBeUndefined();
 	expect(streamingManager.getSessionAccess("playback-idle")).toBeUndefined();
 	expect(streamingManager.getTerminatedSession("playback-expired")?.reason).toBe("auth-session-expired");
 	expect(streamingManager.getSessionAccess("playback-live")).toEqual({ mediaFileId: "media-auth-expiry", profileId: "profile-1" });
 	expect(streamingManager.getSessionAccess("playback-api-key")).toEqual({ mediaFileId: "media-auth-expiry", profileId: "profile-1" });
+});
+
+test("the sweep reports the exact moment a stream's sign-in expires, and ends the stream at that tick", async () => {
+	await insertUsers(db.client(), [{ id: "user-1", name: "Viewer", email: "viewer@example.com", emailVerified: true }]);
+	await insertSessions(db.client(), [
+		{
+			id: "auth-short",
+			userId: "user-1",
+			token: "token-short",
+			createdAt: new Date("2026-06-01T11:00:00.000Z"),
+			updatedAt: new Date("2026-06-01T11:59:00.000Z"),
+			expiresAt: new Date("2026-06-01T12:00:10.000Z"),
+		},
+	]);
+	registerStream("playback-short", "auth-short");
+
+	const expiry = new Date("2026-06-01T12:00:10.000Z").getTime();
+	const before = await streamingManager.releaseExpiredAuthSessions(NOW.getTime());
+	expect(before.released).toBe(0);
+	expect(before.nextCheckAt).toBe(expiry);
+
+	// One millisecond before the tracked moment the sign-in is still valid.
+	const justBefore = await streamingManager.releaseExpiredAuthSessions(expiry - 1);
+	expect(justBefore.released).toBe(0);
+	expect(streamingManager.getSessionAccess("playback-short")).toEqual({ mediaFileId: "media-auth-expiry", profileId: "profile-1" });
+
+	// At the tracked moment it is over - the paced sweep never runs a minute past the expiry.
+	const atExpiry = await streamingManager.releaseExpiredAuthSessions(expiry);
+	expect(atExpiry.released).toBe(1);
+	expect(streamingManager.getSessionAccess("playback-short")).toBeUndefined();
+	expect(streamingManager.getTerminatedSession("playback-short")?.reason).toBe("auth-session-expired");
 });

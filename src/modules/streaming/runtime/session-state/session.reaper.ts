@@ -16,6 +16,14 @@ import { isNullish } from "@/utils/types/type.utils";
 import { RESERVATION_DEADLINE_MS, type SessionStore } from "./session.store";
 import type { SessionReservationTracker } from "./session-reservation.tracker";
 
+/** What one auth-session expiry sweep reported back for pacing the next one. */
+export interface AuthSessionSweepResult {
+	/** Playback sessions the sweep ended. */
+	released: number;
+	/** Earliest moment a remaining live auth session can become unusable; null when none is tracked (re-check next tick). */
+	nextCheckAt: number | null;
+}
+
 interface SessionReaperDeps {
 	store: SessionStore;
 	reservations: SessionReservationTracker;
@@ -27,7 +35,7 @@ interface SessionReaperDeps {
 	fullProbeRetrySessions?: Set<string> | undefined;
 	implicitSeek: { invalidate(id: string): void };
 	/** Sweeps streams whose sign-in auth session expired; absent in unit tests without a session store. */
-	releaseExpiredAuthSessions?: ((now: number) => Promise<unknown>) | undefined;
+	releaseExpiredAuthSessions?: ((now: number) => Promise<AuthSessionSweepResult>) | undefined;
 }
 
 /** Best-effort cleanup step: a failure here must not stop the other cleanup steps. */
@@ -51,8 +59,11 @@ export class SessionReaper {
 	private readonly implicitSeek: { invalidate(id: string): void };
 	private readonly softwareFallbackSessions: Set<string>;
 	private readonly fullProbeRetrySessions: Set<string>;
-	private readonly releaseExpiredAuthSessions: (now: number) => Promise<unknown>;
+	private readonly releaseExpiredAuthSessions: (now: number) => Promise<AuthSessionSweepResult>;
 	private lastTerminationAt = 0;
+	/** When the auth-session sweep last ran (or was dispatched), and when its tracked expiry makes it due again. */
+	private lastAuthSweepAt = 0;
+	private nextAuthSweepAt = 0;
 
 	constructor(deps: SessionReaperDeps) {
 		this.store = deps.store;
@@ -64,7 +75,7 @@ export class SessionReaper {
 		this.softwareFallbackSessions = deps.softwareFallbackSessions;
 		this.fullProbeRetrySessions = deps.fullProbeRetrySessions ?? new Set<string>();
 		this.implicitSeek = deps.implicitSeek;
-		this.releaseExpiredAuthSessions = deps.releaseExpiredAuthSessions ?? (() => Promise.resolve(0));
+		this.releaseExpiredAuthSessions = deps.releaseExpiredAuthSessions ?? (() => Promise.resolve({ released: 0, nextCheckAt: null }));
 	}
 
 	/**
@@ -136,15 +147,7 @@ export class SessionReaper {
 				);
 			}
 
-			detach(
-				(async () => {
-					try {
-						await this.releaseExpiredAuthSessions(now);
-					} catch (error) {
-						this.logger.error("Auth session expiry sweep failed", error);
-					}
-				})(),
-			);
+			this.sweepAuthSessions(now);
 
 			// A `creating` session past the deadline with no process is stuck. Do NOT
 			// also require `reservations.isPending(id)`: a start failure releases the
@@ -188,6 +191,34 @@ export class SessionReaper {
 		// The terminated map only shrinks: sweep it once a minute at most, not
 		// every tick of the inactivity timer.
 		if (now - this.lastTerminationAt >= MINUTE) this.store.cleanupTerminatedSessions(5 * MINUTE);
+	}
+
+	/**
+	 * Paces the auth-session expiry sweep: at most once a minute, plus immediately
+	 * on the first tick at/after the earliest expiry the last sweep reported. The
+	 * sweep only ends playback of a sign-in that is already unusable (validity is
+	 * decided by `isSessionActiveAt`, the same rule the session resolver enforces),
+	 * so pacing never extends a sign-in's validity: a tracked expiry is swept on
+	 * the same first tick as before, and externally shortened rows wait at most
+	 * the fallback minute.
+	 */
+	private sweepAuthSessions(now: number): void {
+		if (now < this.nextAuthSweepAt && now - this.lastAuthSweepAt < MINUTE) return;
+
+		this.lastAuthSweepAt = now;
+		detach(
+			(async () => {
+				try {
+					const { nextCheckAt } = await this.releaseExpiredAuthSessions(now);
+					// No tracked auth session means a cheap in-memory scan next tick, not a DB read.
+					this.nextAuthSweepAt = nextCheckAt ?? 0;
+				} catch (error) {
+					// An unknown state retries on the next tick instead of waiting out the fallback minute.
+					this.nextAuthSweepAt = 0;
+					this.logger.error("Auth session expiry sweep failed", error);
+				}
+			})(),
+		);
 	}
 
 	async finalizeRelease(
