@@ -222,7 +222,9 @@ class AppLogger implements Logger {
 		if (!logger.isLevelEnabled(level)) return;
 
 		const contextMeta = currentLogContextMeta();
-		const mergedMeta = contextMeta ? { ...contextMeta, ...meta } : meta;
+		// The context object is freshly built per record, so with no meta it is used as-is instead of copied.
+		let mergedMeta = contextMeta ?? meta;
+		if (contextMeta && meta) mergedMeta = { ...contextMeta, ...meta };
 		const safeMeta = mergedMeta ? sanitizeLogValue(mergedMeta) : undefined;
 
 		const hasKeys = hasEntry(safeMeta);
@@ -252,7 +254,8 @@ class AppLogger implements Logger {
 			}
 		}
 
-		const payload: Record<string, unknown> = { ...currentLogContextMeta() };
+		// The context object is freshly built per record, so it is the payload itself, not a copy.
+		const payload: Record<string, unknown> = currentLogContextMeta() ?? {};
 		if (metaObj) Object.assign(payload, sanitizeLogValue(metaObj));
 
 		if (errObj instanceof Error) {

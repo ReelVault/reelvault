@@ -25,6 +25,38 @@ describe("sanitizeLogValue", () => {
 	test.each(keyCases)("redacts a credential-shaped key but keeps an ordinary word readable", (input, expected) => {
 		expect(sanitizeLogValue(input)).toEqual(expected);
 	});
+
+	// Every spelling the segment matcher supports, including a sensitive word
+	// split across two segments ("p_in"): the prefilter must never reject one of
+	// these (a too-narrow prefilter leaks the value).
+	const sensitiveSpellings = [
+		"pin",
+		"PIN",
+		"pIn",
+		"profilePin",
+		"pin_hash",
+		"p_in",
+		"pi_n",
+		"passphrase",
+		"pass_phrase",
+		"credential",
+		"credentials",
+		"privateKey",
+		"private_key",
+		"signature",
+		"sig_nature",
+		"newPin",
+		"a.b.c.pin",
+		"x-pin-y",
+		// Unicode uppercase is a separator, and its lowercase can insert letters.
+		"piİn",
+		"pİin",
+		"PiİN",
+	];
+	test.each(sensitiveSpellings)("redacts the sensitive key %s in every supported spelling", (key) => {
+		expect(sanitizeLogValue({ [key]: "secret-value" })).toEqual({ [key]: "[REDACTED]" });
+		expect(sanitizeLogValue({ nested: [{ [key]: "secret-value" }] })).toEqual({ nested: [{ [key]: "[REDACTED]" }] });
+	});
 });
 
 test("no secret survives sanitization at any depth or container shape", () => {

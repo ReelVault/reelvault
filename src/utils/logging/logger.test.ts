@@ -413,19 +413,20 @@ test("a service log inside a request context carries requestId, userId and profi
 	try {
 		runWithLogContext({ requestId: "req-context-1" }, () => {
 			updateLogContextIdentity({ userId: "user-1", profileId: "profile-1" });
-			createLogger("Probe").info("context probe", { extra: 1 });
+			const probe = createLogger("Probe");
+			probe.info("context probe", { extra: 1 });
+			// No meta: the context is logged as-is, never dropped or copied.
+			probe.info("context probe without meta");
+			probe.error("context error probe");
 		});
 	} finally {
 		stdout.mockRestore();
 		setLogLevel(previousLevel);
 	}
 
-	const line = chunks
-		.join("")
-		.split("\n")
-		.find((candidate) => candidate.includes('"msg":"context probe"'));
-	expect(line).toBeDefined();
-	expect(JSON.parse(line ?? "{}")).toMatchObject({
+	const lines = chunks.join("").split("\n");
+	const record = (message: string) => JSON.parse(lines.find((candidate) => candidate.includes(`"msg":"${message}"`)) ?? "{}");
+	expect(record("context probe")).toMatchObject({
 		module: "Probe",
 		msg: "context probe",
 		requestId: "req-context-1",
@@ -433,6 +434,8 @@ test("a service log inside a request context carries requestId, userId and profi
 		profileId: "profile-1",
 		extra: 1,
 	});
+	expect(record("context probe without meta")).toMatchObject({ requestId: "req-context-1", userId: "user-1", profileId: "profile-1" });
+	expect(record("context error probe")).toMatchObject({ requestId: "req-context-1", userId: "user-1", profileId: "profile-1" });
 });
 
 test("sanitizeLogValue marks cycles when redacting", () => {

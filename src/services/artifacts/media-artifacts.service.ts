@@ -19,10 +19,11 @@ import { mapConcurrent } from "@/utils/async/promise.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { assertExists, DomainError } from "@/utils/errors/domain.errors";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
-import { boundedFileExists, deleteFile, getFileStats } from "@/utils/filesystem/file.utils";
+import { deleteFile, getFileStats } from "@/utils/filesystem/file.utils";
 import { resolveConfinedRealPath } from "@/utils/filesystem/path.utils";
 import { suppressWatcherPath } from "@/utils/filesystem/watcher-write-suppression.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
+import { getStorageHealthPort, storageUnavailableError } from "@/utils/storage/storage-health.ports";
 
 type MediaArtifactRow = InferTable<"mediaArtifacts">;
 
@@ -483,15 +484,20 @@ class MediaArtifactsService {
 		if (!artifact || artifact.mediaFileId !== mediaFileId) return null;
 
 		const artifactPath = this.storagePath(artifact.storageKey);
-		if (!(await boundedFileExists(artifactPath))) return null;
+		// A dead mount must not read as a missing artifact: the bounded stat below
+		// cannot tell the two apart, so a degraded root fails loudly first.
+		if (getStorageHealthPort()?.isRootDegraded(artifactPath)) throw storageUnavailableError(artifactPath);
+		// One bounded stat serves both the early not-found answer and the isFile check below.
+		const stats = await getFileStats(artifactPath);
+		if (!stats?.isFile()) return null;
 		let allowedRoots: readonly string[] = [serverConfig.paths.artifacts];
 		if (isSidecarStorageKey(artifact.storageKey)) {
 			allowedRoots = (await librariesRepository.findActiveLibraryPaths()).map((libraryPath) => libraryPath.path);
 		}
 		const confined = await resolveConfinedRealPath(artifactPath, allowedRoots);
 		if (confined.status !== "confined") return null;
-		const stats = await getFileStats(confined.path);
-		if (!stats?.isFile()) return null;
+		// A symlinked artifact resolves elsewhere; only then is a second stat needed.
+		if (confined.path !== artifactPath && !(await getFileStats(confined.path))?.isFile()) return null;
 
 		return { artifact: this.toPublicArtifact(artifact), file: file(confined.path) };
 	}

@@ -912,7 +912,7 @@ describe("mediaArtifactsService.findFile bounded probe", () => {
 		}
 	});
 
-	test("answers null when the existence probe times out", async () => {
+	test("serves a present artifact without a separate existence probe", async () => {
 		const mediaFileId = await seedMediaFile();
 		const written = await mediaArtifactsService.write("core", {
 			mediaFileId,
@@ -923,13 +923,59 @@ describe("mediaArtifactsService.findFile bounded probe", () => {
 		const row = await onlyArtifact();
 		const filePrototype: ReturnType<typeof Bun.file> = Object.getPrototypeOf(Bun.file(storedPath(row.storageKey)));
 		const existsSpy = spyOn(filePrototype, "exists");
-		existsSpy.mockImplementation(() => Promise.reject(new PromiseTimeoutError("exists timed out")));
+
+		try {
+			const found = await mediaArtifactsService.findFile(mediaFileId, written.id);
+			expect(found?.artifact.id).toBe(written.id);
+			expect(await found?.file.text()).toBe("WEBVTT\n");
+			// The bounded stat answers the not-found case too; an existence probe would stat the file a second time.
+			expect(existsSpy).not.toHaveBeenCalled();
+		} finally {
+			existsSpy.mockRestore();
+		}
+	});
+
+	test("answers null when the stat probe times out", async () => {
+		const mediaFileId = await seedMediaFile();
+		const written = await mediaArtifactsService.write("core", {
+			mediaFileId,
+			kind: "chapters",
+			contentType: "text/vtt",
+			content: bytes("WEBVTT\n"),
+		});
+		const row = await onlyArtifact();
+		const filePrototype: ReturnType<typeof Bun.file> = Object.getPrototypeOf(Bun.file(storedPath(row.storageKey)));
+		const statSpy = spyOn(filePrototype, "stat");
+		statSpy.mockImplementation(() => Promise.reject(new PromiseTimeoutError("stat timed out")));
 
 		try {
 			expect(await mediaArtifactsService.findFile(mediaFileId, written.id)).toBeNull();
 		} finally {
-			existsSpy.mockRestore();
+			statSpy.mockRestore();
 		}
+	});
+});
+
+describe("mediaArtifactsService.findFile non-file path", () => {
+	test("answers null when the artifact path is a directory", async () => {
+		const mediaFileId = await seedMediaFile();
+		const artifactId = "directory-artifact";
+		const storageKey = `${mediaFileId}/${artifactId}`;
+		await mkdir(storedPath(storageKey), { recursive: true });
+		await db
+			.client()
+			.insert(schema.mediaArtifacts)
+			.values({
+				id: artifactId,
+				stableKey: `seeded-${artifactId}`,
+				mediaFileId,
+				pluginId: "core",
+				kind: "chapters",
+				contentType: "text/vtt",
+				storageKey,
+			});
+
+		expect(await mediaArtifactsService.findFile(mediaFileId, artifactId)).toBeNull();
 	});
 });
 
@@ -964,6 +1010,42 @@ describe("mediaArtifactsService.findFile confinement", () => {
 			expect(await mediaArtifactsService.findFile(mediaFileId, artifactId)).toBeNull();
 		} finally {
 			await rm(secret, { force: true });
+		}
+	});
+
+	test("serves a symlinked artifact through its resolved path", async () => {
+		const mediaFileId = await seedMediaFile();
+		const artifactId = "inside-link-artifact";
+		const storageKey = `${mediaFileId}/${artifactId}`;
+		const targetPath = join(dirname(storedPath(storageKey)), "target.webp");
+		await mkdir(dirname(storedPath(storageKey)), { recursive: true });
+		await writeFile(targetPath, "WEBVTT\n");
+		try {
+			await symlink(targetPath, storedPath(storageKey));
+		} catch {
+			await rm(targetPath, { force: true });
+			return;
+		}
+		await db
+			.client()
+			.insert(schema.mediaArtifacts)
+			.values({
+				id: artifactId,
+				stableKey: `seeded-${artifactId}`,
+				mediaFileId,
+				pluginId: "core",
+				kind: "chapters",
+				contentType: "text/vtt",
+				storageKey,
+			});
+
+		try {
+			const found = await mediaArtifactsService.findFile(mediaFileId, artifactId);
+			if (!found) throw new Error("Expected the symlinked artifact to be served");
+			expect(found.artifact.id).toBe(artifactId);
+			expect(await found.file.text()).toBe("WEBVTT\n");
+		} finally {
+			await rm(targetPath, { force: true });
 		}
 	});
 
