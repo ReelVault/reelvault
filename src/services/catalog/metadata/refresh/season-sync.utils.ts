@@ -2,6 +2,7 @@ import type { ProviderEpisodeResult, ProviderSeasonResult } from "@reelvault/sdk
 import { episodesRepository } from "@/repositories/catalog/episodes.repository";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { seasonsRepository } from "@/repositories/catalog/seasons.repository";
+import type { ImageOwnerRef } from "@/repositories/images/images.types";
 import { firstWinsByNumber } from "@/services/catalog/catalog.utils";
 import { groupBy } from "@/utils/array/array.utils";
 import { errorMessage } from "@/utils/errors/domain.errors";
@@ -9,9 +10,18 @@ import { createLogger } from "@/utils/logging/logger.utils";
 
 const logger = createLogger("SeasonSync");
 
+/** The owner row travels with the task so the image step does not re-read what the sync just loaded. */
 export type SeasonImageTask =
-	| { kind: "season"; metadataId: string; seasonId: string; seasonNumber: string; urls: string }
-	| { kind: "episode"; metadataId: string; episodeId: string; seasonNumber: string; episodeNumber: string; urls: string };
+	| { kind: "season"; metadataId: string; seasonId: string; seasonNumber: string; urls: string; owner: ImageOwnerRef }
+	| {
+			kind: "episode";
+			metadataId: string;
+			episodeId: string;
+			seasonNumber: string;
+			episodeNumber: string;
+			urls: string;
+			owner: ImageOwnerRef;
+	  };
 
 type SeasonRow = Awaited<ReturnType<typeof seasonsRepository.findByMetadataId>>[number];
 type EpisodeRow = Awaited<ReturnType<typeof episodesRepository.findBySeasonIds>>[number];
@@ -35,6 +45,7 @@ function collectSeasonImageTasks(
 				seasonId: existingSeason.id,
 				seasonNumber: String(existingSeason.seasonNumber),
 				urls: seasonInfo.posterPath,
+				owner: { stableKey: existingSeason.stableKey, imageId: existingSeason.imageId },
 			});
 		}
 	}
@@ -123,6 +134,7 @@ function processExistingEpisode(
 			seasonNumber: String(existingSeason.seasonNumber),
 			episodeNumber: String(existingEpisode.episodeNumber),
 			urls: episodeInfo.thumbnailPath,
+			owner: { stableKey: existingEpisode.stableKey, imageId: existingEpisode.imageId },
 		});
 	}
 

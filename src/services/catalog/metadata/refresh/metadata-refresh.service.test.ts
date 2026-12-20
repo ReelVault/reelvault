@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { MetadataCandidate } from "@reelvault/sdk/common";
 import { sleep } from "bun";
 import { type MetadataRefreshDependencies, MetadataRefreshService } from "@/services/catalog/metadata/refresh/metadata-refresh.service";
+import type { SeasonImageTask } from "@/services/catalog/metadata/refresh/season-sync.utils";
 import type { ImageProcessingData } from "@/workers/definitions/images/image-processing.worker";
 
 function createDependencies(): MetadataRefreshDependencies {
@@ -22,16 +23,13 @@ function createDependencies(): MetadataRefreshDependencies {
 	};
 }
 
-type TvImageTask =
-	| { kind: "season"; metadataId: string; seasonId: string; seasonNumber: string; urls: string }
-	| { kind: "episode"; metadataId: string; episodeId: string; seasonNumber: string; episodeNumber: string; urls: string };
-
 const seasonTask = (index: number) => ({
 	kind: "season" as const,
 	metadataId: "tv-1",
 	seasonId: `s-${index}`,
 	seasonNumber: String(index),
 	urls: `/s${index}.jpg`,
+	owner: { stableKey: `season-stable-${index}`, imageId: null },
 });
 const episodeTask = (index: number) => ({
 	kind: "episode" as const,
@@ -40,9 +38,10 @@ const episodeTask = (index: number) => ({
 	seasonNumber: "1",
 	episodeNumber: String(index),
 	urls: `/e${index}.jpg`,
+	owner: { stableKey: `episode-stable-${index}`, imageId: null },
 });
 
-async function refreshTv(tasks: TvImageTask[]) {
+async function refreshTv(tasks: SeasonImageTask[]) {
 	const batches: Array<{ entries: ImageProcessingData[]; options: { operationId?: string | undefined } | undefined }> = [];
 	const singles: unknown[] = [];
 	const dependencies = createDependencies();
@@ -225,8 +224,23 @@ describe("metadata refresh service: provider order and image enqueue", () => {
 		});
 		dependencies.syncCredits = async () => [{ personId: "person-1", url: "/actor.jpg" }];
 		dependencies.syncSeasonsAndEpisodes = async () => [
-			{ kind: "season", metadataId: "tv-1", seasonId: "s-1", seasonNumber: "1", urls: "/season1.jpg" },
-			{ kind: "episode", metadataId: "tv-1", episodeId: "ep-1", seasonNumber: "1", episodeNumber: "1", urls: "/ep1.jpg" },
+			{
+				kind: "season",
+				metadataId: "tv-1",
+				seasonId: "s-1",
+				seasonNumber: "1",
+				urls: "/season1.jpg",
+				owner: { stableKey: "season-stable-1", imageId: null },
+			},
+			{
+				kind: "episode",
+				metadataId: "tv-1",
+				episodeId: "ep-1",
+				seasonNumber: "1",
+				episodeNumber: "1",
+				urls: "/ep1.jpg",
+				owner: { stableKey: "episode-stable-1", imageId: null },
+			},
 		];
 		dependencies.enqueueImages = (data, options) => {
 			enqueued.push({ data, options });

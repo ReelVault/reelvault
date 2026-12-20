@@ -266,6 +266,7 @@ async function syncSeasonEpisodeImages({
 						imagesUrl: img.urls,
 						force: isForce,
 						artworkPolicy,
+						owner: img.owner,
 					},
 					signal,
 				);
@@ -280,6 +281,7 @@ async function syncSeasonEpisodeImages({
 						imagesUrl: img.urls,
 						force: isForce,
 						artworkPolicy,
+						owner: img.owner,
 					},
 					signal,
 				);

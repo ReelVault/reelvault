@@ -248,14 +248,22 @@ function createService(config: ServiceConfig = {}) {
 		mediaPathLookups: [] as string[],
 		adoptions: [] as string[],
 		manifests: [] as Array<{ owner: string; imageType: string; stableKey: string }>,
+		ownerKeyReads: [] as string[],
+		seasonOwners: [] as Array<{ stableKey: string; imageId: string | null } | undefined>,
+		episodeOwners: [] as Array<{ stableKey: string; imageId: string | null } | undefined>,
 		maxConcurrentEncodes: 0,
 	};
 	const runEncode = createEncodeStage(config.encodeCap ?? 2, spies);
 	const service = new ImageProcessingService({
-		getMetadataTarget: (metadataId, type) => {
-			spies.targetsFetched.push(`metadata:${metadataId}:${type}`);
+		getMetadataTarget: (metadataId, type, ownerStableKey) => {
+			spies.targetsFetched.push(`metadata:${metadataId}:${type}:${ownerStableKey ?? "unresolved"}`);
 
 			return Promise.resolve({ ownerStableKey: `meta:${metadataId}`, currentLocalPath: config.currentLocalPath });
+		},
+		findMetadataOwnerKey: (metadataId) => {
+			spies.ownerKeyReads.push(metadataId);
+
+			return Promise.resolve(`meta:${metadataId}`);
 		},
 		replaceMetadataImage: async (metadataId, type, image) => {
 			await config.onReplace?.(image);
@@ -264,8 +272,9 @@ function createService(config: ServiceConfig = {}) {
 
 			spies.replaced.push({ owner: metadataId, stableKey: image.stableKey });
 		},
-		getSeasonTarget: (metadataId, seasonId) => {
+		getSeasonTarget: (metadataId, seasonId, owner) => {
 			spies.targetsFetched.push(`season:${seasonId}`);
+			spies.seasonOwners.push(owner);
 
 			return Promise.resolve({ ownerStableKey: `season:${metadataId}:${seasonId}`, currentLocalPath: config.currentLocalPath });
 		},
@@ -274,8 +283,9 @@ function createService(config: ServiceConfig = {}) {
 
 			return Promise.resolve();
 		},
-		getEpisodeTarget: (metadataId, episodeId) => {
+		getEpisodeTarget: (metadataId, episodeId, owner) => {
 			spies.targetsFetched.push(`episode:${episodeId}`);
+			spies.episodeOwners.push(owner);
 
 			return Promise.resolve({ ownerStableKey: `episode:${metadataId}:${episodeId}`, currentLocalPath: config.currentLocalPath });
 		},
@@ -558,6 +568,58 @@ describe("ImageProcessingService processMetadata", () => {
 		]);
 		expect(spies.downloads).toEqual([]);
 		expect(spies.replaced).toEqual([{ owner: "s1", stableKey: PERSISTED.stableKey }]);
+	});
+});
+
+describe("ImageProcessingService owner batching", () => {
+	test("processMetadata reads the owner row once for a poster, backdrop and logo batch", async () => {
+		const { service, spies } = createService();
+
+		await service.processMetadata("m1", [
+			{ type: "poster", url: "https://x/poster.jpg" },
+			{ type: "backdrop", url: "https://x/backdrop.jpg" },
+			{ type: "logo", url: "https://x/logo.jpg" },
+		]);
+
+		expect(spies.ownerKeyReads).toEqual(["m1"]);
+		expect(spies.targetsFetched.toSorted()).toEqual([
+			"metadata:m1:backdrop:meta:m1",
+			"metadata:m1:logo:meta:m1",
+			"metadata:m1:poster:meta:m1",
+		]);
+	});
+
+	test("processMetadata reads no owner row when every image is skipped", async () => {
+		const { service, spies } = createService();
+
+		await service.processMetadata("m1", [{ type: "poster" }, { type: "backdrop" }]);
+
+		expect(spies.ownerKeyReads).toEqual([]);
+		expect(spies.targetsFetched).toEqual([]);
+	});
+
+	test("processSeason and processEpisode reuse the owner rows the sync already loaded", async () => {
+		const { service, spies } = createService();
+		const seasonOwner = { stableKey: "season-stable-1", imageId: "img-season-1" };
+		const episodeOwner = { stableKey: "episode-stable-1", imageId: "img-episode-1" };
+
+		await service.processSeason({
+			metadataId: "m1",
+			seasonId: "s1",
+			imagesUrl: "https://x/season.jpg",
+			owner: seasonOwner,
+			artworkPolicy: "download",
+		});
+		await service.processEpisode({
+			metadataId: "m1",
+			episodeId: "e1",
+			imagesUrl: "https://x/e1.jpg",
+			owner: episodeOwner,
+			artworkPolicy: "download",
+		});
+
+		expect(spies.seasonOwners).toEqual([seasonOwner]);
+		expect(spies.episodeOwners).toEqual([episodeOwner]);
 	});
 });
 

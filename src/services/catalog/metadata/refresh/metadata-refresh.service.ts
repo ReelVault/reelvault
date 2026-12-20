@@ -21,6 +21,7 @@ import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { isNotNullish } from "@/utils/types/type.utils";
 import type { ImageProcessingData } from "@/workers/definitions/images/image-processing.worker";
 import { metadataRefreshCoordinator } from "./metadata-refresh.coordinator";
+import type { SeasonImageTask } from "./season-sync.utils";
 
 export interface RefreshableMetadata {
 	id: string;
@@ -87,12 +88,7 @@ export interface MetadataRefreshDependencies {
 		metadata: ProviderMetadataResult,
 		providers: ReadonlyArray<{ name: string; externalId: string }>,
 		language?: string,
-	): Promise<
-		Array<
-			| { kind: "season"; metadataId: string; seasonId: string; seasonNumber: string; urls: string }
-			| { kind: "episode"; metadataId: string; episodeId: string; seasonNumber: string; episodeNumber: string; urls: string }
-		>
-	>;
+	): Promise<SeasonImageTask[]>;
 	syncMetadataRelations?(
 		metadataId: string,
 		providerName: string,
@@ -287,10 +283,15 @@ export class MetadataRefreshService {
 		const enqueueManyImages = this.dependencies.enqueueManyImages;
 		if (enqueueManyImages) {
 			if (tvTasks.length > 0) {
-				await enqueueManyImages(tvTasks, { operationId });
+				await enqueueManyImages(
+					tvTasks.map((task) => toWorkerImageData(task)),
+					{ operationId },
+				);
 			}
 		} else {
-			await mapConcurrent(tvTasks, systemResourcesService.getIoConcurrency(), (task) => enqueueImages(task, { operationId }));
+			await mapConcurrent(tvTasks, systemResourcesService.getIoConcurrency(), (task) =>
+				enqueueImages(toWorkerImageData(task), { operationId }),
+			);
 		}
 	}
 
@@ -413,4 +414,20 @@ function toRefreshedMetadataValues(metadata: ProviderMetadataResult, lockedSet: 
 	if (metadata.hasMissingTranslation !== undefined) values.hasMissingTranslation = metadata.hasMissingTranslation;
 
 	return values;
+}
+
+/** The worker payload of a sync task: its owner row only serves the in-process image step. */
+function toWorkerImageData(task: SeasonImageTask): ImageProcessingData {
+	if (task.kind === "season") {
+		return { kind: task.kind, metadataId: task.metadataId, seasonId: task.seasonId, seasonNumber: task.seasonNumber, urls: task.urls };
+	}
+
+	return {
+		kind: task.kind,
+		metadataId: task.metadataId,
+		episodeId: task.episodeId,
+		seasonNumber: task.seasonNumber,
+		episodeNumber: task.episodeNumber,
+		urls: task.urls,
+	};
 }

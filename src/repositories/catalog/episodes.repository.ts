@@ -291,28 +291,22 @@ const overrides = {
 	},
 
 	/**
-	 * Episodes belonging to any of the given seasons, projected to the
-	 * columns season sync reads: identity, season, number and the fields
-	 * it diffs against the provider payload. Sync is the only caller.
+	 * Episodes of the given seasons, projected to the columns season sync
+	 * reads: identity and its owner image, season, number and diffed fields.
+	 * Sync is the only caller.
 	 */
 	async findBySeasonIds(seasonIds: readonly string[]) {
-		return await mapChunked(
-			unique(seasonIds),
-			async (seasonIdChunk) =>
-				await databaseFactory
-					.getClient()
-					.select({
-						id: episodes.table.id,
-						seasonId: episodes.table.seasonId,
-						episodeNumber: episodes.table.episodeNumber,
-						absoluteNumber: episodes.table.absoluteNumber,
-						title: episodes.table.title,
-						overview: episodes.table.overview,
-						airDate: episodes.table.airDate,
-					})
-					.from(episodes.table)
-					.where(inArray(episodes.table.seasonId, seasonIdChunk)),
-		);
+		return await mapChunked(unique(seasonIds), async (seasonIdChunk) => {
+			// Shorthand keeps the projection explicit without one line per column; the
+			// owner key and image travel with the sync task so the image step never re-reads them.
+			const { id, stableKey, imageId, seasonId, episodeNumber, absoluteNumber, title, overview, airDate } = episodes.table;
+
+			return await databaseFactory
+				.getClient()
+				.select({ id, stableKey, imageId, seasonId, episodeNumber, absoluteNumber, title, overview, airDate })
+				.from(episodes.table)
+				.where(inArray(episodes.table.seasonId, seasonIdChunk));
+		});
 	},
 
 	/** An episode by its season and number. */

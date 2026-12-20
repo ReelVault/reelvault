@@ -77,9 +77,11 @@ test("findBySeasonIds answers only the columns season sync reads, for the reques
 		Object.keys(rows[0] ?? {})
 			.toSorted()
 			.join(","),
-	).toBe("absoluteNumber,airDate,episodeNumber,id,overview,seasonId,title");
+	).toBe("absoluteNumber,airDate,episodeNumber,id,imageId,overview,seasonId,stableKey,title");
 	expect(rows.find((row) => row.id === "episode-regular")).toEqual({
 		id: "episode-regular",
+		stableKey: "episode-regular",
+		imageId: null,
 		seasonId: "season-1",
 		episodeNumber: 1,
 		absoluteNumber: null,

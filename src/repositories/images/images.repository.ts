@@ -22,6 +22,7 @@ import { MemoryCache } from "@/utils/cache/memory.cache";
 import { assertExists, DomainError } from "@/utils/errors/domain.errors";
 import { normalizePath } from "@/utils/filesystem/path.utils";
 import { type CatalogImageType, LOCAL_IMAGE_URL_PREFIX } from "@/utils/images/image-storage.utils";
+import type { ImageOwnerRef } from "./images.types";
 
 /** A processed image file ready to be stored under its stable key. */
 export interface PersistedImageInput {
@@ -249,13 +250,20 @@ const overrides = {
 		});
 	},
 
-	async getMetadataTarget(metadataId: string, type: CatalogImageType): Promise<ImageOwnerTarget> {
-		const [metadata, currentLocalPath] = await Promise.all([
-			findMetadataForImage(metadataId),
+	/** The title's owner stable key alone; a batch reads it once and passes it to every `getMetadataTarget` call. */
+	async findMetadataOwnerKey(metadataId: string): Promise<string> {
+		return (await findMetadataForImage(metadataId)).stableKey;
+	},
+
+	async getMetadataTarget(metadataId: string, type: CatalogImageType, ownerStableKey?: string): Promise<ImageOwnerTarget> {
+		// A batch caller resolved the owner row once; only the per-type image path
+		// is still read here. Single-image callers pass no key and read it too.
+		const [owner, currentLocalPath] = await Promise.all([
+			ownerStableKey === undefined ? findMetadataForImage(metadataId) : { stableKey: ownerStableKey },
 			getImageRepository().findMetadataImagePath(metadataId, type),
 		]);
 
-		return { ownerStableKey: metadata.stableKey, currentLocalPath };
+		return { ownerStableKey: owner.stableKey, currentLocalPath };
 	},
 
 	async replaceMetadataImage(metadataId: string, type: CatalogImageType, image: PersistedImageInput) {
@@ -295,8 +303,8 @@ const overrides = {
 	},
 
 	/** Target of an owner row that points at one image (season, episode, person). */
-	async getSeasonTarget(metadataId: string, seasonId: string): Promise<ImageOwnerTarget> {
-		const season = await findSeasonOwnedBy(metadataId, seasonId);
+	async getSeasonTarget(metadataId: string, seasonId: string, owner?: ImageOwnerRef): Promise<ImageOwnerTarget> {
+		const season = owner ?? (await findSeasonOwnedBy(metadataId, seasonId));
 
 		return await ownerTarget(season.stableKey, season.imageId);
 	},
@@ -309,8 +317,8 @@ const overrides = {
 		);
 	},
 
-	async getEpisodeTarget(metadataId: string, episodeId: string): Promise<ImageOwnerTarget> {
-		const row = await findEpisodeOwnedBy(metadataId, episodeId);
+	async getEpisodeTarget(metadataId: string, episodeId: string, owner?: ImageOwnerRef): Promise<ImageOwnerTarget> {
+		const row = owner ?? (await findEpisodeOwnedBy(metadataId, episodeId));
 
 		return await ownerTarget(row.stableKey, row.imageId);
 	},

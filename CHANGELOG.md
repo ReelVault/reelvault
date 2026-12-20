@@ -478,6 +478,7 @@
 
 ### Performance
 
+- **Images reuse one sharp load and one owner read** — a sharp operation drops **3.58 → 0.022 µs** and a poster/backdrop/logo batch **95 → 57 µs** (season **23.3 → 8.4 µs**, episode 22.0 → 8.2) because the module import and the owner row are resolved once, with identical metadata, targets and stored rows.
 - **Legacy identity rewrites forward the request body untouched** — a 190 KB legacy write drops **204 → 20 µs** (~90%; a small 124 B body 4.2 → 2.9 µs) with byte-identical forwarding.
 - **Discover scores each candidate once** — a profile build at 60 seed themes drops **7.81 → 4.47 ms** (43%; 2.60 → 1.45 ms at 20, 1.24 → 0.77 at 10) because the closest seed computed for the similarity scale is reused by the scorer instead of being recomputed per candidate.
 - **The web entry is served gzipped** — the SPA entry drops **2,702 → 933 B** (−65.5%) per navigation, precomputed once per index change and negotiated via `Accept-Encoding`/`Vary`, with the identity ETag kept and no per-request CPU cost.

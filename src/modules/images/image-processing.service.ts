@@ -1,6 +1,7 @@
 import { isAbsolute } from "node:path";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { type ImageOwnerTarget, imageRepository, type PersistedImageInput } from "@/repositories/images/images.repository";
+import type { ImageOwnerRef } from "@/repositories/images/images.types";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { findAdoptableImage } from "@/services/images/image-adoption.service";
 import { ImageManifestBatch, recordImageManifest, removeImageManifestEntry } from "@/services/images/image-manifest.utils";
@@ -36,11 +37,12 @@ interface OwnerImageBatch {
 }
 
 interface ServiceDependencies {
-	getMetadataTarget: (metadataId: string, type: CatalogImageType) => Promise<ImageOwnerTarget>;
+	getMetadataTarget: (metadataId: string, type: CatalogImageType, ownerStableKey?: string) => Promise<ImageOwnerTarget>;
+	findMetadataOwnerKey: (metadataId: string) => Promise<string>;
 	replaceMetadataImage: (metadataId: string, type: CatalogImageType, image: PersistedImageInput) => Promise<void>;
-	getSeasonTarget: (metadataId: string, seasonId: string) => Promise<ImageOwnerTarget>;
+	getSeasonTarget: (metadataId: string, seasonId: string, owner?: ImageOwnerRef) => Promise<ImageOwnerTarget>;
 	replaceSeasonImage: (metadataId: string, seasonId: string, image: PersistedImageInput) => Promise<void>;
-	getEpisodeTarget: (metadataId: string, episodeId: string) => Promise<ImageOwnerTarget>;
+	getEpisodeTarget: (metadataId: string, episodeId: string, owner?: ImageOwnerRef) => Promise<ImageOwnerTarget>;
 	replaceEpisodeImage: (metadataId: string, episodeId: string, image: PersistedImageInput) => Promise<void>;
 	getPersonTarget: (personId: string) => Promise<ImageOwnerTarget>;
 	replacePersonImage: (personId: string, image: PersistedImageInput) => Promise<void>;
@@ -65,11 +67,12 @@ interface ServiceDependencies {
 type PersistedOwnerImage = PersistedImageInput & { readonly created?: boolean };
 
 const defaultDependencies: ServiceDependencies = {
-	getMetadataTarget: (metadataId, type) => imageRepository.getMetadataTarget(metadataId, type),
+	getMetadataTarget: (metadataId, type, ownerStableKey) => imageRepository.getMetadataTarget(metadataId, type, ownerStableKey),
+	findMetadataOwnerKey: (metadataId) => imageRepository.findMetadataOwnerKey(metadataId),
 	replaceMetadataImage: (metadataId, type, image) => imageRepository.replaceMetadataImage(metadataId, type, image),
-	getSeasonTarget: (metadataId, seasonId) => imageRepository.getSeasonTarget(metadataId, seasonId),
+	getSeasonTarget: (metadataId, seasonId, owner) => imageRepository.getSeasonTarget(metadataId, seasonId, owner),
 	replaceSeasonImage: (metadataId, seasonId, image) => imageRepository.replaceSeasonImage(metadataId, seasonId, image),
-	getEpisodeTarget: (metadataId, episodeId) => imageRepository.getEpisodeTarget(metadataId, episodeId),
+	getEpisodeTarget: (metadataId, episodeId, owner) => imageRepository.getEpisodeTarget(metadataId, episodeId, owner),
 	replaceEpisodeImage: (metadataId, episodeId, image) => imageRepository.replaceEpisodeImage(metadataId, episodeId, image),
 	getPersonTarget: (personId) => imageRepository.getPersonTarget(personId),
 	replacePersonImage: (personId, image) => imageRepository.replacePersonImage(personId, image),
@@ -119,6 +122,11 @@ export class ImageProcessingService {
 				// already-persisted artwork in place; nothing is deleted.
 				const policy = await this.resolveArtworkPolicyForMetadata(metadataId);
 				const batch: OwnerImageBatch = { manifest: new ImageManifestBatch(), replaces: [] };
+				// One owner row per batch: poster, backdrop and logo share it, and the
+				// first task that needs it reads it for the rest. Lazy, so a batch
+				// that skips every image reads nothing.
+				let ownerKey: Promise<string> | undefined;
+				const metadataOwnerKey = () => (ownerKey ??= this.dependencies.findMetadataOwnerKey(metadataId));
 				try {
 					await mapConcurrent(
 						images,
@@ -140,7 +148,10 @@ export class ImageProcessingService {
 									imageType: image.type,
 									signal,
 									batch,
-									fetchTarget: () => this.dependencies.getMetadataTarget(metadataId, image.type),
+									fetchTarget: async () => {
+										const ownerStableKey = await metadataOwnerKey();
+										return await this.dependencies.getMetadataTarget(metadataId, image.type, ownerStableKey);
+									},
 									replace: (persisted) => this.dependencies.replaceMetadataImage(metadataId, image.type, persisted),
 								});
 							} catch (error) {
@@ -270,6 +281,8 @@ export class ImageProcessingService {
 			imagesUrl: string;
 			force?: boolean | undefined;
 			artworkPolicy?: ArtworkPolicy | undefined;
+			/** The season row the caller already loaded; without it the target re-reads it. */
+			owner?: ImageOwnerRef | undefined;
 		},
 		signal?: AbortSignal,
 	) {
@@ -288,7 +301,7 @@ export class ImageProcessingService {
 					variant: "poster",
 					imageType: "poster",
 					signal,
-					fetchTarget: () => this.dependencies.getSeasonTarget(input.metadataId, input.seasonId),
+					fetchTarget: () => this.dependencies.getSeasonTarget(input.metadataId, input.seasonId, input.owner),
 					replace: (persisted) => this.dependencies.replaceSeasonImage(input.metadataId, input.seasonId, persisted),
 				});
 			},
@@ -303,6 +316,8 @@ export class ImageProcessingService {
 			imagesUrl: string;
 			force?: boolean | undefined;
 			artworkPolicy?: ArtworkPolicy | undefined;
+			/** The episode row the caller already loaded; without it the target re-reads it. */
+			owner?: ImageOwnerRef | undefined;
 		},
 		signal?: AbortSignal,
 	) {
@@ -321,7 +336,7 @@ export class ImageProcessingService {
 					variant: "backdrop",
 					imageType: "poster",
 					signal,
-					fetchTarget: () => this.dependencies.getEpisodeTarget(input.metadataId, input.episodeId),
+					fetchTarget: () => this.dependencies.getEpisodeTarget(input.metadataId, input.episodeId, input.owner),
 					replace: (persisted) => this.dependencies.replaceEpisodeImage(input.metadataId, input.episodeId, persisted),
 				});
 			},

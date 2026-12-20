@@ -70,7 +70,16 @@ describe("syncSeasonsAndEpisodes seasons", () => {
 		const rows = await storedSeasons();
 		expect(rows.find((row) => row.id === changedId)).toMatchObject({ name: "Season 1", overview: "new overview" });
 		expect(rows.find((row) => row.id === untouchedId)).toMatchObject({ name: "Season 2", overview: "kept" });
-		expect(tasks).toEqual([{ kind: "season", metadataId, seasonId: changedId, seasonNumber: "1", urls: "/posters/s1.jpg" }]);
+		expect(tasks).toEqual([
+			{
+				kind: "season",
+				metadataId,
+				seasonId: changedId,
+				seasonNumber: "1",
+				urls: "/posters/s1.jpg",
+				owner: { stableKey: "season-1", imageId: null },
+			},
+		]);
 	});
 
 	test("leaves a season whose fields are unchanged without a write", async () => {
@@ -100,7 +109,15 @@ describe("syncSeasonsAndEpisodes episodes", () => {
 		expect(rows.find((row) => row.id === staleId)).toMatchObject({ title: "Episode 2" });
 		expect(rows.find((row) => row.id === sameId)?.updatedAt).toEqual(SEEDED_AT);
 		expect(tasks).toEqual([
-			{ kind: "episode", metadataId, episodeId: staleId, seasonNumber: "1", episodeNumber: "2", urls: "/thumbs/e2.jpg" },
+			{
+				kind: "episode",
+				metadataId,
+				episodeId: staleId,
+				seasonNumber: "1",
+				episodeNumber: "2",
+				urls: "/thumbs/e2.jpg",
+				owner: { stableKey: `episode-${seasonId}-2`, imageId: null },
+			},
 		]);
 	});
 
@@ -118,7 +135,17 @@ describe("syncSeasonsAndEpisodes episodes", () => {
 
 		expect(fetched).toEqual([1]);
 		expect(await storedEpisodes()).toEqual([expect.objectContaining({ id: episodeId, title: "Episode 1" })]);
-		expect(tasks).toEqual([{ kind: "episode", metadataId, episodeId, seasonNumber: "1", episodeNumber: "1", urls: "/thumbs/e1.jpg" }]);
+		expect(tasks).toEqual([
+			{
+				kind: "episode",
+				metadataId,
+				episodeId,
+				seasonNumber: "1",
+				episodeNumber: "1",
+				urls: "/thumbs/e1.jpg",
+				owner: { stableKey: `episode-${seasonId}-1`, imageId: null },
+			},
+		]);
 	});
 
 	test("a failing episode fetch leaves its season as it is and the other seasons still sync", async () => {
@@ -157,7 +184,15 @@ describe("syncSeasonsAndEpisodes episode fields and payload seasons", () => {
 		expect(absent?.updatedAt).toEqual(SEEDED_AT);
 		expect(rows.find((row) => row.id === presentEpisodeId)?.title).toBe("Episode 1");
 		expect(tasks).toEqual([
-			{ kind: "episode", metadataId, episodeId: presentEpisodeId, seasonNumber: "1", episodeNumber: "1", urls: "/thumbs/e1.jpg" },
+			{
+				kind: "episode",
+				metadataId,
+				episodeId: presentEpisodeId,
+				seasonNumber: "1",
+				episodeNumber: "1",
+				urls: "/thumbs/e1.jpg",
+				owner: { stableKey: `episode-${presentSeasonId}-1`, imageId: null },
+			},
 		]);
 	});
 

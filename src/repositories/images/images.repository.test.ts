@@ -363,6 +363,73 @@ describe("imageRepository replacement write cost", () => {
 	});
 });
 
+describe("imageRepository owner targets", () => {
+	test("a season target with the owner row in hand skips the season re-read", async () => {
+		await insertTitle("m-owner");
+		await db
+			.client()
+			.insert(schema.images)
+			.values({ id: "img-season-owner", stableKey: "img-season-owner", localPath: "/images/season-owner.webp", contentType: "image/webp" });
+		await db.client().insert(schema.seasons).values({
+			id: "season-owner",
+			stableKey: "season-owner-stable",
+			metadataId: "m-owner",
+			seasonNumber: 1,
+			name: "Season 1",
+			overview: "",
+			imageId: "img-season-owner",
+		});
+		const owner = { stableKey: "season-owner-stable", imageId: "img-season-owner" };
+
+		db.resetStatementCount();
+		const threaded = await imageRepository.getSeasonTarget("m-owner", "season-owner", owner);
+		expect(db.statementCount()).toBe(1);
+
+		db.resetStatementCount();
+		const reread = await imageRepository.getSeasonTarget("m-owner", "season-owner");
+		expect(db.statementCount()).toBe(2);
+
+		expect(threaded).toEqual(reread);
+	});
+
+	test("an episode target with the owner row in hand skips the episode join", async () => {
+		await insertTitle("m-owner");
+		await db.client().insert(schema.images).values({
+			id: "img-episode-owner",
+			stableKey: "img-episode-owner",
+			localPath: "/images/episode-owner.webp",
+			contentType: "image/webp",
+		});
+		await db.client().insert(schema.seasons).values({
+			id: "season-owner",
+			stableKey: "season-owner-stable",
+			metadataId: "m-owner",
+			seasonNumber: 1,
+			name: "Season 1",
+			overview: "",
+		});
+		await db.client().insert(schema.episodes).values({
+			id: "episode-owner",
+			stableKey: "episode-owner-stable",
+			seasonId: "season-owner",
+			episodeNumber: 1,
+			title: "Episode 1",
+			imageId: "img-episode-owner",
+		});
+		const owner = { stableKey: "episode-owner-stable", imageId: "img-episode-owner" };
+
+		db.resetStatementCount();
+		const threaded = await imageRepository.getEpisodeTarget("m-owner", "episode-owner", owner);
+		expect(db.statementCount()).toBe(1);
+
+		db.resetStatementCount();
+		const reread = await imageRepository.getEpisodeTarget("m-owner", "episode-owner");
+		expect(db.statementCount()).toBe(2);
+
+		expect(threaded).toEqual(reread);
+	});
+});
+
 describe("imageRepository outdated sweep", () => {
 	async function insertImage(id: string, optimizationVersion: number | null): Promise<void> {
 		await db

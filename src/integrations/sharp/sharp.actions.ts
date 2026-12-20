@@ -8,22 +8,35 @@ import type { SharpImageOptions } from "./sharp.types";
 
 type SharpFactory = typeof import("sharp").default;
 
-let sharpInitialized = false;
+let sharpPromise: Promise<SharpFactory> | undefined;
 
 /** libvips (~30 MB RSS) loads on the first image operation, not at boot. */
-async function loadSharp(): Promise<SharpFactory> {
-	const { default: sharp } = await import("sharp");
-	if (sharpInitialized) return sharp;
+function loadSharp(): Promise<SharpFactory> {
+	// The promise is the once-guard: every later operation reuses the loaded
+	// module instead of paying the dynamic import again.
+	sharpPromise ??= initializeSharp();
 
-	sharpInitialized = true;
+	return sharpPromise;
+}
 
-	// Disable libvips operation/file cache to prevent memory ballooning during batch processing
-	sharp.cache(false);
-	// Limit internal libvips worker threads to 1 per operation to prevent glibc malloc arena fragmentation
-	sharp.concurrency(1);
-	sharp.simd(true);
+/** One-time import and libvips configuration, kept inside the memoized promise. */
+async function initializeSharp(): Promise<SharpFactory> {
+	try {
+		const { default: sharp } = await import("sharp");
 
-	return sharp;
+		// Disable libvips operation/file cache to prevent memory ballooning during batch processing
+		sharp.cache(false);
+		// Limit internal libvips worker threads to 1 per operation to prevent glibc malloc arena fragmentation
+		sharp.concurrency(1);
+		sharp.simd(true);
+
+		return sharp;
+	} catch (error) {
+		// A failed load is not cached for the process lifetime: concurrent callers
+		// shared this one attempt, and the next operation retries the import.
+		sharpPromise = undefined;
+		throw error;
+	}
 }
 
 const sharpSemaphore = createSemaphore(() => systemResourcesService.getSharpConcurrency());
