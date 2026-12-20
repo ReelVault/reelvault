@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { PluginUiManifest } from "@reelvault/sdk/plugin";
-import { filterDecorationsBySettings, filterRunningSeasonalEvents } from "./ui-manifest.utils";
+import { applySeasonalEventOverrides, filterDecorationsBySettings, filterRunningSeasonalEvents } from "./ui-manifest.utils";
 
 const manifest: PluginUiManifest = {
 	name: "Seasons",
@@ -43,5 +43,34 @@ describe("filterDecorationsBySettings", () => {
 		expect(assets({ snow: false })).toEqual(["./hat.svg"]);
 		expect(assets({})).toEqual(["./hat.svg"]);
 		expect(assets({ snow: true })).toEqual(["./hat.svg", "./flake.svg"]);
+	});
+});
+
+describe("applySeasonalEventOverrides", () => {
+	const overridable: PluginUiManifest = {
+		...manifest,
+		seasonalEventOverrideField: "eventOverride",
+		seasonalEvents: [
+			{ id: "christmas", name: "Christmas", from: "12-01", to: "12-26", decorations: [] },
+			{ id: "halloween", name: "Halloween", from: "10-01", to: "11-01", decorations: [] },
+		],
+	};
+
+	const runningIn = (config: Record<string, unknown>, year: number, month: number, day: number): string[] =>
+		(
+			filterRunningSeasonalEvents(applySeasonalEventOverrides(overridable, config), new Date(year, month - 1, day)).seasonalEvents ?? []
+		).map((event) => event.id);
+
+	test("offers only the chosen event every day while the override setting names it", () => {
+		expect(runningIn({ eventOverride: "halloween" }, 2026, 7, 15)).toEqual(["halloween"]);
+		expect(runningIn({ eventOverride: "halloween" }, 2026, 12, 20)).toEqual(["halloween"]);
+		expect(runningIn({ eventOverride: "christmas" }, 2026, 4, 15)).toEqual(["christmas"]);
+	});
+
+	test("follows the date ranges for auto and hides every event for none", () => {
+		expect(runningIn({ eventOverride: "auto" }, 2026, 10, 31)).toEqual(["halloween"]);
+		expect(runningIn({}, 2026, 10, 31)).toEqual(["halloween"]);
+		expect(runningIn({ eventOverride: "none" }, 2026, 10, 31)).toEqual([]);
+		expect(runningIn({ eventOverride: "missing" }, 2026, 10, 31)).toEqual([]);
 	});
 });

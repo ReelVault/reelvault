@@ -48,7 +48,7 @@ export function validatePluginUiManifest(value: unknown): asserts value is Plugi
 
 	if (value.searchProvider !== undefined) validateSearchProvider(value.searchProvider, pageIds);
 
-	validateSeasonalEventFields(value.seasonalEvents, value.seasonalEventFiles);
+	validateSeasonalEventFields(value.seasonalEvents, value.seasonalEventFiles, value.seasonalEventOverrideField);
 
 	// `entry` is the module defining custom elements; required only when a surface
 	// uses `tag` (schema-only plugins ship no bundle).

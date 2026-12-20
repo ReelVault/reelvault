@@ -84,8 +84,8 @@ export function assertUniqueEventIds(events: readonly PluginSeasonalEvent[]): vo
 	}
 }
 
-/** The manifest's own two event fields; the files themselves are validated once they are read. */
-export function validateSeasonalEventFields(events: unknown, files: unknown): void {
+/** The manifest's own event fields; the files themselves are validated once they are read. */
+export function validateSeasonalEventFields(events: unknown, files: unknown, overrideField: unknown): void {
 	if (events !== undefined) {
 		if (!Array.isArray(events)) throw fieldError("ui.seasonalEvents");
 
@@ -103,4 +103,6 @@ export function validateSeasonalEventFields(events: unknown, files: unknown): vo
 
 		for (const file of files) assertRelativeString(file, "ui.seasonalEventFiles[]");
 	}
+
+	if (overrideField !== undefined) assertUiId(overrideField, "ui.seasonalEventOverrideField");
 }

@@ -53,6 +53,26 @@ export function filterRunningSeasonalEvents(manifest: PluginUiManifest, today: D
 	});
 }
 
+/**
+ * A plugin can point `seasonalEventOverrideField` at a string config field: `auto` keeps each event's yearly range,
+ * `none` hides every event, and any other value offers only the event with that id every day, so an administrator
+ * can preview a look outside its dates.
+ */
+export function applySeasonalEventOverrides(manifest: PluginUiManifest, config: PluginConfig): PluginUiManifest {
+	if (!manifest.seasonalEvents || manifest.seasonalEventOverrideField === undefined) return manifest;
+
+	const override = config[manifest.seasonalEventOverrideField];
+	if (typeof override !== "string" || override === "auto") return manifest;
+	if (override === "none") return { ...manifest, seasonalEvents: [] };
+
+	return {
+		...manifest,
+		seasonalEvents: manifest.seasonalEvents
+			.filter((event) => event.id === override)
+			.map((event) => ({ ...event, from: "01-01", to: "12-31" })),
+	};
+}
+
 /** Drops decorations whose `setting` is not switched on in the plugin's parsed configuration. */
 export function filterDecorationsBySettings(manifest: PluginUiManifest, config: PluginConfig): PluginUiManifest {
 	if (!manifest.seasonalEvents) return manifest;

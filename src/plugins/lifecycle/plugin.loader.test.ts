@@ -177,6 +177,63 @@ export default {
 	});
 });
 
+describe("plugin loader seasonal event overrides", () => {
+	async function loadOverrideFixture(eventOverride: string): Promise<PluginRegistry> {
+		const pluginsDirectory = await mkdtemp(join(tmpdir(), "reelvault-plugins-"));
+		temporaryDirectories.push(pluginsDirectory);
+		const pluginDirectory = join(pluginsDirectory, "seasonal");
+		await mkdir(pluginDirectory, { recursive: true });
+		await write(
+			join(pluginDirectory, "plugin.json"),
+			JSON.stringify({
+				id: "org.reelvault.seasonal",
+				name: "Seasonal fixture",
+				version: "1.0.0",
+				entry: "./index.mjs",
+				capabilities: ["storage"],
+			}),
+		);
+		await write(join(pluginDirectory, "index.mjs"), "export default { async setup() {} };\n");
+		await write(
+			join(pluginDirectory, "ui.json"),
+			JSON.stringify({
+				name: "Seasonal fixture",
+				version: "1.0.0",
+				seasonalEventOverrideField: "eventOverride",
+				seasonalEvents: [
+					{ id: "christmas", name: "Christmas", from: "12-01", to: "12-26", decorations: [] },
+					{ id: "halloween", name: "Halloween", from: "10-01", to: "11-01", decorations: [] },
+				],
+			}),
+		);
+
+		const registry = new PluginRegistry();
+		const config: Pick<PluginConfig, "load"> = { load: async () => ({ eventOverride }) };
+		const loader = new PluginLoader(config as PluginConfig, registry, pluginsDirectory);
+		await loader.load("seasonal");
+
+		return registry;
+	}
+
+	test("offers only the chosen event all year while the override setting names one", async () => {
+		const registry = await loadOverrideFixture("halloween");
+		const manifest = registry.getUiManifestsForRole(false, undefined, new Date(2026, 11, 20))["org.reelvault.seasonal"];
+
+		expect((manifest?.seasonalEvents ?? []).map((event) => event.id)).toEqual(["halloween"]);
+	});
+
+	test("follows the dates for auto and hides every event for none", async () => {
+		const automatic = await loadOverrideFixture("auto");
+		const none = await loadOverrideFixture("none");
+		const today = new Date(2026, 11, 20);
+
+		expect(
+			(automatic.getUiManifestsForRole(false, undefined, today)["org.reelvault.seasonal"]?.seasonalEvents ?? []).map((event) => event.id),
+		).toEqual(["christmas"]);
+		expect(none.getUiManifestsForRole(false, undefined, today)["org.reelvault.seasonal"]?.seasonalEvents).toEqual([]);
+	});
+});
+
 describe("plugin loader auth providers", () => {
 	test("unloading a plugin removes its registered auth providers", async () => {
 		const pluginsDirectory = await mkdtemp(join(tmpdir(), "reelvault-plugins-"));

@@ -46,7 +46,7 @@ import { planPluginLoads } from "./plugin-loader.graph";
 import { buildPluginRuntime, isReelVaultPlugin, type LoadedPluginManifest, toLifecycleError } from "./plugin-loader.utils";
 import { clearPluginRuntimes, materializePluginRuntime, pluginRuntimeRoot } from "./plugin-runtime.service";
 import { ensurePluginSdkShim } from "./plugin-sdk-alias.utils";
-import { filterDecorationsBySettings } from "./registry/ui-manifest.utils";
+import { applySeasonalEventOverrides, filterDecorationsBySettings } from "./registry/ui-manifest.utils";
 
 /** UI contributions are a small descriptor, not a place to stream a huge JSON document. */
 const MAX_UI_MANIFEST_BYTES = 256 * 1024;
@@ -374,9 +374,12 @@ export class PluginLoader {
 		// Lenient at load: a stored config that is empty, partial, or predates tightened bounds must not keep the
 		// plugin from starting on defaults; the strict parse stays on the save path (manager/config.service.ts).
 		const config = validatePluginConfig(rawConfig, configDefinition, { lenient: true });
-		// Saving the configuration reloads the plugin, so the gate is applied once, here.
+		// Saving the configuration reloads the plugin, so the gates are applied once, here.
 		const uiManifest = scope.getUiManifest();
-		if (uiManifest) scope.setUiManifest(filterDecorationsBySettings(uiManifest, config));
+		if (uiManifest) {
+			const gated = filterDecorationsBySettings(uiManifest, config);
+			scope.setUiManifest(applySeasonalEventOverrides(gated, config));
+		}
 
 		this.registry.markPhase(manifest.id, "setup");
 		const pluginLogger = createLogger(`Plugin:${manifest.id}`);

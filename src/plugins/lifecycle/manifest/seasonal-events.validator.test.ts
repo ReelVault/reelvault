@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { validateSeasonalEvent } from "./seasonal-events.validator";
+import { validateSeasonalEvent, validateSeasonalEventFields } from "./seasonal-events.validator";
 
 const image = { kind: "image", anchor: "logo", asset: "./assets/christmas/hat.svg", placement: "top-start", width: 40, height: 30 };
 const event = { id: "christmas", name: "Christmas", from: "12-01", to: "12-26", decorations: [image] };
@@ -27,5 +27,16 @@ describe("validateSeasonalEvent", () => {
 		expect(() => {
 			validateSeasonalEvent({ ...event, from: "1-12" }, "event");
 		}).toThrow(expect.objectContaining(rejected));
+	});
+
+	test("refuses an override field that is not a UI id", () => {
+		for (const [overrideField, code] of [
+			["", "plugin.ui.field_not_string"],
+			["event override", "plugin.ui.characters_unsupported"],
+		] as const) {
+			expect(() => {
+				validateSeasonalEventFields([], [], overrideField);
+			}).toThrow(expect.objectContaining({ category: "validation", code }));
+		}
 	});
 });
