@@ -230,7 +230,8 @@ export async function streamMultipartFileToPath(request: Request, destinationPat
 
 				totalBytes += value.length;
 				if (totalBytes > maxBodyBytes) throw tooLarge(maxBytes, totalBytes);
-				await parser.push(Buffer.from(value));
+				// A view, not a copy: the request-body stream hands over fresh chunks and never reuses their memory, so the parser may retain them.
+				await parser.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
 				if (parser.done) {
 					await cancelReader(reader);
 					break;
