@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import type { LogMeta } from "@reelvault/sdk/common";
 import { Elysia, status } from "elysia";
 import { currentLogContext, runWithLogContext } from "@/utils/logging/log-context.utils";
@@ -47,67 +47,13 @@ describe("request id correlation", () => {
 	});
 });
 
-describe("access log record", () => {
-	const accessRecords: LogMeta[] = [];
+describe("failure log fallback", () => {
 	const initialLevel = currentLogLevel();
-	mockModuleWithRealExports("@/utils/logging/logger.utils", {
-		logAccessRecord: (_message: string, meta: LogMeta) => {
-			accessRecords.push(meta);
-
-			return true;
-		},
-	});
 	afterAll(() => {
 		setLogLevel(initialLevel);
-		restoreModuleMocks();
 	});
 
-	test("carries only server-side fields, never request headers", async () => {
-		setLogLevel("info");
-		const app = new Elysia().use(requestLoggerMiddleware).get("/safe", () => "ok");
-
-		const response = await app.handle(
-			new Request("http://localhost/safe", { headers: { authorization: "Bearer top-secret", cookie: "session=top-secret" } }),
-		);
-
-		expect(response.status).toBe(200);
-		expect(accessRecords).toHaveLength(1);
-		const record = accessRecords[0] ?? {};
-		// The fast path skips the sanitizer, so its record is pinned to the fields that are safe by construction.
-		const allowedKeys = new Set(["requestId", "path", "method", "durationMs", "status", "code", "clientIp", "userId", "profileId"]);
-		expect(Object.keys(record).filter((key) => !allowedKeys.has(key))).toEqual([]);
-		expect(JSON.stringify(record)).not.toContain("top-secret");
-	});
-
-	test("redacts a cast link from the logged path", async () => {
-		setLogLevel("info");
-		const app = new Elysia().use(requestLoggerMiddleware).get("/playback-sessions/:sessionId/cast/:link", () => "ok");
-
-		const response = await app.handle(new Request("http://localhost/playback-sessions/session-1/cast/secret-link-value"));
-
-		expect(response.status).toBe(200);
-		const record = accessRecords.at(-1) ?? {};
-		expect(record.path).toBe("/playback-sessions/session-1/cast/:link");
-		expect(JSON.stringify(accessRecords)).not.toContain("secret-link-value");
-	});
-
-	test("skips successful health checks and metric scrapes but not lookalike paths", async () => {
-		setLogLevel("info");
-		const app = new Elysia()
-			.use(requestLoggerMiddleware)
-			.get("/v1/health/live", () => "ok")
-			.get("/metrics", () => "ok")
-			.get("/v1/healthz", () => "ok");
-		const before = accessRecords.length;
-
-		for (const path of ["/v1/health/live", "/metrics", "/v1/healthz"]) {
-			await app.handle(new Request(`http://localhost${path}`));
-		}
-
-		expect(accessRecords.slice(before).map((record) => record.path)).toEqual(["/v1/healthz"]);
-	});
-
-	test("logs a client failure with its status, code and request id", () => {
+	test("logs a client failure through the pino logger when the access fast path is unavailable", () => {
 		setLogLevel("info");
 		const chunks: string[] = [];
 		const stdout = spyOn(process.stdout, "write").mockImplementation((chunk: string | Uint8Array) => {
@@ -133,5 +79,94 @@ describe("access log record", () => {
 			status: 404,
 			code: "not_found",
 		});
+	});
+});
+
+describe("access log record", () => {
+	const accessRecords: Array<{ message: string; meta: LogMeta }> = [];
+	const initialLevel = currentLogLevel();
+	beforeAll(() => {
+		mockModuleWithRealExports("@/utils/logging/logger.utils", {
+			logAccessRecord: (message: string, meta: LogMeta) => {
+				accessRecords.push({ message, meta });
+
+				return true;
+			},
+		});
+	});
+	afterAll(() => {
+		setLogLevel(initialLevel);
+		restoreModuleMocks();
+	});
+
+	test("carries only server-side fields, never request headers", async () => {
+		setLogLevel("info");
+		const app = new Elysia().use(requestLoggerMiddleware).get("/safe", () => "ok");
+
+		const response = await app.handle(
+			new Request("http://localhost/safe", { headers: { authorization: "Bearer top-secret", cookie: "session=top-secret" } }),
+		);
+
+		expect(response.status).toBe(200);
+		expect(accessRecords).toHaveLength(1);
+		const record = accessRecords[0]?.meta ?? {};
+		// The fast path skips the sanitizer, so its record is pinned to the fields that are safe by construction.
+		const allowedKeys = new Set(["requestId", "path", "method", "durationMs", "status", "code", "clientIp", "userId", "profileId"]);
+		expect(Object.keys(record).filter((key) => !allowedKeys.has(key))).toEqual([]);
+		expect(JSON.stringify(record)).not.toContain("top-secret");
+	});
+
+	test("redacts a cast link from the logged path", async () => {
+		setLogLevel("info");
+		const app = new Elysia().use(requestLoggerMiddleware).get("/playback-sessions/:sessionId/cast/:link", () => "ok");
+
+		const response = await app.handle(new Request("http://localhost/playback-sessions/session-1/cast/secret-link-value"));
+
+		expect(response.status).toBe(200);
+		const record = accessRecords.at(-1)?.meta ?? {};
+		expect(record.path).toBe("/playback-sessions/session-1/cast/:link");
+		expect(JSON.stringify(accessRecords)).not.toContain("secret-link-value");
+	});
+
+	test("skips successful health checks and metric scrapes but not lookalike paths", async () => {
+		setLogLevel("info");
+		const app = new Elysia()
+			.use(requestLoggerMiddleware)
+			.get("/v1/health", () => "ok")
+			.get("/v1/health/live", () => "ok")
+			.get("/metrics", () => "ok")
+			.get("/v1/healthz", () => "ok")
+			.get("/metricsfoo", () => "ok");
+		const before = accessRecords.length;
+
+		for (const path of ["/v1/health", "/v1/health/live", "/metrics", "/v1/healthz", "/metricsfoo"]) {
+			await app.handle(new Request(`http://localhost${path}`));
+		}
+
+		expect(accessRecords.slice(before).map((entry) => entry.meta.path)).toEqual(["/v1/healthz", "/metricsfoo"]);
+	});
+
+	test("a thrown 4xx keeps its code suffix on the access fast path", () => {
+		setLogLevel("info");
+		const context = { request: new Request("http://localhost/v1/missing"), set: {}, requestId: "req-fast-1", requestPath: "/v1/missing" };
+		const before = accessRecords.length;
+		const written: string[] = [];
+		const stdout = spyOn(process.stdout, "write").mockImplementation((chunk: string | Uint8Array) => {
+			written.push(chunk.toString());
+
+			return true;
+		});
+		try {
+			logRequestFailure(context, { status: 404, code: "not_found" });
+			logRequestFailure(context, { status: 400 });
+		} finally {
+			stdout.mockRestore();
+		}
+
+		const logged = accessRecords.slice(before);
+		expect(logged.map((entry) => entry.message)).toEqual(["GET /v1/missing → 404 (not_found)", "GET /v1/missing → 400"]);
+		expect(logged[0]?.meta).toMatchObject({ requestId: "req-fast-1", path: "/v1/missing", method: "GET", status: 404, code: "not_found" });
+		// The fast path replaced the pino record, it did not add to it.
+		expect(written).toEqual([]);
 	});
 });

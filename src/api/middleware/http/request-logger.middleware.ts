@@ -50,10 +50,14 @@ function extractLogMeta(context: LogContext & Partial<AuthContext>, extra?: Reco
  * successful requests are pure volume in the access log, so only failures of
  * these paths are logged. Failures go through {@link logRequestFailure}.
  */
-const QUIET_ACCESS_PATHS = [/^\/v1\/health(?:\/|$)/, /^\/metrics$/];
+const HEALTH_ACCESS_PATH = "/v1/health";
+const METRICS_ACCESS_PATH = "/metrics";
 
 function isQuietAccessPath(path: string): boolean {
-	return QUIET_ACCESS_PATHS.some((pattern) => pattern.test(path));
+	if (path === METRICS_ACCESS_PATH) return true;
+	if (!path.startsWith(HEALTH_ACCESS_PATH)) return false;
+
+	return path.length === HEALTH_ACCESS_PATH.length || path[HEALTH_ACCESS_PATH.length] === "/";
 }
 
 /**
@@ -71,8 +75,12 @@ export function logRequestFailure(
 
 	if (outcome.status < 500) {
 		// A 4xx is the caller's request, not a server fault: the dashboard's
-		// "errors" view and the error log stay for 5xx and crashes.
-		logger.info(`${String(method)} ${String(path)} → ${String(outcome.status)}${suffix}`, meta);
+		// "errors" view and the error log stay for 5xx and crashes. The access
+		// fast path writes the same fields and values when it is available
+		// (field order can differ from pino once the log context carries
+		// identity fields).
+		const message = `${String(method)} ${String(path)} → ${String(outcome.status)}${suffix}`;
+		if (!logAccessRecord(message, meta)) logger.info(message, meta);
 	} else {
 		logger.error(`${String(method)} ${String(path)} → ${String(outcome.status)}${suffix}`, outcome.error, meta);
 	}

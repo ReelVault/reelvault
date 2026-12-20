@@ -480,6 +480,11 @@
 
 ### Performance
 
+- **Thrown 4xx responses log through the fast access line** — the 4xx record drops **3,432 → 672 ns** (−80%) by reusing the fast path that writes the same fields and values, instead of the full pino path.
+- **Access log lines are written straight from the encoder** — a 282-character line encodes in **142 → 66 ns** (−54%) because the coalescing stream holds `Uint8Array` instead of re-wrapping a string in a `Buffer`.
+- **The quiet-path check is two comparisons instead of two regexes** — **31 → 7 ns** per successful request (−76%), with the same set of quiet paths.
+- **Error logging skips its payload work when the level is disabled** — a disabled error record drops **9,295 → 677 ns** (−93%); the combined sanitize walk was measured slower and not adopted.
+- **A disabled level no longer builds its pino child** — a per-call logger drops **132 → 25 ns** (−81%) when its level is off.
 - **Auth-session expiry sweeps are paced by the next known expiry** — the streaming reaper sweeps once a minute instead of on every 10-second tick and immediately when a tracked session can expire: ~214 → ~52 µs of sweep work per minute (6 → 1 sweep) on a 1.1 GB catalog, with the same ended-session set and explicit revocations still released immediately.
 - **Artifact serving stats each file once** — the existence probe and the size probe are one bounded stat (a second only when the resolved path differs), **11.3 → 8.7 µs** per probe pair (−23%) and **23.9 → 21.4 µs** for a sprite serve (−10%), with identical served outcomes for missing, directory, zero-byte, unicode and confined/escaping symlink paths.
 - **Log records and key redaction do less per call** — the log context is read once and no meta copy happens when there is none, and the sensitive-key check prefilters on a separator-collapsed substring before splitting: sanitizing a 9-key object drops **1.60 → 0.73 µs** (−54%) and a full log record **−38…−40%**, with byte-identical sanitized output over 59 keys × 4 values and 7 nested payloads, every previously redacted spelling still redacted (including unicode case-folding forms like `piİn`).

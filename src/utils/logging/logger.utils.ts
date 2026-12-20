@@ -159,6 +159,9 @@ export function currentLogLevel(): LevelWithSilentOrString {
 /** pino's numeric level for `info` (RFC 5424), used to build access lines. */
 const ACCESS_LEVEL: number = pino.levels.values.info ?? 30;
 
+/** One encode shared by every access line; `CoalescingStream` holds the bytes until its flush window. */
+const ACCESS_LINE_ENCODER = new TextEncoder();
+
 export function isInfoLevelEnabled(): boolean {
 	const value: number | undefined = pino.levels.values[currentLogLevel()];
 
@@ -184,7 +187,7 @@ export function logAccessRecord(message: string, meta: LogMeta): boolean {
 	if (isInfoLevelEnabled()) {
 		// One encode for all destinations: each sink used to run the string
 		// through Writable.write and allocate its own Buffer for the same bytes.
-		const line = Buffer.from(`${formatAccessLine(message, meta)}\n`);
+		const line = ACCESS_LINE_ENCODER.encode(`${formatAccessLine(message, meta)}\n`);
 		for (const sink of sinks) sink.writeLine(line);
 	}
 
@@ -217,9 +220,23 @@ class AppLogger implements Logger {
 		return this.cachedPino;
 	}
 
+	/**
+	 * Whether the effective level lets this record through, checked before a pino child is
+	 * built: a per-call logger would otherwise pay for the child just to discard the record.
+	 */
+	private isLevelEnabled(level: pino.Level): boolean {
+		const resolved = this.cachedPino ?? this.base;
+		if (resolved) return resolved.isLevelEnabled(level);
+
+		const threshold = pino.levels.values[this.config?.level ?? rootLoggerOptions.level ?? "info"];
+
+		// An unknown level name is what pino itself rejects when the child is configured.
+		return threshold !== undefined && (pino.levels.values[level] ?? Number.POSITIVE_INFINITY) >= threshold;
+	}
+
 	private log(level: pino.Level, message: string, meta?: LogMeta): void {
+		if (!this.isLevelEnabled(level)) return;
 		const logger = this.resolve();
-		if (!logger.isLevelEnabled(level)) return;
 
 		const contextMeta = currentLogContextMeta();
 		// The context object is freshly built per record, so with no meta it is used as-is instead of copied.
@@ -236,6 +253,9 @@ class AppLogger implements Logger {
 	}
 
 	private logErrorOrFatal(level: "error" | "fatal", message: string, arg2?: unknown, arg3?: LogMeta): void {
+		if (!this.isLevelEnabled(level)) return;
+		const logger = this.resolve();
+
 		let errObj: unknown;
 		let metaObj: LogMeta | undefined;
 
@@ -264,7 +284,7 @@ class AppLogger implements Logger {
 			payload.errorDetails = sanitizeLogValue(errObj);
 		}
 
-		this.resolve()[level](payload, message);
+		logger[level](payload, message);
 	}
 
 	trace(message: string, meta?: LogMeta): void {

@@ -1,13 +1,15 @@
-import { afterEach, describe, expect, it, spyOn, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, it, spyOn, test } from "bun:test";
 import { once } from "node:events";
 import { chmod, mkdir, mkdtemp, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Writable } from "node:stream";
 import { DrizzleQueryError } from "drizzle-orm";
+import pino from "pino";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { readFile } from "@/utils/filesystem/file.utils";
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
 import { checkPropertyAsync, custom } from "../../../tests/helpers/property.helper";
 import { waitFor } from "../../../tests/helpers/wait.helper";
 import { CoalescingStream } from "./coalescing.stream";
@@ -201,13 +203,32 @@ describe("CoalescingStream", () => {
 	it("batches pre-encoded lines passed to writeLine in arrival order", async () => {
 		const { chunks, target } = collector();
 		const stream = new CoalescingStream(target);
-		const line = Buffer.from("access\n");
+		const line = new TextEncoder().encode("access\n");
 		stream.writeLine(line);
 		stream.writeLine(line);
 		stream.end();
 		await once(stream, "finish");
 
 		expect(chunks).toEqual(["access\naccess\n"]);
+	});
+
+	it("queues a Uint8Array line without copying it", async () => {
+		const { chunks, target } = collector();
+		const line = new TextEncoder().encode("access\n");
+		const passed: Uint8Array[] = [];
+		const targetWrite = target.write.bind(target);
+		target.write = ((chunk: Uint8Array, ...rest: unknown[]) => {
+			passed.push(chunk);
+
+			return (targetWrite as (...args: unknown[]) => boolean)(chunk, ...rest);
+		}) as typeof target.write;
+		const stream = new CoalescingStream(target);
+		stream.writeLine(line);
+		stream.end();
+		await once(stream, "finish");
+
+		expect(passed[0]).toBe(line);
+		expect(chunks).toEqual(["access\n"]);
 	});
 });
 
@@ -480,6 +501,7 @@ test("sanitizeLogValue replaces subtrees past the max depth when redaction runs"
 });
 
 const EMPTY_META_ACCESS_LINE = /^\{"level":30,"time":\d+,"module":"Server","module":"RequestLogger","msg":"GET \/ → 200"\}$/;
+const ACCESS_TIME_FIELD = /"time":\d+/;
 
 describe("access log fast path", () => {
 	it("serializes the same JSON shape pino emits for the access record", () => {
@@ -507,6 +529,34 @@ describe("access log fast path", () => {
 		expect(formatAccessLine("GET / → 200", {})).toMatch(EMPTY_META_ACCESS_LINE);
 	});
 
+	it("emits the exact bytes pino writes for the same access record", () => {
+		const chunks: string[] = [];
+		const target = new Writable({
+			write(chunk: Buffer, _encoding, callback) {
+				chunks.push(chunk.toString());
+				callback();
+			},
+		});
+		const meta = {
+			requestId: "req-1",
+			path: "/v1/items",
+			method: "GET",
+			durationMs: 3,
+			status: 404,
+			code: "not_found",
+			clientIp: "10.0.0.5",
+			userId: "user-1",
+			profileId: "profile-1",
+		};
+		const message = "GET /v1/items → 404 (not_found)";
+		const child = pino({ level: "info", base: { module: "Server" } }, target).child({ module: "RequestLogger" });
+		child.info(meta, message);
+
+		const pinoLine = chunks.join("").trim();
+		const fastLine = formatAccessLine(message, meta);
+		expect(fastLine.replace(ACCESS_TIME_FIELD, '"time":0')).toBe(pinoLine.replace(ACCESS_TIME_FIELD, '"time":0'));
+	});
+
 	it("reports the fast path unavailable while no access sink is installed", () => {
 		expect(logAccessRecord("GET / → 200", { path: "/", method: "GET" })).toBe(false);
 	});
@@ -525,5 +575,112 @@ describe("log level override message", () => {
 		expect(logLevelOverrideMessage(undefined, "info")).toBeUndefined();
 		expect(logLevelOverrideMessage("", "info")).toBeUndefined();
 		expect(logLevelOverrideMessage("info", "info")).toBeUndefined();
+	});
+});
+
+describe("error record sanitizing", () => {
+	const initialLevel = currentLogLevel();
+	afterAll(() => {
+		setLogLevel(initialLevel);
+	});
+
+	test("redacts meta and the error together in one record", () => {
+		setLogLevel("info");
+		const chunks: string[] = [];
+		const stdout = spyOn(process.stdout, "write").mockImplementation((chunk: string | Uint8Array) => {
+			chunks.push(chunk.toString());
+
+			return true;
+		});
+		try {
+			const cause = new Error("db exploded token=abc123");
+			const error = Object.assign(new Error("db failed password=hunter2"), { cause });
+			createLogger("Probe").error("request failed", error, { authorization: "Bearer top-secret", requestId: "req-1" });
+		} finally {
+			stdout.mockRestore();
+		}
+
+		const record = JSON.parse(chunks.join("").trim());
+		expect(record).toMatchObject({
+			module: "Probe",
+			requestId: "req-1",
+			authorization: "[REDACTED]",
+			msg: "request failed",
+			err: { name: "Error", message: "db failed password=[REDACTED]: db exploded token=[REDACTED]" },
+		});
+		const serialized = JSON.stringify(record);
+		expect(serialized).not.toContain("hunter2");
+		expect(serialized).not.toContain("abc123");
+		expect(serialized).not.toContain("top-secret");
+	});
+});
+
+describe("error record level gate", () => {
+	const realSanitizeLogValue = sanitizeLogValue;
+	let sanitizeCalls = 0;
+	const initialLevel = currentLogLevel();
+	beforeAll(() => {
+		mockModuleWithRealExports("@/utils/logging/sanitize.utils", {
+			sanitizeLogValue: (...args: Parameters<typeof realSanitizeLogValue>) => {
+				sanitizeCalls++;
+
+				return realSanitizeLogValue(...args);
+			},
+		});
+	});
+	afterAll(() => {
+		setLogLevel(initialLevel);
+		restoreModuleMocks();
+	});
+
+	test("leaves an error record the level will drop unsanitized", () => {
+		setLogLevel("fatal");
+		sanitizeCalls = 0;
+		createLogger("Probe").error("dropped", new Error("boom"), { requestId: "req-1" });
+
+		expect(sanitizeCalls).toBe(0);
+	});
+});
+
+describe("level gating before child creation", () => {
+	const initialLevel = currentLogLevel();
+	afterAll(() => {
+		setLogLevel(initialLevel);
+	});
+
+	/** Runs `run` with pino's shared child factory counted; the pino prototype is shared by every logger. */
+	function countChildCalls(run: () => void): number {
+		const root = pino({ level: "info" }, { write: () => true });
+		const sharedPrototype: { child: (...args: unknown[]) => unknown } = Object.getPrototypeOf(Object.getPrototypeOf(root));
+		const originalChild = sharedPrototype.child;
+		let childCalls = 0;
+		sharedPrototype.child = function patchedChild(this: unknown, ...args: unknown[]) {
+			childCalls++;
+
+			return Reflect.apply(originalChild, this, args);
+		};
+		try {
+			run();
+		} finally {
+			sharedPrototype.child = originalChild;
+		}
+
+		return childCalls;
+	}
+
+	test("builds no pino child for a record the level disables", () => {
+		setLogLevel("info");
+
+		const childCalls = countChildCalls(() => createLogger("Probe").debug("hidden debug"));
+
+		expect(childCalls).toBe(0);
+	});
+
+	test("still builds the child for a logger configured more verbose than the root", () => {
+		setLogLevel("info");
+
+		const childCalls = countChildCalls(() => createLogger("Probe", { level: "debug" }).debug("kept at child level"));
+
+		expect(childCalls).toBe(1);
 	});
 });

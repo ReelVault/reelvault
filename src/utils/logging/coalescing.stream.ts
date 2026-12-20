@@ -29,7 +29,7 @@ type LogTarget = Writable & { flush?: (() => Promise<void>) | boolean };
  */
 export class CoalescingStream extends Writable {
 	private readonly target: LogTarget;
-	private pending: Buffer[] = [];
+	private pending: Uint8Array[] = [];
 	private pendingBytes = 0;
 	private timer: ReturnType<typeof setTimeout> | undefined;
 	private flushing = false;
@@ -75,11 +75,11 @@ export class CoalescingStream extends Writable {
 
 	/**
 	 * Queues an already-encoded line without going through `Writable.write`.
-	 * The access logger batches each line once and hands the same Buffer to
+	 * The access logger encodes each line once and hands the same bytes to
 	 * every sink, so the per-sink `Buffer.from` and stream bookkeeping are pure
 	 * overhead. Ordering and the flush window are identical to `_write`.
 	 */
-	writeLine(line: Buffer): void {
+	writeLine(line: Uint8Array): void {
 		if (this.failed || this.destroyed || this.writableEnded || this.finalCallback) return;
 		if (this.pendingBytes + line.length > MAX_PENDING_BYTES) return;
 
