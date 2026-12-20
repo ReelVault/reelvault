@@ -8,24 +8,20 @@ const encoderFlagsRegex = /^[A-Za-z.]{6,9}$/;
 const encoderNameRegex = /^[a-z0-9_]+$/;
 const whitespaceRegex = /\s+/;
 
-let cachedDriDevice: string | null | undefined;
-
-/** DRM render node used for vaapi/qsv (or the forced hwaccelDevice), null when none was found. */
+/**
+ * DRM render node used for vaapi/qsv (or the forced hwaccelDevice), null when none was found.
+ * Not memoized: hwaccelDevice is a live setting and a re-probe after an admin change must see
+ * the new value, and a render node can appear or disappear while the server runs.
+ */
 export function getDetectedDriDevice(): string | null {
-	if (cachedDriDevice !== undefined) return cachedDriDevice;
-
 	const configuredDevice = serverConfig.ffmpeg.hwaccelDevice.trim();
-	if (configuredDevice) {
-		cachedDriDevice = configuredDevice;
-	} else if (process.platform === "linux") {
-		if (existsSync("/dev/dri/renderD128")) cachedDriDevice = "/dev/dri/renderD128";
-		else if (existsSync("/dev/dri/card0")) cachedDriDevice = "/dev/dri/card0";
-		else cachedDriDevice = null;
-	} else {
-		cachedDriDevice = null;
-	}
+	if (configuredDevice) return configuredDevice;
 
-	return cachedDriDevice;
+	if (process.platform !== "linux") return null;
+	if (existsSync("/dev/dri/renderD128")) return "/dev/dri/renderD128";
+	if (existsSync("/dev/dri/card0")) return "/dev/dri/card0";
+
+	return null;
 }
 
 /** Runs the configured FFmpeg binary for a diagnostic probe. Pass `stdout: "ignore"` for encodes whose result lands in a file or on stderr; `signal` ends the child early when aborted. */
