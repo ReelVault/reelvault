@@ -8,6 +8,9 @@ import { fileExists, statWithTimeout, writeFileAtomic } from "@/utils/filesystem
 import { isFiniteNumber, isNonEmptyString, isRecord } from "@/utils/types/type.utils";
 import { hashBackupFile } from "./backup-file-hash.utils";
 
+/** Timestamped names created by automated rotation; manual, upload, pre-update and pre-restore copies carry an infix. */
+export const AUTOMATED_BACKUP_FILE_PATTERN = /^reelvault_backup_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}-\d{3}\.sqlite$/;
+
 /** Bumped only when the fields or their meaning change; old formats are reported as invalid, never silently accepted. */
 export const BACKUP_MANIFEST_FORMAT_VERSION = 1;
 

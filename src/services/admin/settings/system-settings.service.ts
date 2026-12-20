@@ -32,6 +32,7 @@ import {
 import { enforceTwoFactorOnExistingSessions } from "@/services/auth/two-factor/two-factor-enforcement.service";
 import { markCatalogFilterValuesStale } from "@/services/catalog/catalog-filter-options.cache";
 import { clearDefaultFacetCache } from "@/services/catalog/metadata/records/facets.cache";
+import { activeLibraryRootPaths } from "@/services/libraries/libraries.utils";
 import { libraryWatcherService } from "@/services/libraries/watching/library-watcher.service";
 import { isKnownNotificationCategory } from "@/services/notifications/preferences/notification-categories.policy";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
@@ -44,6 +45,7 @@ import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger, setLogLevel } from "@/utils/logging/logger.utils";
 import { isRedactedUrlMarker } from "@/utils/logging/sanitize.utils";
 import { isRecord } from "@/utils/types/type.utils";
+import { recordSettingsResetNotice } from "./settings-reset-notice.service";
 
 /** The rows read at init, pinned to the store revision they were loaded with. */
 interface CachedSettingRows {
@@ -92,7 +94,7 @@ function invalidSettingValue(key: SystemSettingKey, def: SettingDefinition): Dom
 	});
 }
 
-class SystemSettingsService {
+export class SystemSettingsService {
 	readonly serviceName = "SystemSettingsService";
 	readonly logger = createLogger("SystemSettingsService");
 
@@ -113,7 +115,8 @@ class SystemSettingsService {
 	private async runInit(): Promise<void> {
 		try {
 			const rows = await systemSettingsRepository.list();
-			this.populateCache(rows);
+			const resetKeys = this.populateCache(rows);
+			if (resetKeys.length > 0) await recordSettingsResetNotice(resetKeys);
 			// The init rows are exactly what getAll() needs for rowMeta — keep them
 			// instead of reading the table a second time on the first dashboard load.
 			this.rowsCache = { revision: systemSettingsStore.revision, rowsByKey: toMap(rows, (row) => row.key) };
@@ -127,17 +130,31 @@ class SystemSettingsService {
 		}
 	}
 
-	private populateCache(rows: SystemSettingRow[]): void {
+	/** Loads stored rows into the runtime store and returns the keys that fell back to defaults (unknown or type-changed). */
+	private populateCache(rows: SystemSettingRow[]): string[] {
 		systemSettingsStore.clearRuntimeValues();
+		const resetKeys: string[] = [];
 		for (const row of rows) {
-			if (!isSystemSettingKey(row.key)) continue;
-
-			try {
-				systemSettingsStore.setParsedRuntimeValue(row.key, SYSTEM_SETTINGS[row.key].parse(row.value));
-			} catch (error) {
-				this.logger.warn("Failed to parse setting value, using default", { key: row.key, error });
+			if (!isSystemSettingKey(row.key)) {
+				resetKeys.push(row.key);
+				continue;
 			}
+
+			const definition = SYSTEM_SETTINGS[row.key];
+			const parsed = definition.parse(row.value);
+			const strict = definition.validate(row.value);
+			// Stored string arrays keep every readable legacy entry (unusable items are filtered where used);
+			// they only count as reset when parsing actually fell back to the default array.
+			const reset = definition.type === "string_array" ? strict === null && Bun.deepEquals(parsed, definition.default) : strict === null;
+			if (reset) {
+				this.logger.warn("Failed to parse setting value, using default", { key: row.key });
+				resetKeys.push(row.key);
+				continue;
+			}
+			systemSettingsStore.setParsedRuntimeValue(row.key, parsed);
 		}
+
+		return resetKeys;
 	}
 
 	get<K extends SystemSettingKey>(key: K): SystemSettingValue<K> {
@@ -489,7 +506,7 @@ export function requiredSideEffects(keys: readonly SystemSettingKey[]): Settings
 /** Per-key rules that reject a value before anything is persisted or mutated. */
 export async function assertSettingAllowed(key: SystemSettingKey, parsedValue: unknown): Promise<void> {
 	// Target definitions are JSON; validate here so a bad document never reaches the replication worker.
-	if (key === BACKUP_TARGETS_SETTING_KEY) parseBackupTargets(parsedValue);
+	if (key === BACKUP_TARGETS_SETTING_KEY) parseBackupTargets(parsedValue, serverConfig.paths.backups, await activeLibraryRootPaths());
 
 	// A route budget override must name tunable buckets with whole numbers, or the limiter would ignore it silently.
 	if (key === "network.rateLimit.routeOverrides") {

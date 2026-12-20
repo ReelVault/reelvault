@@ -90,9 +90,14 @@ function legacy(method: string, path: string, body?: unknown, cookie: string | n
 	if (cookie) headers.set("cookie", cookie);
 	// A 1.6 browser client sends Origin on state-changing requests; the guard requires it.
 	headers.set("origin", "http://localhost");
-	if (body !== undefined) headers.set("content-type", "application/json");
+	let payload: string | null = null;
+	if (body !== undefined) {
+		headers.set("content-type", "application/json");
+		payload = JSON.stringify(body);
+		headers.set("content-length", String(Buffer.byteLength(payload)));
+	}
 
-	return app.handle(new Request(`http://localhost/v1${path}`, { method, headers, body: body === undefined ? null : JSON.stringify(body) }));
+	return app.handle(new Request(`http://localhost/v1${path}`, { method, headers, body: payload }));
 }
 
 async function unreadIds(): Promise<string[]> {
@@ -1437,7 +1442,7 @@ test("the 1.6 refresh-images route refuses a read-only API key before the refres
 	const response = await app.handle(
 		new Request(`http://localhost/v1/metadata/${MOVIE_ID}/refresh-images`, {
 			method: "POST",
-			headers: { "x-api-key": "rv_readonly_refresh", "content-type": "application/json" },
+			headers: { "x-api-key": "rv_readonly_refresh", "content-type": "application/json", "content-length": "2" },
 			body: "{}",
 		}),
 	);
@@ -1670,12 +1675,19 @@ test("the 1.6 backup upload reaches the merged backups route as multipart", asyn
 	const cookie = await signInLegacyAdmin("admin-upload", "profile-admin-upload", "admin-upload-test");
 	const form = new FormData();
 	form.set("file", new File(["sqlite"], "server.sqlite"));
+	const encoded = new Request("http://localhost/", { method: "POST", body: form });
+	const payload = await encoded.arrayBuffer();
 
 	const response = await app.handle(
 		new Request("http://localhost/v1/admin/database/backups/upload", {
 			method: "POST",
-			headers: { cookie, origin: "http://localhost" },
-			body: form,
+			headers: {
+				cookie,
+				origin: "http://localhost",
+				"content-type": encoded.headers.get("content-type") ?? "",
+				"content-length": String(payload.byteLength),
+			},
+			body: payload,
 		}),
 	);
 

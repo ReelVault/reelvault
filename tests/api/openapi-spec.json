@@ -278,6 +278,7 @@
         "properties": {
           "name": {
             "minLength": 1,
+            "maxLength": 100,
             "type": "string"
           },
           "email": {
@@ -288,41 +289,6 @@
             "minLength": 8,
             "maxLength": 128,
             "type": "string"
-          }
-        }
-      },
-      "setup.state": {
-        "$id": "SetupState",
-        "type": "object",
-        "required": [
-          "required",
-          "tokenRequired",
-          "next"
-        ],
-        "properties": {
-          "required": {
-            "type": "boolean"
-          },
-          "tokenRequired": {
-            "type": "boolean"
-          },
-          "next": {
-            "type": "string",
-            "enum": [
-              "setup",
-              "login",
-              "profiles",
-              "app"
-            ]
-          },
-          "lanAddresses": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "discoveryEnabled": {
-            "type": "boolean"
           }
         }
       },
@@ -679,6 +645,7 @@
           },
           "username": {
             "minLength": 3,
+            "maxLength": 32,
             "type": "string"
           }
         }
@@ -1080,6 +1047,7 @@
                 "type": "string"
               },
               "name": {
+                "maxLength": 100,
                 "type": "string"
               },
               "avatarUrl": {
@@ -3963,6 +3931,7 @@
                 "type": "string"
               },
               "name": {
+                "maxLength": 100,
                 "type": "string"
               },
               "avatarUrl": {
@@ -31679,6 +31648,25 @@
           }
         }
       },
+      "admin.settingsResetNotice": {
+        "type": "object",
+        "required": [
+          "resetKeys",
+          "detectedAt"
+        ],
+        "properties": {
+          "resetKeys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "detectedAt": {
+            "type": "string"
+          }
+        },
+        "$id": "#/components/schemas/admin.settingsResetNotice"
+      },
       "admin.systemSettings": {
         "$id": "SystemSettingsGrouped",
         "type": "object",
@@ -32655,7 +32643,270 @@
           "operationId"
         ],
         "properties": {
-          "plan": {},
+          "plan": {
+            "$id": "MaintenancePreviewPlan",
+            "anyOf": [
+              {
+                "$id": "SettingsChangePlan",
+                "type": "object",
+                "required": [
+                  "kind",
+                  "items",
+                  "changed",
+                  "invalid",
+                  "restartRequired"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "import",
+                      "reset"
+                    ]
+                  },
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "$id": "SettingsChangePlanItem",
+                      "type": "object",
+                      "required": [
+                        "key",
+                        "group",
+                        "before",
+                        "after",
+                        "status"
+                      ],
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "group": {
+                          "type": "string"
+                        },
+                        "before": {},
+                        "after": {},
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "unchanged",
+                            "changed",
+                            "reset",
+                            "invalid",
+                            "secret-redacted"
+                          ]
+                        },
+                        "restartRequired": {
+                          "type": "boolean"
+                        },
+                        "sideEffects": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "changed": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "invalid": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "restartRequired": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              {
+                "$id": "UpdateActionPlan",
+                "type": "object",
+                "required": [
+                  "action",
+                  "target",
+                  "installType",
+                  "fromVersion",
+                  "targetVersion",
+                  "assetName",
+                  "assetSize",
+                  "checksum",
+                  "force",
+                  "activeStreams"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "update-install",
+                      "update-rollback"
+                    ]
+                  },
+                  "target": {
+                    "type": "string",
+                    "enum": [
+                      "server",
+                      "web"
+                    ]
+                  },
+                  "installType": {
+                    "type": "string",
+                    "enum": [
+                      "archive",
+                      "docker",
+                      "dev"
+                    ]
+                  },
+                  "fromVersion": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "targetVersion": {
+                    "type": "string"
+                  },
+                  "assetName": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "assetSize": {
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "checksum": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "force": {
+                    "type": "boolean"
+                  },
+                  "activeStreams": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "backupFileName": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "previousApiContractVersion": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "previousSchemaVersion": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "incompatiblePlugins": {
+                    "type": "array",
+                    "items": {
+                      "$id": "IncompatibleRollbackPlugin",
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "minServerVersion"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "minServerVersion": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "$id": "AdminUpdateInstallAllPlan",
+                "type": "object",
+                "required": [
+                  "components",
+                  "apiContractVersion",
+                  "activeStreams",
+                  "force"
+                ],
+                "properties": {
+                  "components": {
+                    "$id": "AdminUpdateInstallAllPlanComponents",
+                    "type": "object",
+                    "required": [
+                      "server",
+                      "web"
+                    ],
+                    "properties": {
+                      "server": {
+                        "$id": "AdminUpdateInstallAllComponent",
+                        "type": "object",
+                        "required": [
+                          "fromVersion",
+                          "toVersion"
+                        ],
+                        "properties": {
+                          "fromVersion": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "toVersion": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "web": {
+                        "$id": "AdminUpdateInstallAllComponent",
+                        "type": "object",
+                        "required": [
+                          "fromVersion",
+                          "toVersion"
+                        ],
+                        "properties": {
+                          "fromVersion": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "toVersion": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "apiContractVersion": {
+                    "type": "string"
+                  },
+                  "activeStreams": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "force": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            ]
+          },
           "confirmToken": {
             "minLength": 1,
             "type": "string"
@@ -32751,7 +33002,9 @@
           "uptime",
           "memory",
           "streaming",
-          "timestamp"
+          "timestamp",
+          "backup",
+          "pathWarnings"
         ],
         "properties": {
           "uptime": {
@@ -32969,6 +33222,102 @@
               "fromPluginsCount": {
                 "minimum": 0,
                 "type": "integer"
+              }
+            }
+          },
+          "backup": {
+            "type": "object",
+            "required": [
+              "lastVerifiedAt",
+              "lastVerifiedAgeSeconds",
+              "lastRestore"
+            ],
+            "properties": {
+              "lastVerifiedAt": {
+                "nullable": true,
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "lastVerifiedAgeSeconds": {
+                "nullable": true,
+                "anyOf": [
+                  {
+                    "minimum": 0,
+                    "anyOf": [
+                      {
+                        "format": "integer",
+                        "default": 0,
+                        "type": "string"
+                      },
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "lastRestore": {
+                "nullable": true,
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "required": [
+                  "fileName",
+                  "outcome",
+                  "completedAt",
+                  "durationMs"
+                ],
+                "properties": {
+                  "fileName": {
+                    "type": "string"
+                  },
+                  "outcome": {
+                    "type": "string",
+                    "enum": [
+                      "completed",
+                      "failed"
+                    ]
+                  },
+                  "completedAt": {
+                    "type": "string"
+                  },
+                  "durationMs": {
+                    "nullable": true,
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "pathWarnings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "key",
+                "value",
+                "defaultPath"
+              ],
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                },
+                "defaultPath": {
+                  "type": "string"
+                }
               }
             }
           }
@@ -35630,6 +35979,109 @@
                   }
                 }
               },
+              "scope": {
+                "$id": "PluginGrantScope",
+                "type": "object",
+                "required": [
+                  "hosts",
+                  "quotas",
+                  "routes",
+                  "providers",
+                  "operations",
+                  "csp"
+                ],
+                "properties": {
+                  "hosts": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "quotas": {
+                    "type": "object",
+                    "patternProperties": {
+                      "^(.*)$": {
+                        "type": "number"
+                      }
+                    }
+                  },
+                  "routes": {
+                    "type": "array",
+                    "items": {
+                      "$id": "PluginGrantScopeRoute",
+                      "type": "object",
+                      "required": [
+                        "method",
+                        "path",
+                        "access"
+                      ],
+                      "properties": {
+                        "method": {
+                          "type": "string"
+                        },
+                        "path": {
+                          "type": "string"
+                        },
+                        "access": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "providers": {
+                    "type": "array",
+                    "items": {
+                      "$id": "PluginGrantScopeProvider",
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "kind"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "operations": {
+                    "type": "array",
+                    "items": {
+                      "$id": "PluginGrantScopeOperation",
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "phase"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "phase": {
+                          "type": "string"
+                        },
+                        "priority": {
+                          "type": "number"
+                        }
+                      }
+                    }
+                  },
+                  "csp": {
+                    "type": "object",
+                    "patternProperties": {
+                      "^(.*)$": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
               "currentHash": {
                 "type": "string"
               },
@@ -36625,6 +37077,109 @@
                 },
                 "reason": {
                   "type": "string"
+                }
+              }
+            }
+          },
+          "scope": {
+            "$id": "PluginGrantScope",
+            "type": "object",
+            "required": [
+              "hosts",
+              "quotas",
+              "routes",
+              "providers",
+              "operations",
+              "csp"
+            ],
+            "properties": {
+              "hosts": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "quotas": {
+                "type": "object",
+                "patternProperties": {
+                  "^(.*)$": {
+                    "type": "number"
+                  }
+                }
+              },
+              "routes": {
+                "type": "array",
+                "items": {
+                  "$id": "PluginGrantScopeRoute",
+                  "type": "object",
+                  "required": [
+                    "method",
+                    "path",
+                    "access"
+                  ],
+                  "properties": {
+                    "method": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "access": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "providers": {
+                "type": "array",
+                "items": {
+                  "$id": "PluginGrantScopeProvider",
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "kind"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "operations": {
+                "type": "array",
+                "items": {
+                  "$id": "PluginGrantScopeOperation",
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "phase"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "phase": {
+                      "type": "string"
+                    },
+                    "priority": {
+                      "type": "number"
+                    }
+                  }
+                }
+              },
+              "csp": {
+                "type": "object",
+                "patternProperties": {
+                  "^(.*)$": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
                 }
               }
             }
@@ -38175,14 +38730,80 @@
         "security": [],
         "operationId": "getSetup",
         "summary": "Read the first-run setup state",
-        "description": "Public, needs no session. `required` says whether the first administrator still has to be created, `tokenRequired` whether `POST /setup` expects `x-setup-token`, and `next` names the screen this caller should open (`setup`, `login`, `profiles` or `app`). The LAN fields appear only while setup is required and no public URL is set.",
+        "description": "Public, needs no session. `required` says whether the first administrator still has to be created, `tokenRequired` whether `POST /setup` expects `x-setup-token`, and `next` names the screen this caller should open (`setup`, `login`, `profiles` or `app`). The LAN fields (`lanAddresses` and the labeled `lanEndpoints` covering every non-loopback IPv4 and IPv6 interface) appear only while setup is required and no public URL is set.",
         "responses": {
           "200": {
             "description": "Response for status 200",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/setup.state"
+                  "$id": "SetupStateWithLanEndpoints",
+                  "type": "object",
+                  "required": [
+                    "required",
+                    "tokenRequired",
+                    "next"
+                  ],
+                  "properties": {
+                    "required": {
+                      "type": "boolean"
+                    },
+                    "tokenRequired": {
+                      "type": "boolean"
+                    },
+                    "next": {
+                      "type": "string",
+                      "enum": [
+                        "setup",
+                        "login",
+                        "profiles",
+                        "app"
+                      ]
+                    },
+                    "lanAddresses": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "discoveryEnabled": {
+                      "type": "boolean"
+                    },
+                    "lanEndpoints": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "url",
+                          "address",
+                          "family",
+                          "interface",
+                          "label"
+                        ],
+                        "properties": {
+                          "url": {
+                            "type": "string"
+                          },
+                          "address": {
+                            "type": "string"
+                          },
+                          "family": {
+                            "type": "string",
+                            "enum": [
+                              "IPv4",
+                              "IPv6"
+                            ]
+                          },
+                          "interface": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -38252,6 +38873,492 @@
           },
           "409": {
             "description": "Response for status 409",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/setup/restore": {
+      "post": {
+        "tags": [
+          "Setup"
+        ],
+        "security": [],
+        "operationId": "restoreSetup",
+        "summary": "Restore a database backup before first-run setup",
+        "description": "Restore an existing SQLite backup from the backups folder on a clean install before an administrator exists, skipping the first-run setup wizard after the restart. The default call is a dry run that validates the backup and returns a plan with a single-use confirmToken; pass dryRun: false with that token to queue the restore (202). Requires the x-setup-token header when SETUP_TOKEN_ENABLED=true, otherwise a loopback request; only while setup is still required.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "fileName"
+                ],
+                "properties": {
+                  "fileName": {
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "type": "string"
+                  },
+                  "force": {
+                    "type": "boolean"
+                  },
+                  "pathRemap": {
+                    "type": "array",
+                    "items": {
+                      "$id": "LibraryPathMapping",
+                      "type": "object",
+                      "required": [
+                        "from",
+                        "to"
+                      ],
+                      "properties": {
+                        "from": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "to": {
+                          "minLength": 1,
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "confirmToken": {
+                    "type": "string"
+                  },
+                  "dryRun": {
+                    "description": "Validate the restore and return its plan with a confirm token; the default. Pass false, with the token, to restore. A token sent without this field (a 1.6 client) also restores.",
+                    "type": "boolean"
+                  }
+                }
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "fileName"
+                ],
+                "properties": {
+                  "fileName": {
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "type": "string"
+                  },
+                  "force": {
+                    "type": "boolean"
+                  },
+                  "pathRemap": {
+                    "type": "array",
+                    "items": {
+                      "$id": "LibraryPathMapping",
+                      "type": "object",
+                      "required": [
+                        "from",
+                        "to"
+                      ],
+                      "properties": {
+                        "from": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "to": {
+                          "minLength": 1,
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "confirmToken": {
+                    "type": "string"
+                  },
+                  "dryRun": {
+                    "description": "Validate the restore and return its plan with a confirm token; the default. Pass false, with the token, to restore. A token sent without this field (a 1.6 client) also restores.",
+                    "type": "boolean"
+                  }
+                }
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "fileName"
+                ],
+                "properties": {
+                  "fileName": {
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "type": "string"
+                  },
+                  "force": {
+                    "type": "boolean"
+                  },
+                  "pathRemap": {
+                    "type": "array",
+                    "items": {
+                      "$id": "LibraryPathMapping",
+                      "type": "object",
+                      "required": [
+                        "from",
+                        "to"
+                      ],
+                      "properties": {
+                        "from": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "to": {
+                          "minLength": 1,
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "confirmToken": {
+                    "type": "string"
+                  },
+                  "dryRun": {
+                    "description": "Validate the restore and return its plan with a confirm token; the default. Pass false, with the token, to restore. A token sent without this field (a 1.6 client) also restores.",
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "fileName",
+                    "manifestStatus",
+                    "backup",
+                    "tables",
+                    "migration",
+                    "activeStreams",
+                    "blockedByStreams",
+                    "diskSpace",
+                    "pathRemap",
+                    "secretFingerprintMismatch",
+                    "missingSecretFingerprint",
+                    "confirmToken",
+                    "expiresAt",
+                    "operationId"
+                  ],
+                  "properties": {
+                    "fileName": {
+                      "type": "string"
+                    },
+                    "manifestStatus": {
+                      "type": "string",
+                      "enum": [
+                        "valid",
+                        "legacy"
+                      ]
+                    },
+                    "backup": {
+                      "$id": "AdminDatabaseRestorePreviewBackup",
+                      "type": "object",
+                      "required": [
+                        "fileName",
+                        "sizeBytes",
+                        "createdAt",
+                        "serverVersion",
+                        "schemaVersion",
+                        "migrationTags"
+                      ],
+                      "properties": {
+                        "fileName": {
+                          "type": "string"
+                        },
+                        "sizeBytes": {
+                          "type": "integer"
+                        },
+                        "createdAt": {
+                          "format": "date-time",
+                          "type": "string"
+                        },
+                        "serverVersion": {
+                          "type": "string"
+                        },
+                        "schemaVersion": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "migrationTags": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "tables": {
+                      "type": "array",
+                      "items": {
+                        "$id": "AdminDatabaseRestorePreviewTablesItem",
+                        "type": "object",
+                        "required": [
+                          "table",
+                          "rows"
+                        ],
+                        "properties": {
+                          "table": {
+                            "type": "string"
+                          },
+                          "rows": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    },
+                    "migration": {
+                      "$id": "AdminDatabaseRestorePreviewMigration",
+                      "type": "object",
+                      "required": [
+                        "direction",
+                        "backupApplied",
+                        "liveApplied",
+                        "liveTotal",
+                        "pendingAfterRestore",
+                        "backupTags"
+                      ],
+                      "properties": {
+                        "direction": {
+                          "type": "string",
+                          "enum": [
+                            "upgrade",
+                            "downgrade",
+                            "same"
+                          ]
+                        },
+                        "backupApplied": {
+                          "type": "integer"
+                        },
+                        "liveApplied": {
+                          "type": "integer"
+                        },
+                        "liveTotal": {
+                          "type": "integer"
+                        },
+                        "pendingAfterRestore": {
+                          "type": "integer"
+                        },
+                        "backupTags": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "activeStreams": {
+                      "type": "integer"
+                    },
+                    "blockedByStreams": {
+                      "type": "boolean"
+                    },
+                    "diskSpace": {
+                      "$id": "AdminDatabaseRestorePreviewDiskSpace",
+                      "type": "object",
+                      "required": [
+                        "requiredBytes",
+                        "availableBytes",
+                        "sufficient"
+                      ],
+                      "properties": {
+                        "requiredBytes": {
+                          "type": "integer"
+                        },
+                        "availableBytes": {
+                          "type": "integer"
+                        },
+                        "sufficient": {
+                          "type": "boolean"
+                        }
+                      }
+                    },
+                    "pathRemap": {
+                      "$id": "AdminDatabaseRestorePreviewPathRemap",
+                      "type": "object",
+                      "required": [
+                        "mappings",
+                        "rewrites",
+                        "unmappedRoots"
+                      ],
+                      "properties": {
+                        "mappings": {
+                          "type": "array",
+                          "items": {
+                            "$id": "LibraryPathMapping",
+                            "type": "object",
+                            "required": [
+                              "from",
+                              "to"
+                            ],
+                            "properties": {
+                              "from": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "to": {
+                                "minLength": 1,
+                                "type": "string"
+                              }
+                            }
+                          }
+                        },
+                        "rewrites": {
+                          "$id": "AdminDatabaseRestorePreviewPathRemapRewrites",
+                          "type": "object",
+                          "required": [
+                            "libraryPaths",
+                            "mediaFiles"
+                          ],
+                          "properties": {
+                            "libraryPaths": {
+                              "type": "integer"
+                            },
+                            "mediaFiles": {
+                              "type": "integer"
+                            }
+                          }
+                        },
+                        "unmappedRoots": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "secretFingerprintMismatch": {
+                      "type": "boolean"
+                    },
+                    "missingSecretFingerprint": {
+                      "type": "boolean"
+                    },
+                    "confirmToken": {
+                      "type": "string"
+                    },
+                    "expiresAt": {
+                      "type": "string"
+                    },
+                    "operationId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Response for status 202",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$id": "AdminDatabaseRestoreWithManifest",
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "restarting",
+                    "restoredFrom",
+                    "preRestoreBackup",
+                    "manifestStatus"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "restarting": {
+                      "type": "boolean"
+                    },
+                    "restoredFrom": {
+                      "type": "string"
+                    },
+                    "preRestoreBackup": {
+                      "type": "string"
+                    },
+                    "manifestStatus": {
+                      "type": "string",
+                      "enum": [
+                        "valid",
+                        "legacy"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Response for status 401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Response for status 404",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Response for status 409",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Response for status 429",
             "content": {
               "application/json": {
                 "schema": {
@@ -40058,6 +41165,7 @@
                 "properties": {
                   "code": {
                     "minLength": 6,
+                    "maxLength": 64,
                     "type": "string"
                   }
                 }
@@ -40074,6 +41182,7 @@
                 "properties": {
                   "code": {
                     "minLength": 6,
+                    "maxLength": 64,
                     "type": "string"
                   }
                 }
@@ -40090,6 +41199,7 @@
                 "properties": {
                   "code": {
                     "minLength": 6,
+                    "maxLength": 64,
                     "type": "string"
                   }
                 }
@@ -40441,6 +41551,7 @@
                   },
                   "code": {
                     "minLength": 1,
+                    "maxLength": 64,
                     "type": "string"
                   }
                 }
@@ -40465,6 +41576,7 @@
                   },
                   "code": {
                     "minLength": 1,
+                    "maxLength": 64,
                     "type": "string"
                   }
                 }
@@ -40489,6 +41601,7 @@
                   },
                   "code": {
                     "minLength": 1,
+                    "maxLength": 64,
                     "type": "string"
                   }
                 }
@@ -85639,6 +86752,116 @@
         }
       }
     },
+    "/v1/admin/settings/reset-notice": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "operationId": "getAdminSettingsResetNotice",
+        "summary": "Read the one-time notice listing settings reset after a rollback",
+        "description": "Read the one-time notice listing settings stored by a newer version that this server could not parse and fell back to defaults. Answers 404 once acknowledged or when there is none.",
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/admin.settingsResetNotice"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Response for status 401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Response for status 404",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Admin"
+        ],
+        "operationId": "deleteAdminSettingsResetNotice",
+        "summary": "Acknowledge the settings reset notice",
+        "description": "Acknowledge the one-time settings reset notice so it is not shown again.",
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Response for status 401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Response for status 404",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/admin/settings/export": {
       "get": {
         "tags": [
@@ -85822,7 +87045,270 @@
                         "operationId"
                       ],
                       "properties": {
-                        "plan": {},
+                        "plan": {
+                          "$id": "MaintenancePreviewPlan",
+                          "anyOf": [
+                            {
+                              "$id": "SettingsChangePlan",
+                              "type": "object",
+                              "required": [
+                                "kind",
+                                "items",
+                                "changed",
+                                "invalid",
+                                "restartRequired"
+                              ],
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "import",
+                                    "reset"
+                                  ]
+                                },
+                                "items": {
+                                  "type": "array",
+                                  "items": {
+                                    "$id": "SettingsChangePlanItem",
+                                    "type": "object",
+                                    "required": [
+                                      "key",
+                                      "group",
+                                      "before",
+                                      "after",
+                                      "status"
+                                    ],
+                                    "properties": {
+                                      "key": {
+                                        "type": "string"
+                                      },
+                                      "group": {
+                                        "type": "string"
+                                      },
+                                      "before": {},
+                                      "after": {},
+                                      "status": {
+                                        "type": "string",
+                                        "enum": [
+                                          "unchanged",
+                                          "changed",
+                                          "reset",
+                                          "invalid",
+                                          "secret-redacted"
+                                        ]
+                                      },
+                                      "restartRequired": {
+                                        "type": "boolean"
+                                      },
+                                      "sideEffects": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "reason": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                },
+                                "changed": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "invalid": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "restartRequired": {
+                                  "type": "boolean"
+                                }
+                              }
+                            },
+                            {
+                              "$id": "UpdateActionPlan",
+                              "type": "object",
+                              "required": [
+                                "action",
+                                "target",
+                                "installType",
+                                "fromVersion",
+                                "targetVersion",
+                                "assetName",
+                                "assetSize",
+                                "checksum",
+                                "force",
+                                "activeStreams"
+                              ],
+                              "properties": {
+                                "action": {
+                                  "type": "string",
+                                  "enum": [
+                                    "update-install",
+                                    "update-rollback"
+                                  ]
+                                },
+                                "target": {
+                                  "type": "string",
+                                  "enum": [
+                                    "server",
+                                    "web"
+                                  ]
+                                },
+                                "installType": {
+                                  "type": "string",
+                                  "enum": [
+                                    "archive",
+                                    "docker",
+                                    "dev"
+                                  ]
+                                },
+                                "fromVersion": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "targetVersion": {
+                                  "type": "string"
+                                },
+                                "assetName": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "assetSize": {
+                                  "minimum": 0,
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ]
+                                },
+                                "checksum": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "force": {
+                                  "type": "boolean"
+                                },
+                                "activeStreams": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "backupFileName": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "previousApiContractVersion": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "previousSchemaVersion": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "incompatiblePlugins": {
+                                  "type": "array",
+                                  "items": {
+                                    "$id": "IncompatibleRollbackPlugin",
+                                    "type": "object",
+                                    "required": [
+                                      "id",
+                                      "minServerVersion"
+                                    ],
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "minServerVersion": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            {
+                              "$id": "AdminUpdateInstallAllPlan",
+                              "type": "object",
+                              "required": [
+                                "components",
+                                "apiContractVersion",
+                                "activeStreams",
+                                "force"
+                              ],
+                              "properties": {
+                                "components": {
+                                  "$id": "AdminUpdateInstallAllPlanComponents",
+                                  "type": "object",
+                                  "required": [
+                                    "server",
+                                    "web"
+                                  ],
+                                  "properties": {
+                                    "server": {
+                                      "$id": "AdminUpdateInstallAllComponent",
+                                      "type": "object",
+                                      "required": [
+                                        "fromVersion",
+                                        "toVersion"
+                                      ],
+                                      "properties": {
+                                        "fromVersion": {
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "toVersion": {
+                                          "type": "string"
+                                        }
+                                      }
+                                    },
+                                    "web": {
+                                      "$id": "AdminUpdateInstallAllComponent",
+                                      "type": "object",
+                                      "required": [
+                                        "fromVersion",
+                                        "toVersion"
+                                      ],
+                                      "properties": {
+                                        "fromVersion": {
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "toVersion": {
+                                          "type": "string"
+                                        }
+                                      }
+                                    }
+                                  }
+                                },
+                                "apiContractVersion": {
+                                  "type": "string"
+                                },
+                                "activeStreams": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "force": {
+                                  "type": "boolean"
+                                }
+                              }
+                            }
+                          ]
+                        },
                         "confirmToken": {
                           "minLength": 1,
                           "type": "string"
@@ -86788,7 +88274,270 @@
                         "operationId"
                       ],
                       "properties": {
-                        "plan": {},
+                        "plan": {
+                          "$id": "MaintenancePreviewPlan",
+                          "anyOf": [
+                            {
+                              "$id": "SettingsChangePlan",
+                              "type": "object",
+                              "required": [
+                                "kind",
+                                "items",
+                                "changed",
+                                "invalid",
+                                "restartRequired"
+                              ],
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "import",
+                                    "reset"
+                                  ]
+                                },
+                                "items": {
+                                  "type": "array",
+                                  "items": {
+                                    "$id": "SettingsChangePlanItem",
+                                    "type": "object",
+                                    "required": [
+                                      "key",
+                                      "group",
+                                      "before",
+                                      "after",
+                                      "status"
+                                    ],
+                                    "properties": {
+                                      "key": {
+                                        "type": "string"
+                                      },
+                                      "group": {
+                                        "type": "string"
+                                      },
+                                      "before": {},
+                                      "after": {},
+                                      "status": {
+                                        "type": "string",
+                                        "enum": [
+                                          "unchanged",
+                                          "changed",
+                                          "reset",
+                                          "invalid",
+                                          "secret-redacted"
+                                        ]
+                                      },
+                                      "restartRequired": {
+                                        "type": "boolean"
+                                      },
+                                      "sideEffects": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "reason": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                },
+                                "changed": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "invalid": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "restartRequired": {
+                                  "type": "boolean"
+                                }
+                              }
+                            },
+                            {
+                              "$id": "UpdateActionPlan",
+                              "type": "object",
+                              "required": [
+                                "action",
+                                "target",
+                                "installType",
+                                "fromVersion",
+                                "targetVersion",
+                                "assetName",
+                                "assetSize",
+                                "checksum",
+                                "force",
+                                "activeStreams"
+                              ],
+                              "properties": {
+                                "action": {
+                                  "type": "string",
+                                  "enum": [
+                                    "update-install",
+                                    "update-rollback"
+                                  ]
+                                },
+                                "target": {
+                                  "type": "string",
+                                  "enum": [
+                                    "server",
+                                    "web"
+                                  ]
+                                },
+                                "installType": {
+                                  "type": "string",
+                                  "enum": [
+                                    "archive",
+                                    "docker",
+                                    "dev"
+                                  ]
+                                },
+                                "fromVersion": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "targetVersion": {
+                                  "type": "string"
+                                },
+                                "assetName": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "assetSize": {
+                                  "minimum": 0,
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ]
+                                },
+                                "checksum": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "force": {
+                                  "type": "boolean"
+                                },
+                                "activeStreams": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "backupFileName": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "previousApiContractVersion": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "previousSchemaVersion": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "incompatiblePlugins": {
+                                  "type": "array",
+                                  "items": {
+                                    "$id": "IncompatibleRollbackPlugin",
+                                    "type": "object",
+                                    "required": [
+                                      "id",
+                                      "minServerVersion"
+                                    ],
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "minServerVersion": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            {
+                              "$id": "AdminUpdateInstallAllPlan",
+                              "type": "object",
+                              "required": [
+                                "components",
+                                "apiContractVersion",
+                                "activeStreams",
+                                "force"
+                              ],
+                              "properties": {
+                                "components": {
+                                  "$id": "AdminUpdateInstallAllPlanComponents",
+                                  "type": "object",
+                                  "required": [
+                                    "server",
+                                    "web"
+                                  ],
+                                  "properties": {
+                                    "server": {
+                                      "$id": "AdminUpdateInstallAllComponent",
+                                      "type": "object",
+                                      "required": [
+                                        "fromVersion",
+                                        "toVersion"
+                                      ],
+                                      "properties": {
+                                        "fromVersion": {
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "toVersion": {
+                                          "type": "string"
+                                        }
+                                      }
+                                    },
+                                    "web": {
+                                      "$id": "AdminUpdateInstallAllComponent",
+                                      "type": "object",
+                                      "required": [
+                                        "fromVersion",
+                                        "toVersion"
+                                      ],
+                                      "properties": {
+                                        "fromVersion": {
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "toVersion": {
+                                          "type": "string"
+                                        }
+                                      }
+                                    }
+                                  }
+                                },
+                                "apiContractVersion": {
+                                  "type": "string"
+                                },
+                                "activeStreams": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "force": {
+                                  "type": "boolean"
+                                }
+                              }
+                            }
+                          ]
+                        },
                         "confirmToken": {
                           "minLength": 1,
                           "type": "string"
@@ -89125,8 +90874,8 @@
           "Admin"
         ],
         "operationId": "getAdminSystem",
-        "summary": "Retrieve runtime server information: memory usage, uptime, active streaming sessions, and queue health",
-        "description": "Retrieve runtime server information: memory usage, uptime, active streaming sessions, and queue health.",
+        "summary": "Retrieve runtime server information: memory usage, uptime, active streaming sessions, queue health, backup freshness, last restore duration and stale configured path warnings",
+        "description": "Retrieve runtime server information: memory usage, uptime, active streaming sessions, queue health, backup freshness (last verified copy age), last restore duration, and stale configured data path warnings.",
         "responses": {
           "200": {
             "description": "Response for status 200",
@@ -89699,15 +91448,6 @@
                               "warning",
                               "critical"
                             ]
-                          },
-                          "metric": {
-                            "type": "number"
-                          },
-                          "threshold": {
-                            "type": "number"
-                          },
-                          "workerId": {
-                            "type": "string"
                           },
                           "timestamp": {
                             "anyOf": [
@@ -95751,6 +97491,169 @@
         }
       }
     },
+    "/v1/admin/database/restore-result": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "operationId": "getAdminDatabaseRestoreResult",
+        "summary": "Read the persisted result of the last database restore",
+        "description": "Read the terminal result of the last database restore after restart: whether the swap completed or failed, whether the previous database was restored, and how long it took. Answers 404 once acknowledged or when there is none.",
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "fileName",
+                    "outcome",
+                    "reverted",
+                    "fingerprintMismatch",
+                    "operationId",
+                    "preRestoreBackup",
+                    "completedAt",
+                    "durationMs",
+                    "acknowledged"
+                  ],
+                  "properties": {
+                    "fileName": {
+                      "type": "string"
+                    },
+                    "outcome": {
+                      "type": "string",
+                      "enum": [
+                        "completed",
+                        "failed"
+                      ]
+                    },
+                    "reverted": {
+                      "type": "boolean"
+                    },
+                    "fingerprintMismatch": {
+                      "type": "boolean"
+                    },
+                    "operationId": {
+                      "type": "string"
+                    },
+                    "preRestoreBackup": {
+                      "nullable": true,
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "completedAt": {
+                      "type": "string"
+                    },
+                    "durationMs": {
+                      "nullable": true,
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "acknowledged": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Response for status 401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Response for status 404",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Admin"
+        ],
+        "operationId": "deleteAdminDatabaseRestoreResult",
+        "summary": "Acknowledge the persisted restore result",
+        "description": "Acknowledge the persisted terminal result of the last database restore so it is shown only once.",
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$id": "SuccessResponse",
+                  "type": "object",
+                  "required": [
+                    "success"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Response for status 401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Response for status 404",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/admin/database/backups": {
       "get": {
         "tags": [
@@ -95834,42 +97737,11 @@
         ],
         "operationId": "createAdminDatabaseBackup",
         "summary": "Create a database backup or store an upload",
-        "description": "Create an online SQLite database backup immediately using VACUUM INTO, or store an uploaded SQLite backup (multipart `file`) after a SQLite check. Uploads are refused unless system.database.backupUploadEnabled is on.",
+        "description": "Create an online SQLite database backup immediately using VACUUM INTO, or stream an uploaded SQLite backup (multipart `file`, capped by system.database.backupUploadMaxBytes) to staging after a SQLite check. Uploads are refused unless system.database.backupUploadEnabled is on.",
         "requestBody": {
           "required": true,
+          "description": "Multipart `file` SQLite backup; streamed to staging with a configurable ceiling (default 2147483648 bytes).",
           "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": [
-                  "file"
-                ],
-                "properties": {
-                  "file": {
-                    "default": "File",
-                    "maxSize": 52428800,
-                    "type": "string",
-                    "format": "binary"
-                  }
-                }
-              }
-            },
-            "application/x-www-form-urlencoded": {
-              "schema": {
-                "type": "object",
-                "required": [
-                  "file"
-                ],
-                "properties": {
-                  "file": {
-                    "default": "File",
-                    "maxSize": 52428800,
-                    "type": "string",
-                    "format": "binary"
-                  }
-                }
-              }
-            },
             "multipart/form-data": {
               "schema": {
                 "type": "object",
@@ -95878,8 +97750,6 @@
                 ],
                 "properties": {
                   "file": {
-                    "default": "File",
-                    "maxSize": 52428800,
                     "type": "string",
                     "format": "binary"
                   }
@@ -95927,6 +97797,16 @@
                       ]
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
                 }
               }
             }
@@ -103265,7 +105145,270 @@
                         "operationId"
                       ],
                       "properties": {
-                        "plan": {},
+                        "plan": {
+                          "$id": "MaintenancePreviewPlan",
+                          "anyOf": [
+                            {
+                              "$id": "SettingsChangePlan",
+                              "type": "object",
+                              "required": [
+                                "kind",
+                                "items",
+                                "changed",
+                                "invalid",
+                                "restartRequired"
+                              ],
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "import",
+                                    "reset"
+                                  ]
+                                },
+                                "items": {
+                                  "type": "array",
+                                  "items": {
+                                    "$id": "SettingsChangePlanItem",
+                                    "type": "object",
+                                    "required": [
+                                      "key",
+                                      "group",
+                                      "before",
+                                      "after",
+                                      "status"
+                                    ],
+                                    "properties": {
+                                      "key": {
+                                        "type": "string"
+                                      },
+                                      "group": {
+                                        "type": "string"
+                                      },
+                                      "before": {},
+                                      "after": {},
+                                      "status": {
+                                        "type": "string",
+                                        "enum": [
+                                          "unchanged",
+                                          "changed",
+                                          "reset",
+                                          "invalid",
+                                          "secret-redacted"
+                                        ]
+                                      },
+                                      "restartRequired": {
+                                        "type": "boolean"
+                                      },
+                                      "sideEffects": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "reason": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                },
+                                "changed": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "invalid": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "restartRequired": {
+                                  "type": "boolean"
+                                }
+                              }
+                            },
+                            {
+                              "$id": "UpdateActionPlan",
+                              "type": "object",
+                              "required": [
+                                "action",
+                                "target",
+                                "installType",
+                                "fromVersion",
+                                "targetVersion",
+                                "assetName",
+                                "assetSize",
+                                "checksum",
+                                "force",
+                                "activeStreams"
+                              ],
+                              "properties": {
+                                "action": {
+                                  "type": "string",
+                                  "enum": [
+                                    "update-install",
+                                    "update-rollback"
+                                  ]
+                                },
+                                "target": {
+                                  "type": "string",
+                                  "enum": [
+                                    "server",
+                                    "web"
+                                  ]
+                                },
+                                "installType": {
+                                  "type": "string",
+                                  "enum": [
+                                    "archive",
+                                    "docker",
+                                    "dev"
+                                  ]
+                                },
+                                "fromVersion": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "targetVersion": {
+                                  "type": "string"
+                                },
+                                "assetName": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "assetSize": {
+                                  "minimum": 0,
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ]
+                                },
+                                "checksum": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "force": {
+                                  "type": "boolean"
+                                },
+                                "activeStreams": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "backupFileName": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "previousApiContractVersion": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "previousSchemaVersion": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "incompatiblePlugins": {
+                                  "type": "array",
+                                  "items": {
+                                    "$id": "IncompatibleRollbackPlugin",
+                                    "type": "object",
+                                    "required": [
+                                      "id",
+                                      "minServerVersion"
+                                    ],
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "minServerVersion": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            {
+                              "$id": "AdminUpdateInstallAllPlan",
+                              "type": "object",
+                              "required": [
+                                "components",
+                                "apiContractVersion",
+                                "activeStreams",
+                                "force"
+                              ],
+                              "properties": {
+                                "components": {
+                                  "$id": "AdminUpdateInstallAllPlanComponents",
+                                  "type": "object",
+                                  "required": [
+                                    "server",
+                                    "web"
+                                  ],
+                                  "properties": {
+                                    "server": {
+                                      "$id": "AdminUpdateInstallAllComponent",
+                                      "type": "object",
+                                      "required": [
+                                        "fromVersion",
+                                        "toVersion"
+                                      ],
+                                      "properties": {
+                                        "fromVersion": {
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "toVersion": {
+                                          "type": "string"
+                                        }
+                                      }
+                                    },
+                                    "web": {
+                                      "$id": "AdminUpdateInstallAllComponent",
+                                      "type": "object",
+                                      "required": [
+                                        "fromVersion",
+                                        "toVersion"
+                                      ],
+                                      "properties": {
+                                        "fromVersion": {
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "toVersion": {
+                                          "type": "string"
+                                        }
+                                      }
+                                    }
+                                  }
+                                },
+                                "apiContractVersion": {
+                                  "type": "string"
+                                },
+                                "activeStreams": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "force": {
+                                  "type": "boolean"
+                                }
+                              }
+                            }
+                          ]
+                        },
                         "confirmToken": {
                           "minLength": 1,
                           "type": "string"
@@ -103494,7 +105637,270 @@
                         "operationId"
                       ],
                       "properties": {
-                        "plan": {},
+                        "plan": {
+                          "$id": "MaintenancePreviewPlan",
+                          "anyOf": [
+                            {
+                              "$id": "SettingsChangePlan",
+                              "type": "object",
+                              "required": [
+                                "kind",
+                                "items",
+                                "changed",
+                                "invalid",
+                                "restartRequired"
+                              ],
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "import",
+                                    "reset"
+                                  ]
+                                },
+                                "items": {
+                                  "type": "array",
+                                  "items": {
+                                    "$id": "SettingsChangePlanItem",
+                                    "type": "object",
+                                    "required": [
+                                      "key",
+                                      "group",
+                                      "before",
+                                      "after",
+                                      "status"
+                                    ],
+                                    "properties": {
+                                      "key": {
+                                        "type": "string"
+                                      },
+                                      "group": {
+                                        "type": "string"
+                                      },
+                                      "before": {},
+                                      "after": {},
+                                      "status": {
+                                        "type": "string",
+                                        "enum": [
+                                          "unchanged",
+                                          "changed",
+                                          "reset",
+                                          "invalid",
+                                          "secret-redacted"
+                                        ]
+                                      },
+                                      "restartRequired": {
+                                        "type": "boolean"
+                                      },
+                                      "sideEffects": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "reason": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                },
+                                "changed": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "invalid": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "restartRequired": {
+                                  "type": "boolean"
+                                }
+                              }
+                            },
+                            {
+                              "$id": "UpdateActionPlan",
+                              "type": "object",
+                              "required": [
+                                "action",
+                                "target",
+                                "installType",
+                                "fromVersion",
+                                "targetVersion",
+                                "assetName",
+                                "assetSize",
+                                "checksum",
+                                "force",
+                                "activeStreams"
+                              ],
+                              "properties": {
+                                "action": {
+                                  "type": "string",
+                                  "enum": [
+                                    "update-install",
+                                    "update-rollback"
+                                  ]
+                                },
+                                "target": {
+                                  "type": "string",
+                                  "enum": [
+                                    "server",
+                                    "web"
+                                  ]
+                                },
+                                "installType": {
+                                  "type": "string",
+                                  "enum": [
+                                    "archive",
+                                    "docker",
+                                    "dev"
+                                  ]
+                                },
+                                "fromVersion": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "targetVersion": {
+                                  "type": "string"
+                                },
+                                "assetName": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "assetSize": {
+                                  "minimum": 0,
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ]
+                                },
+                                "checksum": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "force": {
+                                  "type": "boolean"
+                                },
+                                "activeStreams": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "backupFileName": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "previousApiContractVersion": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "previousSchemaVersion": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "incompatiblePlugins": {
+                                  "type": "array",
+                                  "items": {
+                                    "$id": "IncompatibleRollbackPlugin",
+                                    "type": "object",
+                                    "required": [
+                                      "id",
+                                      "minServerVersion"
+                                    ],
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "minServerVersion": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            {
+                              "$id": "AdminUpdateInstallAllPlan",
+                              "type": "object",
+                              "required": [
+                                "components",
+                                "apiContractVersion",
+                                "activeStreams",
+                                "force"
+                              ],
+                              "properties": {
+                                "components": {
+                                  "$id": "AdminUpdateInstallAllPlanComponents",
+                                  "type": "object",
+                                  "required": [
+                                    "server",
+                                    "web"
+                                  ],
+                                  "properties": {
+                                    "server": {
+                                      "$id": "AdminUpdateInstallAllComponent",
+                                      "type": "object",
+                                      "required": [
+                                        "fromVersion",
+                                        "toVersion"
+                                      ],
+                                      "properties": {
+                                        "fromVersion": {
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "toVersion": {
+                                          "type": "string"
+                                        }
+                                      }
+                                    },
+                                    "web": {
+                                      "$id": "AdminUpdateInstallAllComponent",
+                                      "type": "object",
+                                      "required": [
+                                        "fromVersion",
+                                        "toVersion"
+                                      ],
+                                      "properties": {
+                                        "fromVersion": {
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "toVersion": {
+                                          "type": "string"
+                                        }
+                                      }
+                                    }
+                                  }
+                                },
+                                "apiContractVersion": {
+                                  "type": "string"
+                                },
+                                "activeStreams": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "force": {
+                                  "type": "boolean"
+                                }
+                              }
+                            }
+                          ]
+                        },
                         "confirmToken": {
                           "minLength": 1,
                           "type": "string"

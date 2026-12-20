@@ -3,15 +3,15 @@ import { join } from "node:path";
 import { hashBackupFile } from "@/services/admin/database/backup-file-hash.utils";
 import { backupManifestPath, inspectBackupManifest } from "@/services/admin/database/backup-manifest.utils";
 import { constantTimeEquals } from "@/utils/crypto/crypto.utils";
-import { type DomainError, isMissingFile } from "@/utils/errors/domain.errors";
-import { restrictToOwnerSync, statWithTimeout, withTempPath } from "@/utils/filesystem/file.utils";
+import { DomainError, isMissingFile } from "@/utils/errors/domain.errors";
+import { getFileLinkStats, restrictToOwnerSync, statWithTimeout, withTempPath } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { safeParseJson } from "@/utils/text/json.utils";
 import { isNonEmptyString, isRecord } from "@/utils/types/type.utils";
 import type { BackupReplication, LocalBackupTarget } from "./backup-targets.types";
 import { BACKUP_FILE_PATTERN, backupManifestName, newestVerifiedHint, selectBackupsToDelete, targetError } from "./backup-targets.utils";
 
-const logger = createLogger("LocalBackupTarget");
+export const localTargetLogger = createLogger("LocalBackupTarget");
 
 /**
  * An upload copies through `<backup>.<uuid>.tmp` (and its manifest twin) in this directory, and a
@@ -44,9 +44,40 @@ async function copyAtomically(source: string, destination: string, id: string): 
 	}
 }
 
+/**
+ * Creates the target folder owner-only when it is missing. An existing operator folder is never chmodded:
+ * its mode belongs to the operator, and a non-owner-only mode is logged as a warning instead. The target
+ * must be a real directory, not a regular file or a symbolic link.
+ */
+async function ensureTargetDirectory(target: LocalBackupTarget): Promise<void> {
+	const linkStats = await getFileLinkStats(target.dir);
+	if (linkStats && (linkStats.isSymbolicLink() || !linkStats.isDirectory())) {
+		throw targetError("backup.target_invalid", "Local backup target must be a directory and not a symbolic link", target.id);
+	}
+	let stats = await statWithTimeout(target.dir).catch((error: unknown) => {
+		if (isMissingFile(error)) return null;
+		throw error;
+	});
+	if (!stats) {
+		await mkdir(target.dir, { recursive: true, mode: 0o700 });
+		restrictToOwnerSync(target.dir, "directory");
+		stats = await statWithTimeout(target.dir);
+	}
+	if (!stats.isDirectory()) {
+		throw targetError("backup.target_invalid", "Local backup target must be a directory", target.id);
+	}
+	if ((stats.mode & 0o077) !== 0) {
+		localTargetLogger.warn("Local backup target directory is not owner-only; leaving its mode unchanged", {
+			targetId: target.id,
+			dir: target.dir,
+			mode: (stats.mode & 0o777).toString(8),
+		});
+	}
+}
+
 /** Copies the SQLite file and its sidecar, then re-reads both from the destination before accepting them. */
 export async function uploadLocal(target: LocalBackupTarget, replication: BackupReplication): Promise<void> {
-	await mkdir(target.dir, { recursive: true, mode: 0o700 });
+	await ensureTargetDirectory(target);
 	const destination = join(target.dir, replication.fileName);
 	// awaits: sequential — the database and its sidecar are copied, then verified, in that order
 	await copyAtomically(replication.filePath, destination, target.id);
@@ -79,8 +110,9 @@ async function findNewestVerified(dir: string, names: readonly string[]): Promis
 
 export async function testLocal(target: LocalBackupTarget): Promise<void> {
 	try {
-		await mkdir(target.dir, { recursive: true, mode: 0o700 });
+		await ensureTargetDirectory(target);
 	} catch (error) {
+		if (error instanceof DomainError && error.code === "backup.target_invalid") throw error;
 		throw targetError("backup.target_unreachable", "Local backup directory cannot be created", target.id, error);
 	}
 }
@@ -101,11 +133,11 @@ async function sweepAbandonedCopies(dir: string, entries: readonly string[]): Pr
 			if (Date.now() - stats.mtimeMs <= ABANDONED_COPY_MAX_AGE_MS) continue;
 
 			await unlink(path);
-			logger.info("Removed abandoned backup copy temp", { fileName: name });
+			localTargetLogger.info("Removed abandoned backup copy temp", { fileName: name });
 		} catch (error) {
 			if (isMissingFile(error)) continue;
 
-			logger.warn("Failed to remove abandoned backup copy temp", { fileName: name, error });
+			localTargetLogger.warn("Failed to remove abandoned backup copy temp", { fileName: name, error });
 		}
 	}
 }

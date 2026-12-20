@@ -29,7 +29,9 @@ This page covers the one path that keeps a server on a desktop and opens it from
 
 4. Allow inbound traffic on the PC's firewall for TCP `APP_PORT` (3030) and UDP `discovery.port` (7878). Without the UDP rule, devices that rely on discovery will not find the server; typing the URL still works.
 
-5. First-run setup: with `SETUP_TOKEN_ENABLED` at its default `false`, the first administrator can be created only from a loopback address on this PC (for example in a browser on the PC itself). To create it from another device on the LAN, set `SETUP_TOKEN_ENABLED=true` first and use the token, before the server is reachable from outside (`docs/security.md`).
+5. First-run setup: with `SETUP_TOKEN_ENABLED` at its default `false`, the first administrator can be created only from a loopback address on this PC (for example in a browser on the PC itself). To create it from another device on the LAN, set `SETUP_TOKEN_ENABLED=true` first and use the token, before the server is reachable from outside (`docs/security.md`). While setup is incomplete and no `APP_PUBLIC_URL` is set, `GET /setup` advertises every non-loopback IPv4 and IPv6 interface address with its family and interface label (`lanEndpoints`, and the same URLs in `lanAddresses`), so the wizard shows reachable addresses for containers, VPNs and physical adapters alike. That address list and the setup status are public by design; complete setup or set a public URL to stop exposing it.
+
+   A clean install can also restore an existing backup before creating an administrator: `POST /setup/restore` validates a backup from the backups folder and queues a restore that skips the wizard after the restart. It uses the same setup token/loopback rule as `POST /setup` (`docs/update-recovery.md`).
 
 ### Host names and origins
 

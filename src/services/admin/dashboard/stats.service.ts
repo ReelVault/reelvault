@@ -3,6 +3,9 @@ import type { AdminCacheStats, AdminStats, WorkerQueueStats } from "@reelvault/s
 import { serverConfig } from "@/config/server/server.config";
 import { sessionLifecycleService } from "@/modules/streaming/sessions/session-lifecycle.service";
 import { adminStatsRepository } from "@/repositories/admin/admin-stats.repository";
+import { databaseBackupService } from "@/services/admin/database/database-backup.service";
+import { readLastRestoreResult } from "@/services/admin/database/restore-result.service";
+import { detectStalePathSettings, type StalePathWarning } from "@/services/admin/settings/stale-paths.service";
 import { resourceAllocator } from "@/system/resource-allocator.service";
 import { measureDirectory } from "@/system/server-data.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
@@ -39,10 +42,27 @@ function sumWorkerCounters(queues: Array<{ active: number; waiting: number; comp
 	return total;
 }
 
+export interface AdminBackupStatus {
+	lastVerifiedAt: string | null;
+	lastVerifiedAgeSeconds: number | null;
+	lastRestore: {
+		fileName: string;
+		outcome: "completed" | "failed";
+		completedAt: string;
+		durationMs: number | null;
+	} | null;
+}
+
+export type AdminStatsWithExtras = AdminStats & {
+	backup: AdminBackupStatus;
+	pathWarnings: StalePathWarning[];
+};
+
 /** Dashboard counters. Full-table aggregates, so the caller caches the result. */
-export async function computeStats(): Promise<AdminStats> {
+export async function computeStats(): Promise<AdminStatsWithExtras> {
+	const nowMs = Date.now();
 	const activeSessions = sessionLifecycleService.getActiveSessions();
-	const [workerQueues, mediaRow, metadataRow, markersRow] = await Promise.all([
+	const [workerQueues, mediaRow, metadataRow, markersRow, latestVerifiedBackup, lastRestore, pathWarnings] = await Promise.all([
 		workerStatsCache
 			.getOrSet("stats", () => workerService.getStats())
 			.catch((error: unknown) => {
@@ -53,9 +73,21 @@ export async function computeStats(): Promise<AdminStats> {
 		adminStatsRepository.getMediaStats(),
 		adminStatsRepository.getMetadataStats(),
 		adminStatsRepository.getMarkerStats(),
+		databaseBackupService.getLatestVerifiedBackupSummary().catch((error: unknown) => {
+			statsLogger.warn("Could not read the latest verified backup age", { error });
+
+			return null;
+		}),
+		readLastRestoreResult(),
+		detectStalePathSettings().catch((error: unknown) => {
+			statsLogger.warn("Could not check stored data paths", { error });
+
+			return [];
+		}),
 	]);
 
 	const systemSnapshot = resourceAllocator.getCurrentSnapshot();
+	const lastVerifiedMs = latestVerifiedBackup ? Date.parse(latestVerifiedBackup.createdAt) : Number.NaN;
 
 	return {
 		uptime: process.uptime(),
@@ -94,6 +126,19 @@ export async function computeStats(): Promise<AdminStats> {
 			highlightsCount: markersRow.highlightsCount ?? 0,
 			fromPluginsCount: markersRow.fromPluginsCount ?? 0,
 		},
+		backup: {
+			lastVerifiedAt: latestVerifiedBackup?.createdAt ?? null,
+			lastVerifiedAgeSeconds: Number.isFinite(lastVerifiedMs) ? Math.max(0, Math.floor((nowMs - lastVerifiedMs) / 1000)) : null,
+			lastRestore: lastRestore
+				? {
+						fileName: lastRestore.fileName,
+						outcome: lastRestore.outcome,
+						completedAt: lastRestore.completedAt,
+						durationMs: lastRestore.durationMs,
+					}
+				: null,
+		},
+		pathWarnings,
 	};
 }
 

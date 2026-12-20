@@ -20,9 +20,15 @@ import type { AdminAuditContext } from "@/services/admin/audit/audit-context.typ
 import { consumeConfirmation, issueConfirmation, verifyConfirmation } from "@/services/admin/database/maintenance-confirmation.service";
 import { publishMaintenanceProgress } from "@/services/admin/database/maintenance-progress.publisher";
 import { buildSettingsChangePlan, type SettingsChangePlanInput } from "@/services/admin/settings/settings-change-plan.builder";
+import { acknowledgeSettingsResetNotice, readSettingsResetNotice } from "@/services/admin/settings/settings-reset-notice.service";
 import { systemSettingsService } from "@/services/admin/settings/system-settings.service";
 import { assertUserId, DomainError } from "@/utils/errors/domain.errors";
 import { isRecord } from "@/utils/types/type.utils";
+
+const SettingsResetNoticeSchema = t.Object({
+	resetKeys: t.Array(t.String()),
+	detectedAt: t.String(),
+});
 
 const ConfirmationFieldsSchema = t.Object({
 	confirmToken: t.Optional(t.String({ minLength: 1, maxLength: 256 })),
@@ -142,6 +148,7 @@ function resetWrite(context: AdminAuditContext) {
 
 export const adminSettingsRoutes = adminShell()
 	.model({
+		"admin.settingsResetNotice": SettingsResetNoticeSchema,
 		"admin.systemSettings": SystemSettingsGroupedSchema,
 		"admin.updateSystemSettings": UpdateSystemSettingsSchema,
 		"admin.resetSystemSettings": ResetSystemSettingsSchema,
@@ -172,6 +179,53 @@ export const adminSettingsRoutes = adminShell()
 			description: "Update one or more dynamic system settings in real time.",
 		},
 	})
+	.get(
+		"/settings/reset-notice",
+		async () => {
+			const notice = await readSettingsResetNotice();
+			if (!notice) {
+				throw new DomainError("not_found", "No unacknowledged settings reset notice", {
+					code: "entity.not_found",
+					params: { entityType: "settings_reset_notice" },
+				});
+			}
+
+			return notice;
+		},
+		{
+			rateLimit: routeLimit("admin-settings-reset-notice-get", 30),
+			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.settingsResetNotice" },
+			detail: {
+				operationId: "getAdminSettingsResetNotice",
+				summary: "Read the one-time notice listing settings reset after a rollback",
+				description:
+					"Read the one-time notice listing settings stored by a newer version that this server could not parse and fell back to defaults. Answers 404 once acknowledged or when there is none.",
+			},
+		},
+	)
+	.delete(
+		"/settings/reset-notice",
+		async () => {
+			const existed = await acknowledgeSettingsResetNotice();
+			if (!existed) {
+				throw new DomainError("not_found", "No unacknowledged settings reset notice", {
+					code: "entity.not_found",
+					params: { entityType: "settings_reset_notice" },
+				});
+			}
+
+			return { success: true };
+		},
+		{
+			rateLimit: routeLimit("admin-settings-reset-notice-ack", 30),
+			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: t.Object({ success: t.Boolean() }) },
+			detail: {
+				operationId: "deleteAdminSettingsResetNotice",
+				summary: "Acknowledge the settings reset notice",
+				description: "Acknowledge the one-time settings reset notice so it is not shown again.",
+			},
+		},
+	)
 	.get("/settings/export", async () => await systemSettingsService.exportSettings(), {
 		rateLimit: routeLimit("admin-settings-export", 10),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.systemSettingsExport" },

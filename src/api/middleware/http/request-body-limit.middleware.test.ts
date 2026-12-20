@@ -1,10 +1,17 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import Elysia from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
+import { BACKUP_UPLOAD_MULTIPART_OVERHEAD_BYTES, DEFAULT_BACKUP_UPLOAD_MAX_BYTES } from "@/config/server/server.constants";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { requestBodyLimitFor, requestBodyLimitMiddleware } from "./request-body-limit.middleware";
 
 const DEFAULT_BODY_LIMIT_BYTES = 2 * 1024 * 1024;
 const UPLOAD_BODY_LIMIT_BYTES = 50 * 1024 * 1024;
+const BACKUP_UPLOAD_LIMIT_BYTES = 2 * 1024 * 1024 * 1024;
+
+afterEach(() => {
+	systemSettingsStore.deleteRuntimeValues(["system.database.backupUploadMaxBytes"]);
+});
 
 function createHarness() {
 	let loginCalls = 0;
@@ -94,7 +101,7 @@ test("an upload route refuses a declared body above its own cap", async () => {
 	expect(harness.uploadCalls()).toBe(0);
 });
 
-test("the gate does not block a request without Content-Length", async () => {
+test("a body-bearing request without Content-Length is refused before the handler runs", async () => {
 	const harness = createHarness();
 	const request = new Request("http://localhost/v1/auth/login", {
 		method: "POST",
@@ -105,8 +112,24 @@ test("the gate does not block a request without Content-Length", async () => {
 
 	const response = await harness.app.handle(request);
 
-	expect(response.status).toBe(200);
-	expect(harness.loginCalls()).toBe(1);
+	expect(response.status).toBe(413);
+	expect(await response.json()).toMatchObject({ code: "validation.payload_length_required" });
+	expect(harness.loginCalls()).toBe(0);
+});
+
+test("a body-bearing request with a non-numeric Content-Length is refused before the handler runs", async () => {
+	const harness = createHarness();
+	const request = new Request("http://localhost/v1/auth/login", {
+		method: "POST",
+		headers: { "content-type": "application/json", "content-length": "-1" },
+		body: "{}",
+	});
+
+	const response = await harness.app.handle(request);
+
+	expect(response.status).toBe(413);
+	expect(await response.json()).toMatchObject({ code: "validation.payload_length_required" });
+	expect(harness.loginCalls()).toBe(0);
 });
 
 test("the path policy uses exact routes, not substrings", () => {
@@ -118,7 +141,6 @@ test("the path policy uses exact routes, not substrings", () => {
 });
 
 test("the 1.7 upload routes get the same limit as their t.File schema", () => {
-	expect(requestBodyLimitFor("POST", "/v1/admin/database/backups")).toBe(UPLOAD_BODY_LIMIT_BYTES);
 	expect(requestBodyLimitFor("PUT", "/v1/metadata/m1/images/poster")).toBe(UPLOAD_BODY_LIMIT_BYTES);
 	expect(requestBodyLimitFor("POST", "/v1/subtitles")).toBe(1024 * 1024);
 	// The JSON sibling of the same route is not an upload.
@@ -193,4 +215,36 @@ test("a chunked body is refused on every route with the envelope, so the Bun bac
 	expect(await upload.json()).toMatchObject({ code: "validation.payload_length_required" });
 	expect(harness.loginCalls()).toBe(0);
 	expect(harness.uploadCalls()).toBe(0);
+});
+
+test("a backup upload admits the configurable backup ceiling plus multipart framing instead of the 50 MiB transport cap", () => {
+	expect(DEFAULT_BACKUP_UPLOAD_MAX_BYTES).toBe(BACKUP_UPLOAD_LIMIT_BYTES);
+	expect(requestBodyLimitFor("POST", "/v1/admin/database/backups")).toBe(
+		BACKUP_UPLOAD_LIMIT_BYTES + BACKUP_UPLOAD_MULTIPART_OVERHEAD_BYTES,
+	);
+	expect(requestBodyLimitFor("POST", "/v1/admin/database/backups/upload")).toBe(
+		BACKUP_UPLOAD_LIMIT_BYTES + BACKUP_UPLOAD_MULTIPART_OVERHEAD_BYTES,
+	);
+
+	systemSettingsStore.setRuntimeValue("system.database.backupUploadMaxBytes", 3 * 1024 * 1024 * 1024);
+	expect(requestBodyLimitFor("POST", "/v1/admin/database/backups")).toBe(3 * 1024 * 1024 * 1024 + BACKUP_UPLOAD_MULTIPART_OVERHEAD_BYTES);
+});
+
+test("a declared backup upload above the configured cap plus framing is refused before the handler runs", async () => {
+	const harness = createHarness();
+	const bodyLimit = BACKUP_UPLOAD_LIMIT_BYTES + BACKUP_UPLOAD_MULTIPART_OVERHEAD_BYTES;
+	const declared = bodyLimit + 1;
+	const request = new Request("http://localhost/v1/admin/database/backups", {
+		method: "POST",
+		headers: { "content-type": "multipart/form-data; boundary=x", "content-length": String(declared) },
+		body: "{}",
+	});
+
+	const response = await harness.app.handle(request);
+
+	expect(response.status).toBe(413);
+	expect(await response.json()).toMatchObject({
+		code: "validation.payload_too_large",
+		params: { limitBytes: bodyLimit, receivedBytes: declared },
+	});
 });

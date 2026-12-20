@@ -94,11 +94,13 @@ afterEach(() => {
 });
 
 function legacyPost(path: string, body: object): Promise<Response> {
+	const payload = JSON.stringify(body);
+
 	return app.handle(
 		new Request(`http://localhost/v1${path}`, {
 			method: "POST",
-			headers,
-			body: JSON.stringify(body),
+			headers: { ...headers, "content-length": String(Buffer.byteLength(payload)) },
+			body: payload,
 		}),
 	);
 }

@@ -206,17 +206,40 @@ test("a saved but inactive announcement stays hidden until an administrator acti
 	expect(body).toMatchObject({ title: "Draft", level: "warning", active: true });
 });
 
-test("the setup state carries the LAN addresses of a server that still needs setup", async () => {
+test("the setup state carries the labeled LAN endpoints of a server that still needs setup", async () => {
+	const lanEndpoints = [
+		{
+			url: "http://192.168.1.10:3030",
+			address: "192.168.1.10",
+			family: "IPv4" as const,
+			interface: "eth0",
+			label: "eth0 (IPv4)",
+		},
+		{
+			url: "http://[fe80::1]:3030",
+			address: "fe80::1",
+			family: "IPv6" as const,
+			interface: "eth0",
+			label: "eth0 (IPv6)",
+		},
+	];
 	stubs.push(
 		stubMethod(firstRunSetupService, "getStatus", async () => ({
 			required: true,
 			tokenRequired: false,
-			lanAddresses: ["http://192.168.1.10:3030"],
+			lanAddresses: ["http://192.168.1.10:3030", "http://[fe80::1]:3030"],
+			lanEndpoints,
 			discoveryEnabled: true,
 		})),
 	);
 
 	const { body } = await read("/setup");
 
-	expect(body).toMatchObject({ required: true, next: "setup", lanAddresses: ["http://192.168.1.10:3030"], discoveryEnabled: true });
+	expect(body).toMatchObject({
+		required: true,
+		next: "setup",
+		lanAddresses: ["http://192.168.1.10:3030", "http://[fe80::1]:3030"],
+		lanEndpoints,
+		discoveryEnabled: true,
+	});
 });

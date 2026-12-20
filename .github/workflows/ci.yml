@@ -268,6 +268,35 @@ jobs:
             shard-measured.json
           retention-days: 1
 
+  windows-typecheck:
+    name: Windows typecheck
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          filter: blob:none
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - name: Cache node_modules
+        uses: actions/cache@v6
+        with:
+          path: node_modules
+          key: ${{ runner.os }}-${{ runner.arch }}-node_modules-${{ hashFiles('bun.lock', 'package.json', 'patches/*.patch') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-node_modules-
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck
+        run: bun run lint types
+
   # Folds the shard timings into the file PRs restore and checks the merged coverage
   # floor (16 is the shard count: a missing shard must fail, not shrink the
   # denominator). The verify step proves the shards together ran every test file and
@@ -374,7 +403,7 @@ jobs:
   # run nobody watches (it is skipped on push/PR, where the sharded suite runs).
   quality-gate:
     name: Code quality and tests
-    needs: [checks, type-aware-lint, tests, test-results, randomized]
+    needs: [checks, type-aware-lint, windows-typecheck, tests, test-results, randomized]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -383,6 +412,7 @@ jobs:
         env:
           CHECKS_RESULT: ${{ needs.checks.result }}
           OXLINT_RESULT: ${{ needs.type-aware-lint.result }}
+          WINDOWS_RESULT: ${{ needs.windows-typecheck.result }}
           TESTS_RESULT: ${{ needs.tests.result }}
           RESULTS_RESULT: ${{ needs.test-results.result }}
           RANDOMIZED_RESULT: ${{ needs.randomized.result }}
@@ -390,6 +420,7 @@ jobs:
           set -euo pipefail
           test "$CHECKS_RESULT" = "success"
           test "$OXLINT_RESULT" = "success"
+          test "$WINDOWS_RESULT" = "success"
           test "$TESTS_RESULT" = "success"
           test "$RESULTS_RESULT" = "success"
           # Only the nightly and manual runs execute it; everywhere else it is skipped.

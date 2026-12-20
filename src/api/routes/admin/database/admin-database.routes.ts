@@ -1,14 +1,12 @@
 import {
 	AdminDatabaseBackupWithManifestListSchema,
 	AdminDatabaseBackupWithManifestSchema,
-	AdminDatabaseRestorePreviewSchema,
 	AdminDatabaseRestoreWithManifestSchema,
 	BackupTargetIdParamsSchema,
 	BackupTargetListSchema,
 	BackupTargetResultSchema,
 	DatabaseIntegritySchema,
 	DatabaseMigrationStatusSchema,
-	LibraryPathMappingSchema,
 	SuccessResponseSchema,
 } from "@reelvault/sdk/common";
 import { file } from "bun";
@@ -18,16 +16,17 @@ import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { adminShell } from "@/api/routes/admin/admin-shell.routes";
 import { BinaryResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { FileNameParams } from "@/api/schemas/common/route-params.schema";
+import { confirmedRestorePreviewSchema, restoreConfirmBody } from "@/api/schemas/database/restore.schema";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
-import { env } from "@/config/env.config";
-import { MAX_REQUEST_BODY_BYTES } from "@/config/server/server.constants";
+import { DEFAULT_BACKUP_UPLOAD_MAX_BYTES } from "@/config/server/server.constants";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { backupTargetsService } from "@/services/admin/database/backup-targets/backup-targets.service";
 import { databaseBackupService } from "@/services/admin/database/database-backup.service";
 import { databaseMaintenanceService } from "@/services/admin/database/database-maintenance.service";
-import { databaseRestoreService } from "@/services/admin/database/database-restore.service";
-import { consumeConfirmation, issueConfirmation, verifyConfirmation } from "@/services/admin/database/maintenance-confirmation.service";
+import { processDatabaseRestoreRequest } from "@/services/admin/database/database-restore-request.service";
+import { acknowledgeRestoreResult, readUnacknowledgedRestoreResult } from "@/services/admin/database/restore-result.service";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 
 const databaseRestoreLogger = createLogger("AdminDatabaseRestore");
@@ -51,37 +50,16 @@ function auditBackupTarget(id: string, origin: string, result: unknown, context:
 const INTEGRITY_CHECKED_AT_HEADER = "X-Admin-Integrity-Checked-At";
 const INTEGRITY_STALE_HEADER = "X-Admin-Integrity-Stale";
 
-const restoreBody = t.Object({
-	fileName: t.String({ minLength: 1, maxLength: 255 }),
-	force: t.Optional(t.Boolean()),
-	pathRemap: t.Optional(t.Array(LibraryPathMappingSchema)),
-});
-
-const restoreConfirmBody = t.Object({
-	...restoreBody.properties,
-	// Optional in the schema so a missing token is answered by the confirmation service's 409 code.
-	confirmToken: t.Optional(t.String()),
-	dryRun: t.Optional(
-		t.Boolean({
-			description:
-				"Validate the restore and return its plan with a confirm token; the default. Pass false, with the token, to restore. A token sent without this field (a 1.6 client) also restores.",
-		}),
-	),
-});
-
-/** The 1.7 contract previews unless `dryRun: false`; a 1.6 apply sends its `confirmToken` with no `dryRun`. */
-function isRestorePreview(dryRun: boolean | undefined, confirmToken: string | undefined): boolean {
-	return dryRun === true || (dryRun === undefined && confirmToken === undefined);
-}
-
-const confirmedRestorePreviewSchema = t.Object({
-	...AdminDatabaseRestorePreviewSchema.properties,
-	// Server-side fields the SDK preview schema does not carry yet; a client ignores what it does not know.
-	secretFingerprintMismatch: t.Boolean(),
-	missingSecretFingerprint: t.Boolean(),
-	confirmToken: t.String(),
-	expiresAt: t.String(),
+const RestoreResultSchema = t.Object({
+	fileName: t.String(),
+	outcome: t.Union([t.Literal("completed"), t.Literal("failed")]),
+	reverted: t.Boolean(),
+	fingerprintMismatch: t.Boolean(),
 	operationId: t.String(),
+	preRestoreBackup: t.Nullable(t.String()),
+	completedAt: t.String(),
+	durationMs: t.Nullable(t.Number()),
+	acknowledged: t.Boolean(),
 });
 
 function recordBackupCreated(backupFileName: string, sizeBytes: number, origin: string, context: AdminAuditContext): void {
@@ -99,6 +77,53 @@ function recordBackupCreated(backupFileName: string, sizeBytes: number, origin: 
 }
 
 export const adminDatabaseRoutes = adminShell()
+	.get(
+		"/database/restore-result",
+		async () => {
+			const notice = await readUnacknowledgedRestoreResult();
+			if (!notice) {
+				throw new DomainError("not_found", "No unacknowledged restore result", {
+					code: "entity.not_found",
+					params: { entityType: "database_restore_result" },
+				});
+			}
+
+			return notice;
+		},
+		{
+			rateLimit: routeLimit("admin-db-restore-result-get", 30),
+			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: RestoreResultSchema },
+			detail: {
+				operationId: "getAdminDatabaseRestoreResult",
+				summary: "Read the persisted result of the last database restore",
+				description:
+					"Read the terminal result of the last database restore after restart: whether the swap completed or failed, whether the previous database was restored, and how long it took. Answers 404 once acknowledged or when there is none.",
+			},
+		},
+	)
+	.delete(
+		"/database/restore-result",
+		async () => {
+			const existed = await acknowledgeRestoreResult();
+			if (!existed) {
+				throw new DomainError("not_found", "No unacknowledged restore result", {
+					code: "entity.not_found",
+					params: { entityType: "database_restore_result" },
+				});
+			}
+
+			return { success: true };
+		},
+		{
+			rateLimit: routeLimit("admin-db-restore-result-ack", 30),
+			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: SuccessResponseSchema },
+			detail: {
+				operationId: "deleteAdminDatabaseRestoreResult",
+				summary: "Acknowledge the persisted restore result",
+				description: "Acknowledge the persisted terminal result of the last database restore so it is shown only once.",
+			},
+		},
+	)
 	.get("/database/backups", async () => await databaseBackupService.listBackups(), {
 		response: { ...ROUTE_ERRORS.ADMIN, 200: AdminDatabaseBackupWithManifestListSchema },
 		detail: {
@@ -109,28 +134,42 @@ export const adminDatabaseRoutes = adminShell()
 	})
 	.post(
 		"/database/backups",
-		async ({ body, status, actor }) => {
-			if (body?.file) {
-				const backup = await databaseBackupService.uploadBackup(body.file);
+		async ({ request, status, actor }) => {
+			if ((request.headers.get("content-type") ?? "").toLowerCase().startsWith("multipart/form-data")) {
+				const backup = await databaseBackupService.uploadBackupStream(request);
 				recordBackupCreated(backup.fileName, backup.sizeBytes, "upload", actor);
 
 				return status(201, backup);
 			}
 
-			const backup = await databaseBackupService.createBackup();
+			const backup = await databaseBackupService.createBackup({ kind: "manual" });
 			recordBackupCreated(backup.fileName, backup.sizeBytes, "manual", actor);
 
 			return status(201, backup);
 		},
 		{
 			rateLimit: routeLimit("admin-db-backup", 5),
-			body: t.Optional(t.Object({ file: t.File({ maxSize: MAX_REQUEST_BODY_BYTES }) })),
-			response: { ...ROUTE_ERRORS.ADMIN, 201: AdminDatabaseBackupWithManifestSchema },
+			// The handler reads the raw body itself for the streamed upload.
+			parse: "none" as const,
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 201: AdminDatabaseBackupWithManifestSchema },
 			detail: {
 				operationId: "createAdminDatabaseBackup",
 				summary: "Create a database backup or store an upload",
 				description:
-					"Create an online SQLite database backup immediately using VACUUM INTO, or store an uploaded SQLite backup (multipart `file`) after a SQLite check. Uploads are refused unless system.database.backupUploadEnabled is on.",
+					"Create an online SQLite database backup immediately using VACUUM INTO, or stream an uploaded SQLite backup (multipart `file`, capped by system.database.backupUploadMaxBytes) to staging after a SQLite check. Uploads are refused unless system.database.backupUploadEnabled is on.",
+				requestBody: {
+					required: true,
+					description: `Multipart \`file\` SQLite backup; streamed to staging with a configurable ceiling (default ${DEFAULT_BACKUP_UPLOAD_MAX_BYTES} bytes).`,
+					content: {
+						"multipart/form-data": {
+							schema: {
+								type: "object",
+								required: ["file"],
+								properties: { file: { type: "string", format: "binary" } },
+							},
+						},
+					},
+				},
 			},
 		},
 	)
@@ -199,57 +238,20 @@ export const adminDatabaseRoutes = adminShell()
 	.post(
 		"/database/restore",
 		async ({ body, user, request, actor, status }) => {
-			const { preview, fingerprint } = await databaseRestoreService.previewWithFingerprint(body.fileName, env.ROOT_DIR, env.DB_FILE_NAME, {
+			const result = await processDatabaseRestoreRequest({
+				fileName: body.fileName,
 				force: body.force,
 				pathRemap: body.pathRemap,
-			});
-			if (isRestorePreview(body.dryRun, body.confirmToken)) {
-				const confirmation = issueConfirmation({
-					action: "database-restore",
-					actorUserId: user?.id ?? "",
-					fingerprint,
-					plan: preview,
-				});
-
-				return {
-					...preview,
-					confirmToken: confirmation.confirmToken,
-					expiresAt: confirmation.expiresAt,
-					operationId: confirmation.operationId,
-				};
-			}
-
-			const verification = {
-				token: body.confirmToken,
-				action: "database-restore" as const,
+				dryRun: body.dryRun,
+				confirmToken: body.confirmToken,
 				actorUserId: user?.id ?? "",
-				fingerprint,
-			};
-			const { operationId } = verifyConfirmation(verification);
-			const result = await databaseRestoreService.restore(body.fileName, env.ROOT_DIR, env.DB_FILE_NAME, process.cwd(), {
-				force: body.force,
-				pathRemap: body.pathRemap,
+				auditContext: actor,
 				signal: request.signal,
-				operationId,
-				actorUserId: user?.id ?? "",
-				// Consumed atomically after the restore guards pass and before the first write/restart, so a
-				// stream-blocked attempt keeps the token while a replay or expiry cannot race the queued restart.
-				onValidated: () => {
-					consumeConfirmation(verification);
-				},
+				origin: "admin",
 			});
-			recordAuditSafe(
-				{
-					action: "update",
-					resourceType: "database_restore",
-					resourceId: body.fileName,
-					after: { restarting: result.restarting, operationId },
-					context: actor,
-				},
-				databaseRestoreLogger,
-			);
+			if (result.preview) return result.body;
 
-			return status(202, result);
+			return status(202, result.body);
 		},
 		{
 			rateLimit: routeLimit("admin-db-restore", 10, ADMIN_MAINTENANCE_WINDOW_MS),

@@ -16,7 +16,10 @@ async function send(path: string, init: { method?: string; etag?: string | null;
 	const headers = new Headers({ authorization: "Bearer test", "x-profile-id": "profile-1" });
 	if (init.etag) headers.set("if-none-match", init.etag);
 	const payload = init.body === undefined ? undefined : JSON.stringify(init.body);
-	if (payload !== undefined) headers.set("content-type", "application/json");
+	if (payload !== undefined) {
+		headers.set("content-type", "application/json");
+		headers.set("content-length", String(Buffer.byteLength(payload)));
+	}
 
 	return await app.handle(
 		new Request(`http://localhost${path}`, { method: init.method ?? "GET", headers, ...(payload === undefined ? {} : { body: payload }) }),

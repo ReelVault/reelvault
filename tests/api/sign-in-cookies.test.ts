@@ -46,8 +46,10 @@ async function call({ origin, path, method = "GET", body, jar }: Call): Promise<
 	if (jar && jar.size > 0) headers.set("cookie", [...jar].map(([name, value]) => `${name}=${value}`).join("; "));
 	const init: RequestInit = { method, headers };
 	if (body !== undefined) {
+		const payload = JSON.stringify(body);
 		headers.set("content-type", "application/json");
-		init.body = JSON.stringify(body);
+		headers.set("content-length", String(Buffer.byteLength(payload)));
+		init.body = payload;
 	}
 
 	return await app.handle(new Request(`${origin}${path}`, init));

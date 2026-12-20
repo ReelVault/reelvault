@@ -92,6 +92,12 @@ describe("checkServerAlignment", () => {
 		expect(await checkServerAlignment(root, "1.6.0")).toEqual([]);
 	});
 
+	test("passes for a tag-driven pre-release when the package, contract and SDK pin align", async () => {
+		const root = await fixture({ version: "1.6.0-rc.1", sdk: "^1.6.0" });
+
+		expect(await checkServerAlignment(root, "1.6.0-rc.1")).toEqual([]);
+	});
+
 	test("fails when the API contract constant does not follow the release line", async () => {
 		const root = await fixture({
 			version: "1.5.1",

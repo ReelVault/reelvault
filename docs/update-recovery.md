@@ -68,3 +68,23 @@ The script restores the previous `server/`, `web/`, `bun/`, `bin/` and launcher 
 - `web/version.json` is what the server reports as the installed web version. Its `version` is the release version. Its `apiContractVersion`, when present and a plain semantic version, is the API contract the web UI speaks. Without it, the release version stands in for the contract.
 - After a manual install, `GET /admin/update` reports `contractCompatibility`. `matching` is the healthy value. `server_newer` means the web UI must be updated, `web_newer` means the server must be updated, and `updating` means a combined install is running.
 - The server logs a warning at startup when the installed web UI and the server speak different contracts. It keeps starting, so the warning is the signal to act on.
+
+## Clean-install restore before setup
+
+A new installation without any account can restore an existing ReelVault backup instead of creating the first administrator. Put the backup file (and its manifest when it has one) in the configured backups folder, then call `POST /setup/restore` with `{ "fileName": "<backup.sqlite>" }`. Like `POST /setup`, it needs the `x-setup-token` header when `SETUP_TOKEN_ENABLED=true`, otherwise a loopback request, and only while setup is still required. The default call is a dry run that returns the restore preview and a single-use `confirmToken`; repeat the body with `"dryRun": false` and that token to queue the restore (202). The server backs up the fresh database, restarts and swaps the backup in; the restored database brings its own accounts, so setup is already complete after the restart. A newer-schema backup is refused with `database.restore_newer_schema`.
+
+After the restart, `GET /admin/database/restore-result` reports the terminal outcome once (success/failure, whether the previous database was reverted, and the duration); acknowledge it with `DELETE /admin/database/restore-result`. `GET /admin/system` also shows the last verified backup age and last restore duration.
+
+If the installation was moved and stored absolute `paths.*` overrides still point at the old location, `bun run doctor` and the admin status report a warning naming the key and the current default; the value is not rewritten automatically.
+
+Retention after upgrading to 1.7: automated rotation manages only timestamped automated copies and protects every pre-update copy linked from update history. Copies created before 1.7 as manual, upload or pre-restore backups share the old timestamped automated name, have no history link, and can be rotated once automated backups exceed `system.database.backupRetentionCount`; keep a copy outside the backups folder or raise the retention count before upgrading if an old manual copy must be kept indefinitely.
+
+## Release channels (stable and RC)
+
+The production toolchain and release archives use stable Bun and TypeScript pins from `package.json`; a release-candidate tool or dependency is allowed only when no stable version exists (accepted exception: the runtime `drizzle-orm` and `drizzle-kit` pins stay on `1.0.0-rc.6` because no stable 1.x exists). A server pre-release is tag-driven and never replaces the stable channel:
+
+1. Set `package.json` `version` to the pre-release version (for example `1.7.0-rc.1`) and push the matching commit to `main`.
+2. Tag the commit and push the tag: `git tag v1.7.0-rc.1 && git push origin v1.7.0-rc.1`. The release workflow checks that the tag matches `package.json`, `API_CONTRACT_VERSION` and the SDK pin, builds and smoke-boots the archives, and creates the GitHub release with `--prerelease` because the version carries a suffix.
+3. To ship the stable release, set `package.json` to the same `X.Y.Z` without the suffix, push to `main`, and push the `vX.Y.Z` tag; the workflow publishes a normal release.
+
+The workflow rejects an already existing tag release instead of overwriting assets. An RC is downloaded manually from the pre-release; it is not offered to clients by the normal update check.

@@ -56,7 +56,10 @@ const INTENTIONALLY_USER_READABLE: ReadonlySet<string> = new Set([
 async function sendLegacy(route: LegacyRoute, role?: Role): Promise<Response | "timeout"> {
 	const headers: Record<string, string> = {};
 	if (role) headers.cookie = `better-auth.session_token=${role}-token`;
-	if (hasBody(route.method)) headers["content-type"] = "application/json";
+	if (hasBody(route.method)) {
+		headers["content-type"] = "application/json";
+		headers["content-length"] = "2";
+	}
 	const sendPromise = app.handle(
 		new Request(`http://localhost${route.path}`, {
 			method: route.method,

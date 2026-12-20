@@ -2,7 +2,7 @@ import { getSearchParams } from "@/utils/http/http.utils";
 import { logger } from "@/utils/logging/logger.utils";
 import { isRecord } from "@/utils/types/type.utils";
 import { OuterBodyRequiredError } from "./api-1-6.errors";
-import type { BodyTransform } from "./api-1-6-body.utils";
+import { type BodyTransform, canForwardHeadersDirectly, forwardedBodyLength, type UploadBody } from "./api-1-6-body.utils";
 import type { LegacyResponseSet, LegacyRouteOptions } from "./api-1-6-route.types";
 
 /**
@@ -574,9 +574,6 @@ function targetUrl(sourceUrl: string, target: Target): string {
 	return `${origin}/v1${target.path}${query === "" ? "" : `?${query}`}${fragment}`;
 }
 
-/** What a target forwards as its body: buffered bytes, or the caller's body stream for a streamed raw upload. */
-type UploadBody = ArrayBuffer | ReadableStream<Uint8Array>;
-
 export function targetRequest(source: Request, target: Target, upload: UploadBody, options: TargetRequestOptions = {}): Request {
 	const url = targetUrl(source.url, target);
 	const hasBody = target.body !== undefined || target.bodyText !== undefined;
@@ -594,21 +591,19 @@ export function targetRequest(source: Request, target: Target, upload: UploadBod
 
 	// `new Request` copies the headers it is given, so the caller's are never mutated through the result.
 	// When every adjustment below would be a no-op, pass them straight through instead of cloning first.
-	const directHeaders =
-		source.headers.get("content-length") === null &&
-		(!options.parseAnswer || source.headers.get("accept-encoding") === null) &&
-		(target.raw === true ||
-			(hasBody ? source.headers.get("content-type") === "application/json" : source.headers.get("content-type") === null));
-	if (directHeaders) return new Request(url, { ...init, headers: source.headers });
+	const length = forwardedBodyLength(forwarded, source);
+	if (canForwardHeadersDirectly(source, target, hasBody, length, options)) return new Request(url, { ...init, headers: source.headers });
 
 	const headers = new Headers(source.headers);
 	headers.delete("content-length");
 	if (options.parseAnswer) headers.delete("accept-encoding");
-	if (target.raw) return new Request(url, { ...init, headers });
-	if (hasBody) headers.set("content-type", "application/json");
-	else headers.delete("content-type");
+	if (length !== null) headers.set("content-length", length);
+	if (!target.raw) {
+		if (hasBody) headers.set("content-type", "application/json");
+		else headers.delete("content-type");
+	}
 
-	return new Request(url, { ...init, headers, body: payload });
+	return new Request(url, { ...init, headers });
 }
 
 const reported = new Set<string>();

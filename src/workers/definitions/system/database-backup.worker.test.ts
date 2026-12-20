@@ -10,7 +10,9 @@ import { databaseBackupWorker } from "./database-backup.worker";
 
 beforeAll(() => databaseFactory.migrate());
 
-test("the weekly backup worker writes a verified backup with its manifest", async () => {
+test("the backup worker schedules a daily run and writes a verified backup with its manifest", async () => {
+	expect(databaseBackupWorker.defaultTriggers).toEqual([{ id: "database-backup-daily", type: "daily", timeOfDay: "01:30" }]);
+
 	const result = await databaseBackupWorker.handler({
 		taskId: "task-1",
 		workerId: "database-backup",

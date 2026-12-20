@@ -4,6 +4,7 @@ import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
+import { updateHistoryRepository } from "@/repositories/updates/update-history.repository";
 import {
 	adminFailureNotificationService,
 	type BackupVerificationFailure,
@@ -19,6 +20,7 @@ import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import {
 	type AdminBackupWithManifest,
+	AUTOMATED_BACKUP_FILE_PATTERN,
 	type BackupManifest,
 	type BackupManifestInspection,
 	type BackupManifestStatus,
@@ -31,6 +33,7 @@ import {
 	verifyWrittenBackupManifest,
 	writeBackupManifest,
 } from "./backup-manifest.utils";
+import { streamMultipartFileToPath } from "./backup-upload.parser";
 
 /** The first 16 bytes of every SQLite 3 database file. */
 const SQLITE_HEADER = new TextEncoder().encode("SQLite format 3\0");
@@ -46,12 +49,22 @@ const SFTP_VERIFICATION_PREFIX = ".rv-sftp-";
 const MANIFEST_STAGING_INFIX = ".sqlite.manifest.json.";
 const STAGING_SUFFIX = ".tmp";
 
-/** Backup file names keep their own format (`2026-11-19_11-37-00-000`); existing backups are named this way. */
+/** Who asked for a backup: only `automated` copies share the rotation pool. */
+export type DatabaseBackupKind = "automated" | "manual" | "pre_update" | "pre_restore";
+
+/** Backup file names keep their own format (`2026-11-19_11-37-00-000`); existing automated backups are named this way. */
 function backupTimestamp(now: Date): string {
 	return now
 		.toISOString()
 		.replaceAll(/[T:.]/g, (ch) => (ch === "T" ? "_" : "-"))
 		.replace("Z", "");
+}
+
+function backupFileName(now: Date, kind: DatabaseBackupKind): string {
+	const stamp = backupTimestamp(now);
+	if (kind === "automated") return `reelvault_backup_${stamp}.sqlite`;
+
+	return `reelvault_backup_${kind}_${stamp}.sqlite`;
 }
 
 /** In-memory heartbeat: the worker's own view of its latest run, kept cheap enough for every metrics scrape. */
@@ -110,7 +123,9 @@ class DatabaseBackupService {
 		for (const fileName of fileNames) this.protectedRestoreFiles.add(fileName);
 	}
 
-	async createBackup(options: { protectedFileNames?: readonly string[] } = {}): Promise<AdminBackupWithManifest> {
+	async createBackup(
+		options: { protectedFileNames?: readonly string[]; kind?: DatabaseBackupKind } = {},
+	): Promise<AdminBackupWithManifest> {
 		await this.acquireBackupTurn();
 		try {
 			return await this.createBackupLocked(options);
@@ -119,14 +134,17 @@ class DatabaseBackupService {
 		}
 	}
 
-	private async createBackupLocked(options: { protectedFileNames?: readonly string[] }): Promise<AdminBackupWithManifest> {
+	private async createBackupLocked(options: {
+		protectedFileNames?: readonly string[];
+		kind?: DatabaseBackupKind;
+	}): Promise<AdminBackupWithManifest> {
 		return await runSafely(this, "createBackup", async () => {
 			await createDirectory(serverConfig.paths.backups);
 			restrictToOwnerSync(serverConfig.paths.backups, "directory");
 
 			const now = new Date();
 			this.heartbeat = { ...this.heartbeat, lastRunAt: now.toISOString() };
-			const fileName = `reelvault_backup_${backupTimestamp(now)}.sqlite`;
+			const fileName = backupFileName(now, options.kind ?? "automated");
 			const filePath = join(serverConfig.paths.backups, fileName);
 
 			this.logger.info("Starting SQLite database backup", { targetPath: filePath });
@@ -278,18 +296,69 @@ class DatabaseBackupService {
 	}
 
 	/**
+	 * Newest verified backup by manifest timestamp. Full cached verification (checksum and
+	 * migration tags) runs newest-first, so a same-size corrupted copy is skipped and an
+	 * unchanged file is not hashed again within the cache window. Admin status reports its age.
+	 */
+	async getLatestVerifiedBackupSummary(): Promise<{ createdAt: string } | null> {
+		// awaits: sequential — the backups directory exists before it is read
+		await createDirectory(serverConfig.paths.backups);
+		const entries = await readDirectoryEntries(serverConfig.paths.backups);
+		const sqliteEntries = entries.filter((entry) => entry.isFile && entry.name.endsWith(".sqlite"));
+		const summaries = await mapConcurrent(sqliteEntries, systemResourcesService.getIoConcurrency(), async (entry) => {
+			const path = join(serverConfig.paths.backups, entry.name);
+			try {
+				const inspection = await readBackupManifestSummary(path);
+				if (inspection.status === "valid" && inspection.manifest) {
+					const createdAtMs = Date.parse(inspection.manifest.createdAt);
+					if (Number.isFinite(createdAtMs)) return { path, createdAt: inspection.manifest.createdAt, createdAtMs };
+				}
+			} catch (error) {
+				if (!isMissingFile(error)) {
+					this.logger.warn("Could not read backup manifest summary for status", { path, error });
+				}
+			}
+
+			return null;
+		});
+		const candidates = summaries.filter((candidate) => candidate !== null).toSorted((left, right) => right.createdAtMs - left.createdAtMs);
+		for (const candidate of candidates) {
+			try {
+				const inspection = await cachedBackupManifestInspection(candidate.path);
+				if (inspection.status === "valid" && inspection.manifest) return { createdAt: inspection.manifest.createdAt };
+			} catch (error) {
+				if (!isMissingFile(error)) {
+					this.logger.warn("Could not verify backup for status", { path: candidate.path, error });
+				}
+			}
+		}
+
+		return null;
+	}
+
+	/**
 	 * Stores an uploaded SQLite backup after checking that it is a ReelVault database SQLite reads without errors. Refused
 	 * unless uploads are turned on. The file is staged under a dot name, so listings and rotation never see it before it passes.
 	 */
 	async uploadBackup(upload: File): Promise<AdminBackupWithManifest> {
+		return await this.uploadBackupStaged(async (stagingPath) => {
+			await Bun.write(stagingPath, upload);
+		});
+	}
+
+	/** Streams a multipart `file` upload directly into the staging file instead of buffering the body in memory. */
+	async uploadBackupStream(request: Request): Promise<AdminBackupWithManifest> {
+		const maxBytes = systemSettingsStore.get("system.database.backupUploadMaxBytes");
+
+		return await this.uploadBackupStaged(async (stagingPath) => {
+			await streamMultipartFileToPath(request, stagingPath, maxBytes);
+		});
+	}
+
+	private async uploadBackupStaged(stage: (stagingPath: string) => Promise<void>): Promise<AdminBackupWithManifest> {
 		return await runSafely(this, "uploadBackup", async () => {
 			if (!systemSettingsStore.get("system.database.backupUploadEnabled")) {
 				throw new DomainError("forbidden", "Backup upload is turned off", { code: "database.backup_upload_disabled" });
-			}
-
-			const header = new Uint8Array(await upload.slice(0, SQLITE_HEADER.length).arrayBuffer());
-			if (header.length !== SQLITE_HEADER.length || !header.every((byte, index) => byte === SQLITE_HEADER[index])) {
-				throw new DomainError("validation", "Uploaded file is not a SQLite database", { code: "database.backup_invalid" });
 			}
 
 			await this.acquireBackupTurn();
@@ -298,8 +367,12 @@ class DatabaseBackupService {
 				restrictToOwnerSync(serverConfig.paths.backups, "directory");
 				const stagingPath = join(serverConfig.paths.backups, `.upload-${crypto.randomUUID()}.tmp`);
 				try {
-					await Bun.write(stagingPath, upload);
+					await stage(stagingPath);
 					restrictToOwnerSync(stagingPath);
+					const header = new Uint8Array(await Bun.file(stagingPath).slice(0, SQLITE_HEADER.length).arrayBuffer());
+					if (header.length !== SQLITE_HEADER.length || !header.every((byte, index) => byte === SQLITE_HEADER[index])) {
+						throw new DomainError("validation", "Uploaded file is not a SQLite database", { code: "database.backup_invalid" });
+					}
 					if (!(await databaseMaintenanceRepository.verifyBackupFile(stagingPath))) {
 						throw new DomainError("validation", "Uploaded database failed the SQLite check", { code: "database.backup_invalid" });
 					}
@@ -334,7 +407,7 @@ class DatabaseBackupService {
 						manifestStatus: "valid",
 					};
 				} catch (error) {
-					await Promise.all([deleteFile(stagingPath), deleteFile(`${stagingPath}-journal`)]);
+					await Promise.all([deleteFile(stagingPath), deleteFile(`${stagingPath}-journal`), deleteFile(backupManifestPath(stagingPath))]);
 					throw error;
 				}
 			} finally {
@@ -463,16 +536,15 @@ class DatabaseBackupService {
 		return files.filter((file) => file !== null).toSorted((a, b) => b.mtimeMs - a.mtimeMs);
 	}
 
-	/** First backup, newest first, whose manifest summary verifies: rotation never deletes it. */
+	/** First backup, newest first, whose checksum and manifest verify: rotation never deletes it. */
 	private async findNewestVerifiedBackup(backups: ReadonlyArray<{ fileName: string }>): Promise<string | null> {
 		for (const backup of backups) {
 			const path = join(serverConfig.paths.backups, backup.fileName);
 			try {
-				const inspection = await readBackupManifestSummary(path);
+				const inspection = await cachedBackupManifestInspection(path);
 				if (inspection.status === "valid") return backup.fileName;
 			} catch (error) {
-				if (!isMissingFile(error))
-					this.logger.warn("Could not read backup manifest summary during rotation", { fileName: backup.fileName, error });
+				if (!isMissingFile(error)) this.logger.warn("Could not verify backup during rotation", { fileName: backup.fileName, error });
 			}
 		}
 
@@ -488,8 +560,11 @@ class DatabaseBackupService {
 			// and it must not displace manifest-backed verified backups.
 			const backups = await this.listBackupFilesNewestFirst();
 			const maxRetainedBackups = serverConfig.database.backupRetentionCount;
+			// Only automated backups are governed by the retention count. Manual, upload,
+			// pre-update and migration/pre-restore copies live in their own pools and are never touched here.
 			const managed: Array<{ fileName: string }> = [];
 			for (const backup of backups) {
+				if (!AUTOMATED_BACKUP_FILE_PATTERN.test(backup.fileName)) continue;
 				if (await fileExists(backupManifestPath(join(serverConfig.paths.backups, backup.fileName)))) managed.push(backup);
 			}
 			if (managed.length <= maxRetainedBackups) return;
@@ -497,6 +572,17 @@ class DatabaseBackupService {
 			const keep = new Set(managed.slice(0, maxRetainedBackups).map((backup) => backup.fileName));
 			for (const fileName of protectedFileNames) keep.add(fileName);
 			for (const fileName of this.protectedRestoreFiles) keep.add(fileName);
+			// Pre-update copies named before 1.7 share the automated filename form; the update history
+			// still links them, so keep every linked rollback point even if the count wants it gone.
+			let linkedBackupFileNames: string[];
+			try {
+				linkedBackupFileNames = await updateHistoryRepository.listBackupFileNames();
+			} catch (error) {
+				// Never delete without knowing which rollback backups are still linked.
+				this.logger.warn("Could not read linked update backups; skipping backup rotation", { error });
+				return;
+			}
+			for (const fileName of linkedBackupFileNames) keep.add(fileName);
 			const newestVerified = await this.findNewestVerifiedBackup(managed);
 			if (newestVerified) keep.add(newestVerified);
 			const toDelete = managed.filter((backup) => !keep.has(backup.fileName));

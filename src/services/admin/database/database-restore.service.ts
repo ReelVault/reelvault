@@ -262,6 +262,7 @@ export class DatabaseRestoreService {
 			throw new DomainError("conflict", "A database restore is already in progress", { code: "conflict" });
 		}
 		this.restoreInFlight = true;
+		const startedAt = new Date().toISOString();
 		const { signal, operationId, actorUserId, onValidated } = options;
 		let swapScheduled = false;
 		try {
@@ -303,7 +304,10 @@ export class DatabaseRestoreService {
 						throwIfAborted(signal);
 						reportProgress(operationId, "restore.safety_backup");
 						databaseBackupService.protectBackupFiles([validation.backup.fileName]);
-						preRestore = await databaseBackupService.createBackup({ protectedFileNames: [validation.backup.fileName] });
+						preRestore = await databaseBackupService.createBackup({
+							kind: "pre_restore",
+							protectedFileNames: [validation.backup.fileName],
+						});
 						databaseBackupService.protectBackupFiles([preRestore.fileName]);
 					} catch (error) {
 						await Promise.all([deleteFile(stagedPath), deleteFile(`${stagedPath}-journal`)]);
@@ -317,6 +321,7 @@ export class DatabaseRestoreService {
 						actorUserId: actorUserId ?? "",
 						operationId: operationId ?? "",
 						outcome: "pending",
+						startedAt,
 						path: dbPath,
 						preRestoreBackup: preRestore.fileName,
 						preRestoreBackupPath: preRestore.filePath,

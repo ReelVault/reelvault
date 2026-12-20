@@ -1,7 +1,9 @@
 name: Release server
 
 # Builds and publishes the server release artifacts. Push a tag matching
-# package.json (v1.2.3), or run manually from the Actions tab.
+# package.json (v1.2.3, or a pre-release tag such as v1.7.0-rc.1), or run
+# manually from the Actions tab. A version with a pre-release suffix is
+# published as a GitHub pre-release.
 #
 # The gate reuses a CI result that already exists for the commit; the full
 # checks run only when the commit has none (manual dispatch on an untested
@@ -201,7 +203,12 @@ jobs:
             echo "::error::Release v$VERSION already exists; published assets are immutable and are not overwritten."
             exit 1
           fi
+          prerelease=()
+          if [[ "$VERSION" == *-* ]]; then
+            prerelease=(--prerelease)
+          fi
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "ReelVault Server v$VERSION" \
+            "${prerelease[@]}" \
             --generate-notes "${assets[@]}"

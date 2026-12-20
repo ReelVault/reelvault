@@ -12,7 +12,7 @@ import { type RegistrationInviteReservation, registrationInvitesRepository } fro
 import { usersRepository } from "@/repositories/users/users.repository";
 import { assertPasswordPolicy } from "@/services/auth/password/password-policy";
 import { assertTwoFactorLoginAllowed } from "@/services/auth/two-factor/two-factor.policy";
-import { currentLanAccess, type LanAccessStatus } from "@/system/discovery.service";
+import { currentLanAccess, type LanAccessStatus, type LanEndpoint } from "@/system/discovery.service";
 import { constantTimeEquals, createHash } from "@/utils/crypto/crypto.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { getStampedClientIp, isLoopbackClientAddress, isLoopbackOnlyForwardedChain } from "@/utils/http/client-ip.utils";
@@ -20,16 +20,19 @@ import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 
 /** First-run state before the caller-specific `next` step is added. */
-type SetupStatus = Omit<SetupState, "next">;
+type SetupStatus = Omit<SetupState, "next"> & { lanEndpoints?: LanEndpoint[] };
 
-interface CreateAdminInput {
+interface SetupAccessInput {
 	token: string | null;
-	/** The client address the middleware resolved; without a setup token only a loopback one may create the administrator. */
+	/** The client address the middleware resolved; without a setup token only a loopback one may act. */
 	clientAddress: string | null;
 	/** TCP peer of the connection; a forwarded address never stands in for a direct loopback peer. */
 	peerAddress?: string | null | undefined;
 	/** Raw `X-Forwarded-For` header, checked so a same-host proxy cannot pass a remote client off as loopback. */
 	forwardedFor?: string | null | undefined;
+}
+
+interface CreateAdminInput extends SetupAccessInput {
 	name: string;
 	email: string;
 	password: string;
@@ -75,7 +78,7 @@ function hashInviteToken(token: string): string {
  * loopback, so the forwarded chain is what refuses a remote client there
  * without a setup token.
  */
-function isDirectLoopbackSetup(input: CreateAdminInput): boolean {
+function isDirectLoopbackSetup(input: SetupAccessInput): boolean {
 	return (
 		isLoopbackClientAddress(input.peerAddress) &&
 		isLoopbackClientAddress(input.clientAddress) &&
@@ -216,9 +219,8 @@ class FirstRunSetupService {
 		});
 	}
 
-	async createAdmin(input: CreateAdminInput): Promise<Response> {
-		// Opt-in hardening for exposed instances (SETUP_TOKEN_ENABLED=true). A
-		// default home install completes setup straight from the wizard on this machine.
+	/** Same credential/loopback rule for every setup-time mutation: setup token when enabled, else a direct loopback peer. */
+	private assertSetupAccess(input: SetupAccessInput): void {
 		const configuredToken = env.SETUP_TOKEN ?? "";
 		if (this.tokenRequired && (configuredToken.length === 0 || !constantTimeEquals(input.token ?? "", configuredToken))) {
 			throw new DomainError("forbidden", "Invalid first-run setup token", { code: "auth.setup_token_invalid" });
@@ -228,6 +230,25 @@ class FirstRunSetupService {
 				code: "setup.remote_not_allowed",
 			});
 		}
+	}
+
+	/** Allows a restore only while setup is still required and the caller passed the setup credential/loopback rule. */
+	async assertRestoreAllowedFromRequest(headers: Headers, peerAddress?: string | null): Promise<void> {
+		this.assertSetupAccess({
+			token: headers.get("x-setup-token"),
+			clientAddress: getStampedClientIp(headers),
+			peerAddress,
+			forwardedFor: headers.get("x-forwarded-for"),
+		});
+		if (!(await this.isRequired())) {
+			throw new DomainError("conflict", "First-run setup has already been completed", { code: "auth.setup_completed" });
+		}
+	}
+
+	async createAdmin(input: CreateAdminInput): Promise<Response> {
+		// Opt-in hardening for exposed instances (SETUP_TOKEN_ENABLED=true). A
+		// default home install completes setup straight from the wizard on this machine.
+		this.assertSetupAccess(input);
 
 		assertPasswordPolicy(input.password);
 

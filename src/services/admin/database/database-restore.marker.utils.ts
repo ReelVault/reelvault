@@ -32,6 +32,8 @@ export interface RestoreMarker {
 	restoredSha256?: string | undefined;
 	/** Tag of the BETTER_AUTH_SECRET this restore was prepared with, so a lost secrets file is visible at boot. */
 	secretFingerprint?: string | undefined;
+	/** When this restore began, before validation and staging, for the last-restore duration. */
+	startedAt?: string | undefined;
 }
 
 /** Marker facts consumed at boot, after a pending swap is resolved against the live file. */
@@ -46,6 +48,10 @@ export interface RestoreMarkerNotice {
 	reverted: boolean;
 	/** The boot secret differs from the one the restore was prepared with: stored secrets cannot be decrypted. */
 	fingerprintMismatch: boolean;
+	/** When the restore began, before staging, when the marker recorded it. */
+	startedAt: string | null;
+	/** Time from the marker's `startedAt` to this boot's terminal report, when available. */
+	durationMs: number | null;
 }
 
 const markerLogger = createLogger("DatabaseRestoreMarker");
@@ -71,7 +77,8 @@ function isRestoreMarker(value: unknown): value is RestoreMarker {
 		(value.revertRequested === undefined || typeof value.revertRequested === "boolean") &&
 		(value.reverted === undefined || typeof value.reverted === "boolean") &&
 		isOptionalNonEmptyString(value.restoredSha256) &&
-		isOptionalNonEmptyString(value.secretFingerprint)
+		isOptionalNonEmptyString(value.secretFingerprint) &&
+		isOptionalNonEmptyString(value.startedAt)
 	);
 }
 
@@ -172,6 +179,10 @@ export async function readRestoreMarker(rootDir: string, timeoutMs: number = FS_
 		message: `Restore from ${parsed.fileName} ${failed ? "failed" : "completed"}`,
 	});
 
+	const startedAt = parsed.startedAt ?? null;
+	const startedAtMs = startedAt === null ? Number.NaN : Date.parse(startedAt);
+	const durationMs = Number.isFinite(startedAtMs) ? Math.max(0, Date.now() - startedAtMs) : null;
+
 	return {
 		fileName: parsed.fileName,
 		actorUserId: parsed.actorUserId,
@@ -181,6 +192,8 @@ export async function readRestoreMarker(rootDir: string, timeoutMs: number = FS_
 		preRestoreBackupPath: parsed.preRestoreBackupPath ?? null,
 		reverted: parsed.reverted === true,
 		fingerprintMismatch,
+		startedAt,
+		durationMs,
 	};
 }
 
@@ -205,6 +218,7 @@ export async function requestRestoreRevert(input: { dbPath: string; notice: Rest
 		preRestoreBackup: notice.preRestoreBackup,
 		preRestoreBackupPath: notice.preRestoreBackupPath,
 		revertRequested: true,
+		startedAt: notice.startedAt ?? undefined,
 	};
 	try {
 		await writeFile(restoreMarkerPath(input.rootDir), `${JSON.stringify(marker)}\n`, { mode: 0o600 });

@@ -29,6 +29,7 @@ import {
 	sweepAbandonedRestoreFiles,
 } from "@/services/admin/database/database-restore.marker.utils";
 import { migrateWithBackup } from "@/services/admin/database/migration-safety.service";
+import { persistRestoreResult } from "@/services/admin/database/restore-result.service";
 import { systemSettingsService } from "@/services/admin/settings/system-settings.service";
 import { firstRunSetupService } from "@/services/auth/bootstrap/setup/setup/first-run-setup.service";
 import { authorizeRealtimeConnection } from "@/services/auth/sessions/realtime-connection.authorizer";
@@ -47,7 +48,7 @@ import { env, explicitLogLevel } from "./config/env.config";
 import { freezeBootConfig } from "./config/server/boot.config";
 import { loginAccountOverrideWarning } from "./config/server/platform.config";
 import { serverConfig } from "./config/server/server.config";
-import { MAX_REQUEST_BODY_BYTES, RECOMMENDED_FFMPEG_MAJOR } from "./config/server/server.constants";
+import { MAX_BACKUP_UPLOAD_TRANSPORT_BYTES, MAX_REQUEST_BODY_BYTES, RECOMMENDED_FFMPEG_MAJOR } from "./config/server/server.constants";
 import { resolveWebApiContractVersion } from "./config/server/web-dist.utils";
 import { systemResourcesService } from "./config/system-resources.service";
 import { API_CONTRACT_VERSION, SERVER_VERSION } from "./config/version.constants";
@@ -206,7 +207,10 @@ async function prepareDatabaseState(restoreMarker: RestoreMarkerNotice | null): 
 	// A detached helper swaps the database after the old process exits, so the audit
 	// entry for the marker read before migrations can only be written here, now that
 	// the restored schema is ready.
-	if (restoreMarker) recordRestoreMarkerAudit(restoreMarker);
+	if (restoreMarker) {
+		recordRestoreMarkerAudit(restoreMarker);
+		await persistRestoreResult(restoreMarker, env.ROOT_DIR);
+	}
 
 	// Copy-only data migrations move old rows into new tables before any
 	// backfill or service reads them; completed steps skip via their marker.
@@ -645,7 +649,7 @@ try {
 		{
 			port: env.APP_PORT,
 			hostname: serverConfig.network.host,
-			maxRequestBodySize: MAX_REQUEST_BODY_BYTES,
+			maxRequestBodySize: Math.max(MAX_REQUEST_BODY_BYTES, MAX_BACKUP_UPLOAD_TRANSPORT_BYTES),
 			// Modest global idle timeout so idle keep-alive sockets are reclaimed
 			// promptly. The playlist endpoint legitimately blocks server-side for
 			// up to ~60s on slow storage while ffmpeg produces the first manifest;

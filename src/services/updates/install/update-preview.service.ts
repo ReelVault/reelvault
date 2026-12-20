@@ -28,7 +28,7 @@ export interface IncompatibleRollbackPlugin {
 
 /** What the admin is asked to confirm; every field also binds the single-use token to this state. */
 export interface UpdateActionPlan {
-	action: UpdateProgressAction;
+	action: Extract<UpdateProgressAction, "update-install" | "update-rollback">;
 	target: UpdateComponent;
 	installType: UpdateInstallType;
 	fromVersion: string | null;
@@ -96,7 +96,7 @@ async function expectedChecksum(state: UpdateInstallState, release: AdminUpdateR
  */
 export async function buildUpdateActionPlan(
 	state: UpdateInstallState,
-	action: UpdateProgressAction,
+	action: Extract<UpdateProgressAction, "update-install" | "update-rollback">,
 	target: UpdateComponent,
 	force: boolean,
 ): Promise<UpdateActionPreview> {

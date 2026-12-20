@@ -149,6 +149,7 @@ export async function send(method: string, path: string, options: SendOptions = 
 		body = JSON.stringify(options.body);
 		headers["content-type"] ??= "application/json";
 	}
+	if (body !== undefined) headers["content-length"] = String(Buffer.byteLength(body));
 
 	return await apiRouter.handle(new Request(`http://localhost${path}`, { method, headers, body: body ?? null }));
 }

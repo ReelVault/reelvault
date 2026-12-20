@@ -1,11 +1,13 @@
+import { lstatSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { env } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
 import { isSystemSettingKey, SYSTEM_SETTINGS } from "@/config/system-settings.definitions";
 import type { SettingDefinition } from "@/config/system-settings.types";
 import { decryptSecret, encryptSecret } from "@/utils/crypto/secret-crypto.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
+import { isSubpath } from "@/utils/filesystem/path.utils";
 import { isLocalNetworkHost } from "@/utils/http/origin-trust.utils";
 import { redactUrlSecret } from "@/utils/logging/sanitize.utils";
 import { safeParseJson } from "@/utils/text/json.utils";
@@ -56,10 +58,59 @@ function commonFields(value: Record<string, unknown>, id: string): { id: string;
 	return { id, enabled, retentionCount };
 }
 
-function parseLocal(value: Record<string, unknown>, id: string, backupsDir: string): BackupTarget {
+function pathsOverlap(left: string, right: string): boolean {
+	return left === right || isSubpath(left, right) || isSubpath(right, left);
+}
+
+/** Resolves existing symlinks on the path and its nearest existing ancestor, keeping unresolved tail segments. */
+function canonicalPath(path: string): string {
+	const absolute = resolve(path);
+	try {
+		return realpathSync(absolute);
+	} catch {
+		// The target (or part of it) does not exist yet; resolve the existing ancestor below.
+	}
+	let current = absolute;
+	const missingSegments: string[] = [];
+	for (;;) {
+		const parent = dirname(current);
+		if (parent === current) return absolute;
+		missingSegments.unshift(basename(current));
+		current = parent;
+		try {
+			return resolve(realpathSync(current), ...missingSegments);
+		} catch {
+			// Keep walking up until an existing ancestor can be resolved.
+		}
+	}
+}
+
+function isSymlinkTarget(path: string): boolean {
+	try {
+		return lstatSync(path).isSymbolicLink();
+	} catch {
+		return false;
+	}
+}
+
+/** Whether a local backup target overlaps the server data directory or any library root. Symlinked targets are refused. */
+export function localTargetConflictsWithRoots(
+	dir: string,
+	libraryRoots: readonly string[] = [],
+	backupsDir: string = serverConfig.paths.backups,
+): boolean {
+	const absolute = resolve(dir);
+	if (isSymlinkTarget(absolute)) return true;
+	const target = canonicalPath(absolute);
+	const forbidden = [env.ROOT_DIR, backupsDir, ...libraryRoots].map((root) => canonicalPath(root));
+
+	return forbidden.some((root) => pathsOverlap(target, root));
+}
+
+function parseLocal(value: Record<string, unknown>, id: string, backupsDir: string, libraryRoots: readonly string[]): BackupTarget {
 	if (!isNonEmptyString(value.dir)) throw invalidTarget(id);
 	const dir = resolve(value.dir);
-	if (dir === resolve(backupsDir)) throw invalidTarget(id);
+	if (localTargetConflictsWithRoots(dir, libraryRoots, backupsDir)) throw invalidTarget(id);
 
 	return { ...commonFields(value, id), type: "local", dir };
 }
@@ -267,13 +318,13 @@ function parseSftp(value: Record<string, unknown>, id: string): BackupTarget {
 	};
 }
 
-function parseTarget(value: unknown, backupsDir: string): BackupTarget {
+function parseTarget(value: unknown, backupsDir: string, libraryRoots: readonly string[]): BackupTarget {
 	if (!isRecord(value)) throw invalidTarget("unknown");
 	const id = targetId(value.id);
 	if (typeof value.id !== "string" || !ID_PATTERN.test(value.id)) throw invalidTarget(id);
 
 	const type = value.type;
-	if (type === "local") return parseLocal(value, id, backupsDir);
+	if (type === "local") return parseLocal(value, id, backupsDir, libraryRoots);
 	if (type === "s3") return parseS3(value, id);
 	if (type === "sftp") return parseSftp(value, id);
 
@@ -281,7 +332,11 @@ function parseTarget(value: unknown, backupsDir: string): BackupTarget {
 }
 
 /** Validates the stored JSON. A single bad target rejects the whole document so a typo is never applied silently. */
-export function parseBackupTargets(raw: unknown, backupsDir: string = serverConfig.paths.backups): BackupTarget[] {
+export function parseBackupTargets(
+	raw: unknown,
+	backupsDir: string = serverConfig.paths.backups,
+	libraryRoots: readonly string[] = [],
+): BackupTarget[] {
 	if (typeof raw !== "string") throw invalidTargets();
 
 	let parsed: unknown;
@@ -292,7 +347,7 @@ export function parseBackupTargets(raw: unknown, backupsDir: string = serverConf
 	}
 	if (!Array.isArray(parsed)) throw invalidTargets();
 
-	const targets = parsed.map((item) => parseTarget(item, backupsDir));
+	const targets = parsed.map((item) => parseTarget(item, backupsDir, libraryRoots));
 	if (new Set(targets.map((target) => target.id)).size !== targets.length) throw invalidTargets();
 
 	return targets;

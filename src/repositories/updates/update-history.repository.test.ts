@@ -66,4 +66,35 @@ describe("UpdateHistoryRepository", () => {
 		expect(page.total).toBe(1);
 		expect(page.data.map((run) => run.toVersion)).toEqual(["2.0.0"]);
 	});
+
+	test("lists distinct linked backup file names for rollback protection", async () => {
+		await updateHistoryRepository.insert(
+			{
+				action: "install",
+				target: "server",
+				fromVersion: "1.6.0",
+				toVersion: "1.7.0",
+				actorUserId: null,
+				backupFileName: "reelvault_backup_2026-10-01_00-00-00-000.sqlite",
+			},
+			new Date("2026-10-01T00:00:00Z"),
+		);
+		await updateHistoryRepository.insert(
+			{
+				action: "rollback",
+				target: "server",
+				fromVersion: "1.7.0",
+				toVersion: "1.6.0",
+				actorUserId: null,
+				backupFileName: "reelvault_backup_2026-10-01_00-00-00-000.sqlite",
+			},
+			new Date("2026-10-02T00:00:00Z"),
+		);
+		await updateHistoryRepository.insert(
+			{ action: "install", target: "web", fromVersion: "1.6.0", toVersion: "1.7.0", actorUserId: null },
+			new Date("2026-10-03T00:00:00Z"),
+		);
+
+		expect(await updateHistoryRepository.listBackupFileNames()).toEqual(["reelvault_backup_2026-10-01_00-00-00-000.sqlite"]);
+	});
 });

@@ -1,4 +1,4 @@
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, isNotNull } from "drizzle-orm";
 import { type DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { pruneBefore } from "@/integrations/drizzle-orm/query/table-access/prune.utils";
@@ -58,6 +58,17 @@ export class UpdateHistoryRepository {
 
 	async findRunning() {
 		return await this.database.getClient().select().from(this.table).where(eq(this.table.status, "running"));
+	}
+
+	/** Pre-update backup names linked to install/rollback runs, so rotation never deletes a rollback point. */
+	async listBackupFileNames(): Promise<string[]> {
+		const rows = await this.database
+			.getClient()
+			.selectDistinct({ backupFileName: this.table.backupFileName })
+			.from(this.table)
+			.where(isNotNull(this.table.backupFileName));
+
+		return rows.flatMap((row) => (row.backupFileName ? [row.backupFileName] : []));
 	}
 
 	/** Deletes runs older than `cutoff` in bounded batches. */

@@ -1,8 +1,9 @@
 import type { ErrorCode } from "@reelvault/sdk/common";
+import { AUTOMATED_BACKUP_FILE_PATTERN } from "@/services/admin/database/backup-manifest.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 
-/** Backup names are timestamped, so lexical order is chronological order. */
-export const BACKUP_FILE_PATTERN = /^reelvault_backup_.+\.sqlite$/;
+/** Automated backup names are timestamped, so lexical order is chronological order; manual/pre-update/upload copies are never rotated. */
+export const BACKUP_FILE_PATTERN = AUTOMATED_BACKUP_FILE_PATTERN;
 
 /** Conservative replica transfer floor plus a fixed connect/handshake allowance. */
 const REPLICATION_BASE_TIMEOUT_MS = 30_000;

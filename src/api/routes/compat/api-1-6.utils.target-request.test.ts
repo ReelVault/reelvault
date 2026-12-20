@@ -302,7 +302,7 @@ test("a streamed raw upload is forwarded unread and reaches its 1.7 route byte f
 	expect(await result.text()).toBe("abcd");
 });
 
-test("a streamed raw upload drops the caller's content-length as the buffered upload did", async () => {
+test("a streamed raw upload keeps the caller's content-length because its bytes are unchanged", async () => {
 	const body = new ReadableStream<Uint8Array>({
 		pull(controller) {
 			controller.enqueue(new TextEncoder().encode("hello"));
@@ -320,9 +320,32 @@ test("a streamed raw upload drops the caller's content-length as the buffered up
 	if (stream === null) throw new Error("Expected the source request to carry a stream body");
 	const result = targetRequest(source, { method: "PUT", path: "/me/profiles/p1/avatar", raw: true }, stream);
 
-	expect(result.headers.get("content-length")).toBeNull();
+	expect(result.headers.get("content-length")).toBe("5");
 	expect(result.headers.get("content-type")).toBe("application/octet-stream");
 	expect(await result.text()).toBe("hello");
+});
+
+test("a reshaped JSON body declares its new byte length instead of the caller's", async () => {
+	const source = new Request("http://localhost/v1/x", {
+		method: "POST",
+		headers: { "content-type": "application/json", "content-length": "999" },
+		body: "{}",
+	});
+	const result = targetRequest(source, { method: "POST", path: "/me/x", body: { jobIds: ["j1"] } }, new ArrayBuffer(0));
+
+	expect(result.headers.get("content-length")).toBe(String(Buffer.byteLength('{"jobIds":["j1"]}')));
+	expect(await result.text()).toBe('{"jobIds":["j1"]}');
+});
+
+test("a buffered raw upload declares its byte length", async () => {
+	const source = new Request("http://localhost/v1/profiles/p1/avatar", {
+		method: "POST",
+		headers: { "content-type": "application/octet-stream", "content-length": "999" },
+	});
+	const result = targetRequest(source, { method: "PUT", path: "/me/profiles/p1/avatar", raw: true }, new Uint8Array([1, 2, 3, 4]).buffer);
+
+	expect(result.headers.get("content-length")).toBe("4");
+	expect(new Uint8Array(await result.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3, 4]));
 });
 
 test("a target whose answer will be parsed never asks for compressed bytes", () => {

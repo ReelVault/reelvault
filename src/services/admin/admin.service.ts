@@ -1,6 +1,6 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
-import type { AdminCacheStats, AdminStats } from "@reelvault/sdk/common";
+import type { AdminCacheStats } from "@reelvault/sdk/common";
 import { MINUTE } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { getOptimizedImageCacheDir } from "@/modules/images/image-cache-key.utils";
@@ -14,7 +14,7 @@ import { directoryExists } from "@/utils/filesystem/directory.utils";
 import { getFileStats } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
-import { computeStats, measureDiskCaches } from "./dashboard/stats.service";
+import { type AdminStatsWithExtras, computeStats, measureDiskCaches } from "./dashboard/stats.service";
 
 // Full-table COUNT/SUM triple (media_files/metadata/markers) — cheap data that
 // only moves on scans and playback, so a poll every few seconds would just
@@ -57,19 +57,19 @@ class AdminService {
 	readonly serviceName = "AdminService";
 	readonly logger = createLogger("AdminService");
 
-	private readonly statsCache = new MemoryCache<AdminStats>({ ttlMs: STATS_CACHE_TTL_MS, maxSize: 1, name: "admin-stats" });
+	private readonly statsCache = new MemoryCache<AdminStatsWithExtras>({ ttlMs: STATS_CACHE_TTL_MS, maxSize: 1, name: "admin-stats" });
 	private readonly diskStatsCache = new MemoryCache<AdminCacheStats["disk"]>({
 		ttlMs: DISK_STATS_CACHE_TTL_MS,
 		maxSize: 1,
 		name: "admin-cache-disk",
 	});
 	/** Last computed snapshot, kept after the TTL so a poll can be answered without recomputing. */
-	private staleStats: AdminStats | null = null;
+	private staleStats: AdminStatsWithExtras | null = null;
 	private statsRefresh: Promise<void> | null = null;
 	private statsGeneration = 0;
 
 	/** Stats and whether they came from the stale snapshot. The dashboard and both admin routes share this cache. */
-	async statsWithFreshness(): Promise<{ value: AdminStats; stale: boolean }> {
+	async statsWithFreshness(): Promise<{ value: AdminStatsWithExtras; stale: boolean }> {
 		const fresh = this.statsCache.get("stats");
 		if (fresh) return { value: fresh, stale: false };
 
@@ -82,7 +82,7 @@ class AdminService {
 		return { value: await this.loadStats(), stale: false };
 	}
 
-	async stats(): Promise<AdminStats> {
+	async stats(): Promise<AdminStatsWithExtras> {
 		return (await this.statsWithFreshness()).value;
 	}
 
@@ -99,7 +99,7 @@ class AdminService {
 		this.statsRefresh = null;
 	}
 
-	private async loadStats(): Promise<AdminStats> {
+	private async loadStats(): Promise<AdminStatsWithExtras> {
 		const loaded = await this.statsCache.getOrSet("stats", () => computeStats());
 		this.staleStats = loaded;
 

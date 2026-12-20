@@ -1,4 +1,5 @@
 import { env } from "@/config/env.config";
+import { DEFAULT_BACKUP_UPLOAD_MAX_BYTES, MAX_BACKUP_UPLOAD_MAX_BYTES } from "@/config/server/server.constants";
 import { defineSettings, SystemSettingsCreator } from "@/config/system-settings.utils";
 
 /** Default account session lifetime. The boot-time better-auth config reads the
@@ -86,6 +87,9 @@ export const SYSTEM_SETTINGS_DEFINITIONS = defineSettings(
 	creator.number("system.database.updateHistoryRetentionDays", 0, 3650, 180),
 	creator.number("system.database.backupRetentionCount", 1, 100, 7),
 	creator.boolean("system.database.backupUploadEnabled", false),
+	creator.number("system.database.backupUploadMaxBytes", 1_048_576, MAX_BACKUP_UPLOAD_MAX_BYTES, DEFAULT_BACKUP_UPLOAD_MAX_BYTES, {
+		unit: "bytes",
+	}),
 	// Offsite backup targets as JSON; the backup-targets service owns validation and secret redaction.
 	creator.string("system.database.backupTargets", "[]", { redaction: "structured" }),
 

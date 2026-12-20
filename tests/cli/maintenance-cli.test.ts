@@ -76,10 +76,42 @@ describe("maintenance commands", () => {
 	test("doctor lists each check and exits non-zero only when a check fails", async () => {
 		const result = await runScript(["scripts/admin/doctor.script.ts"]);
 
-		for (const check of ["bun", "ffmpeg", "ffprobe", "data directory", "disk space", "database", "web UI"]) {
+		for (const check of ["bun", "ffmpeg", "ffprobe", "data directory", "disk space", "database", "paths", "web UI"]) {
 			expect(result.output).toContain(check);
 		}
 		expect(result.exitCode).toBe(result.output.includes("✖") ? 1 : 0);
+	});
+
+	test("doctor warns about stale stored data paths without rewriting them", async () => {
+		const dataRoot = mkdtempSync(join(tmpdir(), "rv-cli-stale-path-"));
+		const migrated = await runScript(["scripts/admin/database.script.ts", "migrate"], dataRoot);
+		expect(migrated.exitCode).toBe(0);
+		const stalePath = join(dataRoot, "..", "old-install-backups");
+		const db = new Database(join(dataRoot, "cli.sqlite"));
+		try {
+			db.run("INSERT INTO system_settings (key, value, last_modified_by, created_at, updated_at) VALUES (?, ?, NULL, ?, ?)", [
+				"paths.backups",
+				stalePath,
+				1,
+				1,
+			]);
+		} finally {
+			db.close();
+		}
+
+		const result = await runScript(["scripts/admin/doctor.script.ts"], dataRoot);
+
+		expect(result.exitCode).toBe(0);
+		expect(result.output).toContain("! paths");
+		expect(result.output).toContain(stalePath);
+		expect(result.output).toContain("was not changed");
+		const checkDb = new Database(join(dataRoot, "cli.sqlite"), { readonly: true });
+		try {
+			const row = checkDb.query<{ value: string }, []>("SELECT value FROM system_settings WHERE key = 'paths.backups'").get();
+			expect(row?.value).toBe(stalePath);
+		} finally {
+			checkDb.close();
+		}
 	});
 
 	test("trickplay recovery without a backup refuses and reports the directories unmapped", async () => {

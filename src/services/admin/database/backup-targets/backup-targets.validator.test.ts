@@ -1,4 +1,8 @@
 import { expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { env } from "@/config/env.config";
 import { SystemSettingsCreator } from "@/config/system-settings.utils";
 import { encryptSecret } from "@/utils/crypto/secret-crypto.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
@@ -266,4 +270,57 @@ test("any S3 secret is sealed at rest and opens back to itself", () => {
 		},
 		{ runs: 100, seed: 0x53454352 },
 	);
+});
+
+test("rejects a local target inside the server data directory even outside the backups subfolder", () => {
+	const insideData = join(resolve(env.ROOT_DIR), "external-backups");
+	const atData = resolve(env.ROOT_DIR);
+
+	expect(
+		failureCode(() => parseBackupTargets(JSON.stringify([{ id: "inside", type: "local", dir: insideData }]), "/var/lib/reelvault/backups")),
+	).toBe("backup.target_invalid");
+	expect(
+		failureCode(() => parseBackupTargets(JSON.stringify([{ id: "at", type: "local", dir: atData }]), "/var/lib/reelvault/backups")),
+	).toBe("backup.target_invalid");
+});
+
+test("rejects a local target that overlaps a library root in either direction", () => {
+	const inside = JSON.stringify([{ id: "inside-lib", type: "local", dir: "/media/movies/backups" }]);
+	const parentOfLib = JSON.stringify([{ id: "parent-lib", type: "local", dir: "/media" }]);
+
+	expect(failureCode(() => parseBackupTargets(inside, "/var/lib/reelvault/backups", ["/media/movies"]))).toBe("backup.target_invalid");
+	expect(failureCode(() => parseBackupTargets(parentOfLib, "/var/lib/reelvault/backups", ["/media/movies"]))).toBe("backup.target_invalid");
+	expect(
+		parseBackupTargets(JSON.stringify([{ id: "external", type: "local", dir: "/mnt/external-backups" }]), "/var/lib/reelvault/backups", [
+			"/media/movies",
+		])[0],
+	).toMatchObject({ type: "local", dir: "/mnt/external-backups" });
+});
+
+test("rejects a local target that is a symlink to the data directory or a library root", () => {
+	const fixture = mkdtempSync(join(tmpdir(), "rv-target-symlink-"));
+	try {
+		const backupsDir = join(fixture, "backups");
+		const libraryRoot = join(fixture, "movies");
+		mkdirSync(backupsDir);
+		mkdirSync(libraryRoot);
+		const toData = join(fixture, "to-data");
+		const toLibrary = join(fixture, "to-library");
+		const nestedViaParent = join(fixture, "parent-link", "nested");
+		symlinkSync(env.ROOT_DIR, toData);
+		symlinkSync(libraryRoot, toLibrary);
+		symlinkSync(env.ROOT_DIR, join(fixture, "parent-link"));
+
+		expect(failureCode(() => parseBackupTargets(JSON.stringify([{ id: "data-link", type: "local", dir: toData }]), backupsDir))).toBe(
+			"backup.target_invalid",
+		);
+		expect(
+			failureCode(() => parseBackupTargets(JSON.stringify([{ id: "lib-link", type: "local", dir: toLibrary }]), backupsDir, [libraryRoot])),
+		).toBe("backup.target_invalid");
+		expect(
+			failureCode(() => parseBackupTargets(JSON.stringify([{ id: "nested-link", type: "local", dir: nestedViaParent }]), backupsDir)),
+		).toBe("backup.target_invalid");
+	} finally {
+		rmSync(fixture, { recursive: true, force: true });
+	}
 });

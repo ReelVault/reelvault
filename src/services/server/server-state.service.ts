@@ -15,6 +15,7 @@ import { getNavigation, getProfilePermissions } from "@/services/auth/permission
 import { healthService } from "@/services/server/health.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 import { resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
+import type { LanEndpoint } from "@/system/discovery.service";
 
 function nextStep(setupRequired: boolean, user: User | null, profile: ProfileRow | null): SetupNext {
 	if (setupRequired) return "setup";
@@ -43,7 +44,7 @@ function getServerCapabilities(): ServerCapabilities {
 }
 
 /** First-run state and the screen this caller should open next. The LAN fields appear only while setup is required. */
-async function getSetupState(user: User | null, profile: ProfileRow | null): Promise<SetupState> {
+async function getSetupState(user: User | null, profile: ProfileRow | null): Promise<SetupState & { lanEndpoints?: LanEndpoint[] }> {
 	const setup = await firstRunSetupService.getStatus();
 
 	return { ...setup, next: nextStep(setup.required, user, profile) };

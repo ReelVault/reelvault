@@ -10,21 +10,22 @@ A coverage test compares the left column with the old route table and the right 
 
 ## System and public configuration
 
-| Old                                                   | New                                                                                                          |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `GET /health/live`, `/health/ready`, `/health`        | = (probes; `apiContractVersion` stays)                                                                       |
-| **NEW**                                               | `GET /server` (core: `version, apiContractVersion, minWebVersion, status`; `include=capabilities`)           |
-| `GET /capabilities`                                   | `GET /server/capabilities`                                                                                   |
-| `GET /bootstrap`                                      | ✗ (split into `/server`, `/setup`, `/me`, `/me/navigation`, `/me/profiles/:id/preferences`, `/announcement`) |
-| `GET /setup/status`                                   | `GET /setup` (core: `completed, next`)                                                                       |
-| `POST /setup/`                                        | `POST /setup`                                                                                                |
-| **NEW**                                               | `GET /announcement` (public, the only read)                                                                  |
-| `GET /admin/announcement`                             | `GET /admin/announcement` (only if it carries fields beyond the public one; otherwise ✗)                     |
-| `POST /admin/announcement`, `PUT /admin/announcement` | `PUT /admin/announcement` (upsert; `POST` ✗)                                                                 |
-| `DELETE /admin/announcement`                          | =                                                                                                            |
-| `WS /events/ws`                                       | =                                                                                                            |
-| `POST /events/playback-sessions/:id/command`          | `POST /playback-sessions/:id/commands`                                                                       |
-| `GET /catalog/filter-options`                         | `GET /metadata/filter-options` (also replaces `GET /metadata/statuses`)                                      |
+| Old                                                   | New                                                                                                                                                                                                   |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /health/live`, `/health/ready`, `/health`        | = (probes; `apiContractVersion` stays)                                                                                                                                                                |
+| **NEW**                                               | `GET /server` (core: `version, apiContractVersion, minWebVersion, status`; `include=capabilities`)                                                                                                    |
+| `GET /capabilities`                                   | `GET /server/capabilities`                                                                                                                                                                            |
+| `GET /bootstrap`                                      | ✗ (split into `/server`, `/setup`, `/me`, `/me/navigation`, `/me/profiles/:id/preferences`, `/announcement`)                                                                                          |
+| `GET /setup/status`                                   | `GET /setup` (core: `completed, next`)                                                                                                                                                                |
+| `POST /setup/`                                        | `POST /setup`                                                                                                                                                                                         |
+| **NEW**                                               | `POST /setup/restore` `{ fileName, force?, pathRemap?, dryRun?, confirmToken? }` (restore a backup on a clean install before setup; same setup token/loopback guard; 200 preview + token, 202 queued) |
+| **NEW**                                               | `GET /announcement` (public, the only read)                                                                                                                                                           |
+| `GET /admin/announcement`                             | `GET /admin/announcement` (only if it carries fields beyond the public one; otherwise ✗)                                                                                                              |
+| `POST /admin/announcement`, `PUT /admin/announcement` | `PUT /admin/announcement` (upsert; `POST` ✗)                                                                                                                                                          |
+| `DELETE /admin/announcement`                          | =                                                                                                                                                                                                     |
+| `WS /events/ws`                                       | =                                                                                                                                                                                                     |
+| `POST /events/playback-sessions/:id/command`          | `POST /playback-sessions/:id/commands`                                                                                                                                                                |
+| `GET /catalog/filter-options`                         | `GET /metadata/filter-options` (also replaces `GET /metadata/statuses`)                                                                                                                               |
 
 ## Authentication (`/auth`, credential exchange only)
 
@@ -269,6 +270,7 @@ A media file's nested `library` relation carries only the library's public core 
 | `GET /admin/settings`, `PATCH /admin/settings`, `GET /admin/settings/export`                   | =                                                                                                                                            |
 | `POST /admin/settings/import/preview`, `/import`                                               | `POST /admin/settings/import` `{ dryRun }`                                                                                                   |
 | `POST /admin/settings/reset/preview`, `/reset`                                                 | `POST /admin/settings/reset` `{ dryRun }`                                                                                                    |
+| **NEW**                                                                                        | `GET/DELETE /admin/settings/reset-notice` (one-time notice listing settings reset after rollback)                                            |
 | `GET /admin/stats`                                                                             | `GET /admin/system`                                                                                                                          |
 | `GET /admin/resources`, `/resources/export`                                                    | `GET /admin/system/resources`, `/export`                                                                                                     |
 | `GET /admin/cache-stats`                                                                       | `GET /admin/system/caches`                                                                                                                   |
@@ -290,6 +292,7 @@ A media file's nested `library` relation carries only the library's public core 
 | `DELETE /admin/logs/cleanup`                                                                   | `POST /admin/log-files/bulk-delete` `{ olderThanDays, dryRun }`                                                                              |
 | `GET/POST /admin/database/backups`, `POST .../backups/upload`, `DELETE .../:name`              | `GET/POST /admin/database/backups` (multipart uploads), `DELETE .../:name`                                                                   |
 | `GET /admin/database/backups/:name/download`                                                   | `GET /admin/database/backups/:name` (the resource itself is the file)                                                                        |
+| **NEW**                                                                                        | `GET/DELETE /admin/database/restore-result` (persisted terminal restore result until acknowledged)                                           |
 | `GET /admin/database/migrations`, `/integrity`, `POST /optimize`                               | =                                                                                                                                            |
 | `POST /admin/database/restore/preview`, `/restore`                                             | `POST /admin/database/restore` `{ dryRun }` (`confirmToken` without `dryRun` is a 1.6 apply)                                                 |
 | `GET /admin/backups/targets`, `POST .../:id/test`, `POST .../:id/run`                          | `GET /admin/backup-targets`, `POST /admin/backup-targets/:id/test`, `/run`                                                                   |

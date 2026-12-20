@@ -10,6 +10,8 @@ import { DomainError } from "@/utils/errors/domain.errors";
 import { createTestBackup, type TestBackup } from "../../../../../tests/helpers/backup-targets.fixture";
 import { stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../../tests/helpers/module-mock.helper";
+import { insertLibraries, insertLibraryPaths } from "../../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { backupTargetsService } from "./backup-targets.service";
 import { BACKUP_TARGETS_SETTING_KEY } from "./backup-targets.validator";
 
@@ -49,6 +51,7 @@ async function verifyAndRemember(path: string): Promise<void> {
 const active: TestBackup[] = [];
 const targetDirs: string[] = [];
 const stubs: Array<{ restore(): void }> = [];
+const db = useTestDatabase();
 
 afterEach(async () => {
 	for (const backup of active.splice(0)) await backup.cleanup();
@@ -211,4 +214,13 @@ test("refuses to test an unknown target with a stable code", async () => {
 	configure("/mnt/backups");
 
 	expect(await failureCode("missing")).toBe("backup.target_not_found");
+});
+
+test("refuses a local target that overlaps a library root added after the target was saved", async () => {
+	const dir = await addTargetDir();
+	await insertLibraries(db.client(), { id: "lib-paths", name: "Library paths", type: "movies" });
+	await insertLibraryPaths(db.client(), { id: "lib-path-1", libraryId: "lib-paths", stableKey: "root", path: dir });
+	configure(join(dir, "backups"));
+
+	expect(await failureCode("nas")).toBe("backup.target_invalid");
 });

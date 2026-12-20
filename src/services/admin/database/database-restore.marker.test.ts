@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, readFile } from "node:fs/promises";
@@ -240,6 +240,7 @@ test("a restore writes the swap marker and announces every stage up to the resta
 		preRestoreBackupPath: join(backupsDir, "pre-restore.sqlite"),
 		restoredSha256: expectedRestoredContentSha256(await readFile(join(backupsDir, fileName))),
 		secretFingerprint: MARKER_SECRET_FINGERPRINT,
+		startedAt: expect.any(String),
 	});
 });
 
@@ -481,6 +482,7 @@ test("a same-directory rename swaps the staged database in place and removes WAL
 		preRestoreBackupPath: join(backupsDir, "pre-restore.sqlite"),
 		restoredSha256: expectedRestoredContentSha256(stagedBytes),
 		secretFingerprint: MARKER_SECRET_FINGERPRINT,
+		startedAt: expect.any(String),
 	});
 });
 
@@ -519,6 +521,7 @@ test("a failed rename falls back to copying the staged database and removes WAL 
 		preRestoreBackupPath: join(backupsDir, "pre-restore.sqlite"),
 		restoredSha256: expectedRestoredContentSha256(stagedBytes),
 		secretFingerprint: MARKER_SECRET_FINGERPRINT,
+		startedAt: expect.any(String),
 	});
 });
 
@@ -551,6 +554,7 @@ test("a missing staged file writes the failed marker and leaves the live databas
 		preRestoreBackupPath: join(backupsDir, "pre-restore.sqlite"),
 		restoredSha256: expectedRestoredContentSha256(await readFile(join(backupsDir, fileName))),
 		secretFingerprint: MARKER_SECRET_FINGERPRINT,
+		startedAt: expect.any(String),
 	});
 	expect((await readFile(swap.dbPath)).toString()).toBe("live-database-bytes");
 	expect((await readFile(`${swap.dbPath}-wal`)).toString()).toBe("wal-bytes");
@@ -578,6 +582,7 @@ test("a read-only live database writes the failed marker and keeps the staged co
 		preRestoreBackupPath: join(backupsDir, "pre-restore.sqlite"),
 		restoredSha256: expectedRestoredContentSha256(await readFile(join(backupsDir, fileName))),
 		secretFingerprint: MARKER_SECRET_FINGERPRINT,
+		startedAt: expect.any(String),
 	});
 	expect((await readFile(swap.dbPath)).toString()).toBe("live-database-bytes");
 	expect(await readFile(swap.stagedPath)).toEqual(stagedBytes);
@@ -733,6 +738,7 @@ test("a restore on Windows registers the database swap with a batch helper inste
 		preRestoreBackupPath: join(backupsDir, "pre-restore.sqlite"),
 		restoredSha256: expectedRestoredContentSha256(await readFile(join(backupsDir, fileName))),
 		secretFingerprint: MARKER_SECRET_FINGERPRINT,
+		startedAt: expect.any(String),
 	});
 	expect(JSON.parse(await readFile(swap.markerPath, "utf8"))).toEqual({
 		fileName,
@@ -744,6 +750,7 @@ test("a restore on Windows registers the database swap with a batch helper inste
 		preRestoreBackupPath: join(backupsDir, "pre-restore.sqlite"),
 		restoredSha256: expectedRestoredContentSha256(await readFile(join(backupsDir, fileName))),
 		secretFingerprint: MARKER_SECRET_FINGERPRINT,
+		startedAt: expect.any(String),
 	});
 	expect(existsSync(swap.stagedPath)).toBe(true);
 	expect(existsSync(swap.dbPath)).toBe(false);
@@ -781,6 +788,8 @@ test("a failed boot records a one-shot revert request carrying the absolute back
 			preRestoreBackupPath: backupPath,
 			reverted: false,
 			fingerprintMismatch: false,
+			startedAt: "2026-01-01T11:59:00.000Z",
+			durationMs: null,
 		},
 	});
 
@@ -794,6 +803,7 @@ test("a failed boot records a one-shot revert request carrying the absolute back
 		preRestoreBackup: "pre-restore.sqlite",
 		preRestoreBackupPath: backupPath,
 		revertRequested: true,
+		startedAt: "2026-01-01T11:59:00.000Z",
 	});
 });
 
@@ -807,6 +817,8 @@ test("no revert is requested after one already ran or when the backup path is un
 		preRestoreBackupPath: join(backupsDir, "pre-restore.sqlite"),
 		reverted: false,
 		fingerprintMismatch: false,
+		startedAt: null,
+		durationMs: null,
 	};
 
 	expect(
@@ -824,4 +836,32 @@ test("no revert is requested after one already ran or when the backup path is un
 		}),
 	).toBe(false);
 	expect(existsSync(join(restoreRoot, RESTORE_MARKER_FILE_NAME))).toBe(false);
+});
+
+test("boot reports the restore duration measured from the marker start time", async () => {
+	const markerPath = join(restoreRoot, RESTORE_MARKER_FILE_NAME);
+	setSystemTime(new Date("2026-01-01T12:00:00.000Z"));
+	try {
+		await Bun.write(
+			markerPath,
+			`${JSON.stringify({
+				fileName: "nightly.sqlite",
+				actorUserId: "admin-9",
+				operationId: "57575757-5757-4575-8575-575757575758",
+				outcome: "completed",
+				path: "/data/reelvault.sqlite",
+				startedAt: "2026-01-01T11:59:00.000Z",
+			})}\n`,
+		);
+
+		const notice = await readRestoreMarker(restoreRoot);
+
+		expect(notice).toMatchObject({
+			outcome: "completed",
+			startedAt: "2026-01-01T11:59:00.000Z",
+			durationMs: 60_000,
+		});
+	} finally {
+		setSystemTime();
+	}
 });

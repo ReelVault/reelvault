@@ -26,6 +26,7 @@ const REPLIES_PER_SECOND = 20;
 const INSTANCE_ID_FILE = "server-instance.id";
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const IPV4_OCTET_PATTERN = /^\d{1,3}$/;
+const LINK_LOCAL_IPV6_PATTERN = /^fe[89ab][0-9a-f]:/i;
 const WILDCARD_BIND_HOSTS: ReadonlySet<string> = new Set(["0.0.0.0", "::"]);
 const PROBE_BYTES = new TextEncoder().encode(SERVER_DISCOVERY_PROBE);
 const logger = createLogger("DiscoveryService");
@@ -167,16 +168,73 @@ export interface LanBaseUrlsInput {
 	readonly interfaces: InterfaceTable;
 }
 
-/**
- * Every base URL another device on the LAN can use to reach this server: the bound address when the server is bound to one,
- * or each external IPv4 address when it is bound to every interface. Empty for a server bound to loopback, which no other device
- * can reach.
- */
-export function lanBaseUrls(input: LanBaseUrlsInput): string[] {
-	if (isLoopbackHost(input.bindHost)) return [];
-	if (!WILDCARD_BIND_HOSTS.has(input.bindHost)) return [baseUrl(input.bindHost, input.port)];
+/** One reachable LAN endpoint with the interface label the setup screen can show. */
+export interface LanEndpoint {
+	url: string;
+	address: string;
+	family: "IPv4" | "IPv6";
+	interface: string;
+	label: string;
+}
 
-	return externalIpv4Infos(input.interfaces).map((info) => baseUrl(info.address, input.port));
+function isLinkLocalIpv6(address: string): boolean {
+	return LINK_LOCAL_IPV6_PATTERN.test(address);
+}
+
+/** Link-local IPv6 URLs carry the interface zone id, otherwise a browser cannot pick the outbound interface. */
+function endpointUrl(address: string, family: "IPv4" | "IPv6", interfaceName: string, port: number): string {
+	const urlHost = family === "IPv6" && isLinkLocalIpv6(address) ? `${address}%25${encodeURIComponent(interfaceName)}` : address;
+
+	return baseUrl(urlHost, port);
+}
+
+function externalInterfaceEntries(interfaces: InterfaceTable): Array<{ interface: string; info: NetworkInterfaceInfo }> {
+	return Object.entries(interfaces).flatMap(([name, infos]) =>
+		(infos ?? []).filter((info) => !info.internal && info.address.length > 0).map((info) => ({ interface: name, info })),
+	);
+}
+
+/**
+ * Every endpoint another device on the LAN can use to reach this server: the bound address when the server is bound
+ * to one, or each external interface address (with its interface label) when it is bound to every interface. An
+ * IPv4 wildcard (0.0.0.0) only advertises IPv4 addresses; the IPv6 wildcard (::) advertises both. Empty for a
+ * server bound to loopback, which no other device can reach.
+ */
+export function lanEndpoints(input: LanBaseUrlsInput): LanEndpoint[] {
+	if (isLoopbackHost(input.bindHost)) return [];
+
+	if (!WILDCARD_BIND_HOSTS.has(input.bindHost)) {
+		const matching = externalInterfaceEntries(input.interfaces).find((entry) => entry.info.address === input.bindHost);
+		const family = matching?.info.family ?? (input.bindHost.includes(":") ? "IPv6" : "IPv4");
+		const interfaceName = matching?.interface ?? "configured";
+
+		return [
+			{
+				url: matching ? endpointUrl(input.bindHost, family, interfaceName, input.port) : baseUrl(input.bindHost, input.port),
+				address: input.bindHost,
+				family,
+				interface: interfaceName,
+				label: matching ? `${interfaceName} (${family})` : `configured address (${family})`,
+			},
+		];
+	}
+
+	const advertiseIpv6 = input.bindHost !== "0.0.0.0";
+
+	return externalInterfaceEntries(input.interfaces)
+		.filter(({ info }) => advertiseIpv6 || info.family === "IPv4")
+		.map(({ interface: interfaceName, info }) => ({
+			url: endpointUrl(info.address, info.family, interfaceName, input.port),
+			address: info.address,
+			family: info.family,
+			interface: interfaceName,
+			label: `${interfaceName} (${info.family})`,
+		}));
+}
+
+/** Every base URL another device on the LAN can use to reach this server; see {@link lanEndpoints}. */
+export function lanBaseUrls(input: LanBaseUrlsInput): string[] {
+	return lanEndpoints(input).map((endpoint) => endpoint.url);
 }
 
 /**
@@ -345,13 +403,18 @@ function advertisedAddressForSender(sender: string): string | undefined {
 /** What the first-run screen shows about reaching this server from other devices. */
 export interface LanAccessStatus {
 	readonly lanAddresses: string[];
+	/** The same addresses with interface family labels for the setup screen. */
+	readonly lanEndpoints: LanEndpoint[];
 	readonly discoveryEnabled: boolean;
 }
 
 /** The LAN access this host has now: its base URLs on the bound addresses, and whether the discovery listener is answering. */
 export function currentLanAccess(): LanAccessStatus {
+	const endpoints = lanEndpoints({ bindHost: serverConfig.network.host, port: env.APP_PORT, interfaces: networkInterfaces() });
+
 	return {
-		lanAddresses: lanBaseUrls({ bindHost: serverConfig.network.host, port: env.APP_PORT, interfaces: networkInterfaces() }),
+		lanAddresses: endpoints.map((endpoint) => endpoint.url),
+		lanEndpoints: endpoints,
 		discoveryEnabled: discoveryService.isListening(),
 	};
 }

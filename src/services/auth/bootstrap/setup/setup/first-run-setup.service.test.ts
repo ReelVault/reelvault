@@ -562,6 +562,10 @@ describe("firstRunSetupService LAN access", () => {
 		await withPublicUrl(undefined, async () => {
 			const status = await firstRunSetupService.getStatus(() => ({
 				lanAddresses: ["http://192.168.1.10:3030", "http://10.0.0.5:3030"],
+				lanEndpoints: [
+					{ url: "http://192.168.1.10:3030", address: "192.168.1.10", family: "IPv4", interface: "eth0", label: "eth0 (IPv4)" },
+					{ url: "http://10.0.0.5:3030", address: "10.0.0.5", family: "IPv4", interface: "eth1", label: "eth1 (IPv4)" },
+				],
 				discoveryEnabled: true,
 			}));
 
@@ -569,6 +573,10 @@ describe("firstRunSetupService LAN access", () => {
 				required: true,
 				tokenRequired: false,
 				lanAddresses: ["http://192.168.1.10:3030", "http://10.0.0.5:3030"],
+				lanEndpoints: [
+					{ url: "http://192.168.1.10:3030", address: "192.168.1.10", family: "IPv4", interface: "eth0", label: "eth0 (IPv4)" },
+					{ url: "http://10.0.0.5:3030", address: "10.0.0.5", family: "IPv4", interface: "eth1", label: "eth1 (IPv4)" },
+				],
 				discoveryEnabled: true,
 			});
 		});
@@ -576,7 +584,11 @@ describe("firstRunSetupService LAN access", () => {
 
 	test("leaves the LAN addresses out while a public URL is set", async () => {
 		await withPublicUrl("https://reelvault.example", async () => {
-			const status = await firstRunSetupService.getStatus(() => ({ lanAddresses: ["http://192.168.1.10:3030"], discoveryEnabled: true }));
+			const status = await firstRunSetupService.getStatus(() => ({
+				lanAddresses: ["http://192.168.1.10:3030"],
+				lanEndpoints: [],
+				discoveryEnabled: true,
+			}));
 
 			expect(status).toEqual({ required: true, tokenRequired: false });
 		});
@@ -586,7 +598,11 @@ describe("firstRunSetupService LAN access", () => {
 		await insertUsers(db.client(), { id: "existing-admin", name: "Existing", email: "existing@example.com", emailVerified: true });
 
 		await withPublicUrl(undefined, async () => {
-			const status = await firstRunSetupService.getStatus(() => ({ lanAddresses: ["http://192.168.1.10:3030"], discoveryEnabled: true }));
+			const status = await firstRunSetupService.getStatus(() => ({
+				lanAddresses: ["http://192.168.1.10:3030"],
+				lanEndpoints: [],
+				discoveryEnabled: true,
+			}));
 
 			expect(status).toEqual({ required: false, tokenRequired: false });
 		});

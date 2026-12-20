@@ -201,7 +201,7 @@ describe("pre-update database check", () => {
 			const result = await preUpdateCheck(testState, "history-1");
 
 			expect(create.calls).toHaveLength(1);
-			expect(create.calls[0]?.[0]).toEqual({ protectedFileNames: ["reelvault_backup_linked.sqlite"] });
+			expect(create.calls[0]?.[0]).toEqual({ kind: "pre_update", protectedFileNames: ["reelvault_backup_linked.sqlite"] });
 			expect(record.calls[0]?.slice(1)).toEqual(["reelvault_backup_new.sqlite"]);
 			expect(result.backupFileName).toBe("reelvault_backup_new.sqlite");
 		} finally {

@@ -26,7 +26,7 @@ import {
 	PLUGIN_ROUTE_TIMEOUT_MS,
 } from "@reelvault/sdk/common/plugin-runtime-limits";
 import { env } from "@/config/env.config";
-import { KIB, MIB } from "@/utils/bytes/bytes.utils";
+import { GIB, KIB, MIB } from "@/utils/bytes/bytes.utils";
 
 export const MINUTE = 60_000;
 
@@ -42,8 +42,20 @@ export const RECOMMENDED_FFMPEG_MAJOR = 6;
 /** Queue priority for library scans: interactive work runs before bulk jobs (lower runs first, default 0). */
 export const LIBRARY_SCAN_PRIORITY = -5;
 
-/** Transport ceiling for any request body, enforced by Bun after the early body-size gate. */
+/** Transport ceiling for ordinary request bodies, enforced by Bun after the early body-size gate. */
 export const MAX_REQUEST_BODY_BYTES = 50 * MIB;
+
+/** Default ceiling for a streamed backup upload; configurable through `system.database.backupUploadMaxBytes`. */
+export const DEFAULT_BACKUP_UPLOAD_MAX_BYTES = 2 * GIB;
+
+/** Hard upper bound accepted by the backup-upload setting and the Bun transport backstop. */
+export const MAX_BACKUP_UPLOAD_MAX_BYTES = 16 * GIB;
+
+/** Framing allowance (multipart headers/boundaries) for a backup upload whose file part is exactly at the cap. */
+export const BACKUP_UPLOAD_MULTIPART_OVERHEAD_BYTES = 64 * KIB;
+
+/** Hard request-body ceiling for the backup upload route and the Bun transport backstop. */
+export const MAX_BACKUP_UPLOAD_TRANSPORT_BYTES = MAX_BACKUP_UPLOAD_MAX_BYTES + BACKUP_UPLOAD_MULTIPART_OVERHEAD_BYTES;
 
 /** Largest subtitle file an administrator can upload (SRT, WebVTT or ASS). */
 export const SUBTITLE_UPLOAD_MAX_SIZE = MIB;

@@ -165,6 +165,7 @@ const PUBLIC_OPERATIONS = [
 	"POST /v1/auth/register",
 	"POST /v1/auth/two-factor/verify",
 	"POST /v1/setup/",
+	"POST /v1/setup/restore",
 ];
 
 async function publishedDocument(): Promise<OpenApiDocument> {

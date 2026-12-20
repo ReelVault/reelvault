@@ -34,15 +34,24 @@ function confirmationError(code: ErrorCode): DomainError {
 	return new DomainError("conflict", "Destructive action must be confirmed again", { code });
 }
 
-export interface IssueConfirmationInput {
+export interface IssueConfirmationInput<TPlan> {
 	readonly action: MaintenanceAction;
 	readonly actorUserId: string;
 	readonly fingerprint: string;
-	readonly plan: unknown;
+	readonly plan: TPlan;
 	readonly operationId?: string;
 }
 
-export function issueConfirmation(input: IssueConfirmationInput): MaintenancePreviewResponse {
+export interface IssuedConfirmation<TPlan> {
+	readonly plan: TPlan;
+	readonly confirmToken: string;
+	readonly expiresAt: string;
+	readonly operationId: string;
+}
+
+export function issueConfirmation(input: IssueConfirmationInput<MaintenancePreviewResponse["plan"]>): MaintenancePreviewResponse;
+export function issueConfirmation<TPlan>(input: IssueConfirmationInput<TPlan>): IssuedConfirmation<TPlan>;
+export function issueConfirmation(input: IssueConfirmationInput<unknown>): IssuedConfirmation<unknown> {
 	const token = `rv1.${input.action}.${crypto.randomUUID()}`;
 	const operationId = input.operationId ?? crypto.randomUUID();
 	const expiresAt = Date.now() + TTL_MS[input.action];

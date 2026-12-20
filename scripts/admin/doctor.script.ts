@@ -12,6 +12,7 @@ import { MIN_BUN_VERSION } from "@/config/version.constants";
 import { MIGRATIONS_DIR } from "@/integrations/drizzle-orm/constants/migrations.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { migrateWithBackup } from "@/services/admin/database/migration-safety.service";
+import { detectStalePathSettings } from "@/services/admin/settings/stale-paths.service";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { quickCheckProblems } from "./database-integrity.script";
 
@@ -119,6 +120,25 @@ async function checkDatabase(): Promise<Check> {
 	}
 }
 
+async function checkPaths(): Promise<Check> {
+	try {
+		const warnings = await detectStalePathSettings();
+		if (warnings.length === 0) return { name: "paths", level: "ok", detail: "stored data paths exist" };
+
+		const detail = warnings
+			.map((warning) => `${warning.key} points at missing ${warning.value} (this installation's default is ${warning.defaultPath})`)
+			.join("; ");
+
+		return {
+			name: "paths",
+			level: "warn",
+			detail: `${detail}. The stored value was not changed; update or reset it in Settings if the installation moved.`,
+		};
+	} catch (error) {
+		return { name: "paths", level: "warn", detail: `could not be checked (${error instanceof Error ? error.message : String(error)})` };
+	}
+}
+
 async function checkWebUi(): Promise<Check> {
 	const root = resolveWebDistRoot();
 	if (!root)
@@ -148,6 +168,7 @@ const checks: Check[] = [
 	await checkDataDirectory(),
 	await checkDisk(),
 	await checkDatabase(),
+	await checkPaths(),
 	await checkWebUi(),
 ];
 

@@ -1,5 +1,11 @@
 import { Elysia } from "elysia";
-import { MAX_REQUEST_BODY_BYTES, PROFILE_AVATAR_UPLOAD_MAX_SIZE, SUBTITLE_UPLOAD_MAX_SIZE } from "@/config/server/server.constants";
+import {
+	BACKUP_UPLOAD_MULTIPART_OVERHEAD_BYTES,
+	MAX_REQUEST_BODY_BYTES,
+	PROFILE_AVATAR_UPLOAD_MAX_SIZE,
+	SUBTITLE_UPLOAD_MAX_SIZE,
+} from "@/config/server/server.constants";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { LIBRARY_ICON_MAX_BYTES } from "@/services/libraries/library-icon.utils";
 import { MIB } from "@/utils/bytes/bytes.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
@@ -13,6 +19,13 @@ interface RequestBodyLimitPolicy {
 	/** Anchored against the normalized pathname, so a route name is never a substring match. */
 	path: RegExp;
 	limitBytes: number;
+	/** A live limit read on each request instead of the static `limitBytes`. */
+	dynamicLimitBytes?: (() => number) | undefined;
+}
+
+function backupUploadLimitBytes(): number {
+	// The setting bounds the SQLite file part; multipart framing gets a small fixed allowance.
+	return systemSettingsStore.get("system.database.backupUploadMaxBytes") + BACKUP_UPLOAD_MULTIPART_OVERHEAD_BYTES;
 }
 
 /**
@@ -21,8 +34,18 @@ interface RequestBodyLimitPolicy {
  * the route's own `t.File({ maxSize })` schema uses.
  */
 export const REQUEST_BODY_LIMIT_POLICIES: readonly RequestBodyLimitPolicy[] = [
-	{ method: "POST", path: /^\/v1\/admin\/database\/backups\/?$/, limitBytes: MAX_REQUEST_BODY_BYTES },
-	{ method: "POST", path: /^\/v1\/admin\/database\/backups\/upload\/?$/, limitBytes: MAX_REQUEST_BODY_BYTES },
+	{
+		method: "POST",
+		path: /^\/v1\/admin\/database\/backups\/?$/,
+		limitBytes: MAX_REQUEST_BODY_BYTES,
+		dynamicLimitBytes: backupUploadLimitBytes,
+	},
+	{
+		method: "POST",
+		path: /^\/v1\/admin\/database\/backups\/upload\/?$/,
+		limitBytes: MAX_REQUEST_BODY_BYTES,
+		dynamicLimitBytes: backupUploadLimitBytes,
+	},
 	{ method: "POST", path: /^\/v1\/admin\/plugins\/uploads\/validate\/?$/, limitBytes: MAX_REQUEST_BODY_BYTES },
 	{ method: "POST", path: /^\/v1\/admin\/plugins\/uploads\/?$/, limitBytes: MAX_REQUEST_BODY_BYTES },
 	{ method: "POST", path: /^\/v1\/subtitles\/?$/, limitBytes: SUBTITLE_UPLOAD_MAX_SIZE },
@@ -37,7 +60,9 @@ export const REQUEST_BODY_LIMIT_POLICIES: readonly RequestBodyLimitPolicy[] = [
 /** The body cap for a request: its exact upload policy, or the ordinary-route default. */
 export function requestBodyLimitFor(method: string, pathname: string): number {
 	for (const policy of REQUEST_BODY_LIMIT_POLICIES) {
-		if (policy.method === method && policy.path.test(pathname)) return policy.limitBytes;
+		if (policy.method === method && policy.path.test(pathname)) {
+			return policy.dynamicLimitBytes ? policy.dynamicLimitBytes() : policy.limitBytes;
+		}
 	}
 
 	return DEFAULT_REQUEST_BODY_LIMIT_BYTES;
@@ -49,22 +74,32 @@ const CONTENT_LENGTH_PATTERN = /^\d+$/;
  * Refuses an oversized declared body before Elysia parses it. Only headers are
  * read: the gate never buffers or inspects the body.
  *
- * A chunked body declares no length, so the cap cannot be checked before it is
- * read. Bun's `maxRequestBodySize` backstop would then answer a plain-text 413
- * outside the API envelope, so a chunked body is refused here on every route,
- * uploads included, and the JSON envelope is the only over-limit answer. Clients
+ * A body without a declared length cannot be checked against the route cap before
+ * Elysia parses it. Chunked bodies (which declare no length) and any body-bearing
+ * request without a valid `Content-Length` are refused on every route, uploads
+ * included, so the JSON envelope is the only over-limit answer and the taller
+ * backup-upload transport ceiling is never exposed to an ungated body. Clients
  * that upload files send a length (fetch sets one for `Blob`/`FormData`).
  */
 export const requestBodyLimitMiddleware = new Elysia({ name: "RequestBodyLimit" }).onRequest(({ request }) => {
 	const declaredLength = request.headers.get("content-length");
 	const limitBytes = requestBodyLimitFor(request.method, getNormalizedPathname(request));
-	if (declaredLength === null && isChunked(request)) {
-		throw new DomainError("payload_too_large", "A chunked request body is not accepted", {
-			code: "validation.payload_length_required",
-			params: { limitBytes },
-		});
+	if (declaredLength === null || !CONTENT_LENGTH_PATTERN.test(declaredLength)) {
+		if (isChunked(request)) {
+			throw new DomainError("payload_too_large", "A chunked request body is not accepted", {
+				code: "validation.payload_length_required",
+				params: { limitBytes },
+			});
+		}
+		if (request.body !== null) {
+			throw new DomainError("payload_too_large", "A request body requires a valid Content-Length header", {
+				code: "validation.payload_length_required",
+				params: { limitBytes },
+			});
+		}
+
+		return;
 	}
-	if (declaredLength === null || !CONTENT_LENGTH_PATTERN.test(declaredLength)) return;
 
 	const receivedBytes = Number(declaredLength);
 	if (Number.isSafeInteger(receivedBytes) && receivedBytes <= limitBytes) return;

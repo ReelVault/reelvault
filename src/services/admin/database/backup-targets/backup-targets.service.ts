@@ -1,12 +1,18 @@
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { cachedBackupManifestInspection } from "@/services/admin/database/backup-manifest.utils";
+import { activeLibraryRootPaths } from "@/services/libraries/libraries.utils";
 import { timeoutSignal } from "@/utils/async/cancellation.utils";
 import { cataloguedErrorCode, errorCodeOf, isMissingFile } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { getTargetStatus, pruneTargetStatuses, recordTargetFailure, recordTargetSuccess } from "./backup-targets.store";
 import type { BackupReplication, BackupTarget, BackupTargetView, ReplicableBackup, TargetResult } from "./backup-targets.types";
 import { replicationTimeoutMs, targetError } from "./backup-targets.utils";
-import { BACKUP_TARGETS_SETTING_KEY, parseBackupTargets, redactBackupTarget } from "./backup-targets.validator";
+import {
+	BACKUP_TARGETS_SETTING_KEY,
+	localTargetConflictsWithRoots,
+	parseBackupTargets,
+	redactBackupTarget,
+} from "./backup-targets.validator";
 import { applyLocalRetention, testLocal, uploadLocal } from "./local-target.adapter";
 import { applyS3Retention, testS3, uploadS3 } from "./s3-target.adapter";
 import { applySftpRetention, testSftp, uploadSftp } from "./sftp-target.adapter";
@@ -22,6 +28,15 @@ function findTarget(id: string, targets: readonly BackupTarget[]): BackupTarget 
 	if (!target) throw targetError("backup.target_not_found", "Offsite backup target not found", id);
 
 	return target;
+}
+
+/** Library roots can be added after a local target was saved; check the current roots before writing or testing it. */
+async function assertLocalTargetAllowed(target: BackupTarget): Promise<void> {
+	if (target.type !== "local") return;
+	const libraryRoots = await activeLibraryRootPaths();
+	if (localTargetConflictsWithRoots(target.dir, libraryRoots)) {
+		throw targetError("backup.target_invalid", "Local backup target overlaps the server data directory or a library root", target.id);
+	}
 }
 
 async function replicationOf(backup: ReplicableBackup): Promise<BackupReplication | null> {
@@ -85,6 +100,7 @@ function list(): BackupTargetView[] {
 
 async function test(id: string, signal: AbortSignal): Promise<TargetResult> {
 	const target = findTarget(id, configuredTargets());
+	await assertLocalTargetAllowed(target);
 	try {
 		await testTarget(target, signal);
 		recordTargetSuccess(id);
@@ -101,6 +117,8 @@ async function test(id: string, signal: AbortSignal): Promise<TargetResult> {
 
 async function run(id: string, signal: AbortSignal): Promise<TargetResult> {
 	const target = findTarget(id, configuredTargets());
+	// awaits: sequential — the current library roots must pass before the backup worker is loaded
+	await assertLocalTargetAllowed(target);
 	const { databaseBackupService } = await import("@/services/admin/database/database-backup.service");
 	const latest = (await databaseBackupService.listBackups()).find((backup) => backup.manifestStatus === "valid");
 	if (!latest) throw targetError("backup.no_verified_backup", "No verified backup is available to replicate", id);
@@ -144,6 +162,8 @@ async function replicate(backup: ReplicableBackup): Promise<TargetResult[]> {
 	const results: TargetResult[] = [];
 	for (const target of targets) {
 		try {
+			// awaits: sequential — a refused target is recorded without starting its copy or retention
+			await assertLocalTargetAllowed(target);
 			await replicateToTarget(target, replication, new AbortController().signal);
 			recordTargetSuccess(target.id);
 			results.push({ id: target.id, ok: true, code: null, fileName: replication.fileName });

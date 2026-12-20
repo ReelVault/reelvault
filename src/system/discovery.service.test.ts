@@ -10,6 +10,7 @@ import {
 	isDiscoveryProbe,
 	isLanSender,
 	lanBaseUrls,
+	lanEndpoints,
 	loadOrCreateInstanceId,
 } from "./discovery.service";
 
@@ -295,11 +296,12 @@ test("lists no address for a server bound to loopback, which no other device can
 	expect(lanBaseUrls({ bindHost: "127.0.0.1", port: 3030, interfaces })).toEqual([]);
 });
 
-test("lists each external IPv4 address on a wildcard bind, in the order the host lists them, without loopback", () => {
+test("lists each external IPv4 address on a wildcard bind, in the order the host lists them, without loopback or IPv6", () => {
 	const interfaces = {
 		lo: [{ ...lanInterface("127.0.0.1", "255.0.0.0"), internal: true }],
 		eth0: [lanInterface("10.0.0.5", "255.255.255.0")],
 		wlan0: [lanInterface("192.168.1.20", "255.255.255.0")],
+		eth1: [ipv6Interface("fd00::5")],
 	};
 
 	expect(lanBaseUrls({ bindHost: "0.0.0.0", port: 3030, interfaces })).toEqual(["http://10.0.0.5:3030", ADDRESS]);
@@ -309,4 +311,31 @@ test("lists no address on a wildcard bind when the host has no external IPv4 int
 	const interfaces = { lo: [{ ...lanInterface("127.0.0.1", "255.0.0.0"), internal: true }] };
 
 	expect(lanBaseUrls({ bindHost: "0.0.0.0", port: 3030, interfaces })).toEqual([]);
+});
+
+function ipv6Interface(address: string): NetworkInterfaceInfo {
+	return {
+		address,
+		netmask: "ffff:ffff:ffff:ffff::",
+		family: "IPv6",
+		mac: "00:00:00:00:00:00",
+		internal: false,
+		cidr: `${address}/64`,
+		scopeid: 2,
+	};
+}
+
+test("lists every non-loopback IPv4 and IPv6 interface with family labels on a wildcard bind", () => {
+	const interfaces = {
+		lo: [{ ...lanInterface("127.0.0.1", "255.0.0.0"), internal: true }],
+		eth0: [lanInterface("10.0.0.5", "255.255.255.0")],
+		wlan0: [ipv6Interface("fe80::1")],
+		eth1: [ipv6Interface("fd00::5")],
+	};
+
+	expect(lanEndpoints({ bindHost: "::", port: 3030, interfaces })).toEqual([
+		{ url: "http://10.0.0.5:3030", address: "10.0.0.5", family: "IPv4", interface: "eth0", label: "eth0 (IPv4)" },
+		{ url: "http://[fe80::1%25wlan0]:3030", address: "fe80::1", family: "IPv6", interface: "wlan0", label: "wlan0 (IPv6)" },
+		{ url: "http://[fd00::5]:3030", address: "fd00::5", family: "IPv6", interface: "eth1", label: "eth1 (IPv6)" },
+	]);
 });

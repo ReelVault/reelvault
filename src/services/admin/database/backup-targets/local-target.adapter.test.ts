@@ -1,17 +1,18 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { statSync } from "node:fs";
-import { chmod, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { backupManifestPath, inspectBackupManifest } from "@/services/admin/database/backup-manifest.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { copyTestBackup, createTestBackup, type TestBackup } from "../../../../../tests/helpers/backup-targets.fixture";
+import { stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../../tests/helpers/module-mock.helper";
 import type { LocalBackupTarget } from "./backup-targets.types";
 import { backupManifestName } from "./backup-targets.utils";
-import { applyLocalRetention, uploadLocal } from "./local-target.adapter";
+import { applyLocalRetention, localTargetLogger, testLocal, uploadLocal } from "./local-target.adapter";
 
 const requireModule = createRequire(import.meta.url);
 const realHashBackupFile = (
@@ -211,3 +212,62 @@ for (const parityCase of RETENTION_PARITY) {
 		expect(await applyLocalRetention(plainTarget)).toEqual(parityCase.expectedDeleted);
 	});
 }
+
+test("preserves an existing operator-created folder mode and logs a warning when it is not owner-only", async () => {
+	const backup = await createTestBackup();
+	active.push(backup);
+	const parent = await mkdtemp(join(tmpdir(), "rv-local-target-"));
+	targetDirs.push(parent);
+	const target: LocalBackupTarget = { id: "nas", type: "local", enabled: true, retentionCount: 7, dir: join(parent, "shared") };
+	await mkdir(target.dir, { mode: 0o755 });
+	await chmod(target.dir, 0o755);
+	const warnings: unknown[][] = [];
+	const stub = stubMethod(localTargetLogger, "warn", (...args: never[]) => {
+		warnings.push(args);
+	});
+	try {
+		await uploadLocal(target, backup.replication);
+	} finally {
+		stub.restore();
+	}
+
+	expect(statSync(target.dir).mode & 0o777).toBe(0o755);
+	expect(warnings).toContainEqual([
+		"Local backup target directory is not owner-only; leaving its mode unchanged",
+		{ targetId: "nas", dir: target.dir, mode: "755" },
+	]);
+});
+
+test("rejects an existing regular file as a local backup target", async () => {
+	const parent = await mkdtemp(join(tmpdir(), "rv-local-target-file-"));
+	targetDirs.push(parent);
+	const filePath = join(parent, "not-a-directory");
+	await writeFile(filePath, "plain file");
+	const target: LocalBackupTarget = { id: "nas", type: "local", enabled: true, retentionCount: 7, dir: filePath };
+
+	let code = "no_error";
+	try {
+		await testLocal(target);
+	} catch (error) {
+		if (error instanceof DomainError) code = error.code;
+	}
+	expect(code).toBe("backup.target_invalid");
+});
+
+test("rejects a symlinked local backup target directory", async () => {
+	const parent = await mkdtemp(join(tmpdir(), "rv-local-target-link-"));
+	targetDirs.push(parent);
+	const realDir = join(parent, "real");
+	const linkPath = join(parent, "link");
+	await mkdir(realDir);
+	await symlink(realDir, linkPath);
+	const target: LocalBackupTarget = { id: "nas", type: "local", enabled: true, retentionCount: 7, dir: linkPath };
+
+	let code = "no_error";
+	try {
+		await testLocal(target);
+	} catch (error) {
+		if (error instanceof DomainError) code = error.code;
+	}
+	expect(code).toBe("backup.target_invalid");
+});

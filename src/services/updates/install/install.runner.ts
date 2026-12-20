@@ -192,7 +192,7 @@ export async function preUpdateCheck(state: UpdateInstallState, historyId: strin
 	// still available until the swap replaces it.
 	const protectedFileNames = linkedPreviousBackupFileNames(state.root);
 	// awaits: sequential — the backup exists before it is linked and the integrity check runs
-	const backup = await databaseBackupService.createBackup({ protectedFileNames });
+	const backup = await databaseBackupService.createBackup({ kind: "pre_update", protectedFileNames });
 	await updateHistoryService.recordBackup(historyId, backup.fileName);
 	const integrity = await databaseMaintenanceService.checkIntegrity();
 	if (!integrity.ok) {

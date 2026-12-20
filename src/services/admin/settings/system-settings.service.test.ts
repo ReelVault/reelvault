@@ -621,3 +621,19 @@ describe("systemSettingsService declared side effects", () => {
 		expect(getCachedResponseBody(key)).toBeUndefined();
 	});
 });
+
+describe("systemSettingsService backup upload policy", () => {
+	test("backup upload stays off by default and is exposed as an editable boolean setting", async () => {
+		const grouped = await systemSettingsService.getAll();
+		const item = grouped.system.find((entry) => entry.key === "system.database.backupUploadEnabled");
+
+		expect(item).toMatchObject({
+			key: "system.database.backupUploadEnabled",
+			group: "system",
+			type: "boolean",
+			value: false,
+			default: false,
+			isCustom: false,
+		});
+	});
+});

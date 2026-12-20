@@ -1,5 +1,5 @@
 import { createHttpApp } from "@/api/http-app.factory";
-import { MAX_REQUEST_BODY_BYTES } from "@/config/server/server.constants";
+import { MAX_BACKUP_UPLOAD_MAX_BYTES, MAX_REQUEST_BODY_BYTES } from "@/config/server/server.constants";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { usersRepository } from "@/repositories/users/users.repository";
 
@@ -43,7 +43,10 @@ export async function startLiveServer(): Promise<LiveTestServer> {
 	const port = await freePort();
 	const app = createHttpApp();
 	await new Promise<void>((resolve) => {
-		app.listen({ port, hostname: "127.0.0.1", maxRequestBodySize: MAX_REQUEST_BODY_BYTES, idleTimeout: 30 }, resolve);
+		app.listen(
+			{ port, hostname: "127.0.0.1", maxRequestBodySize: Math.max(MAX_REQUEST_BODY_BYTES, MAX_BACKUP_UPLOAD_MAX_BYTES), idleTimeout: 30 },
+			resolve,
+		);
 	});
 
 	return {

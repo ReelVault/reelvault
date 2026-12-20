@@ -64,6 +64,34 @@ const ResourceHistoryHours = t.Optional(ClampedNumeric(1, RESOURCE_HISTORY_MAX_H
 const STATS_STALE_HEADER = "X-Admin-Stats-Stale";
 
 /** Preview counts and, for a dry run, the cache paths that would be unlinked (capped in the service). */
+const AdminBackupStatusSchema = t.Object({
+	lastVerifiedAt: t.Nullable(t.String()),
+	lastVerifiedAgeSeconds: t.Nullable(t.Integer({ minimum: 0 })),
+	lastRestore: t.Nullable(
+		t.Object({
+			fileName: t.String(),
+			outcome: t.Union([t.Literal("completed"), t.Literal("failed")]),
+			completedAt: t.String(),
+			durationMs: t.Nullable(t.Number()),
+		}),
+	),
+});
+
+const AdminPathWarningSchema = t.Object({
+	key: t.String(),
+	value: t.String(),
+	defaultPath: t.String(),
+});
+
+const AdminStatsWithExtrasSchema = t.Object(
+	{
+		...AdminStatsSchema.properties,
+		backup: AdminBackupStatusSchema,
+		pathWarnings: t.Array(AdminPathWarningSchema),
+	},
+	{ $id: "AdminStats" },
+);
+
 const ImageCachePurgePreviewSchema = t.Object({
 	dryRun: t.Boolean(),
 	files: t.Integer({ minimum: 0 }),
@@ -73,7 +101,7 @@ const ImageCachePurgePreviewSchema = t.Object({
 
 export const adminSystemRoutes = adminShell()
 	.model({
-		"admin.stats": AdminStatsSchema,
+		"admin.stats": AdminStatsWithExtrasSchema,
 		"admin.audit": PageResponseSchema(projectedResponseSchema(AdminAuditEntrySchema)),
 		"admin.filesystemBrowse": AdminFilesystemBrowseSchema,
 	})
@@ -121,8 +149,10 @@ export const adminSystemRoutes = adminShell()
 			response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.stats" },
 			detail: {
 				operationId: "getAdminSystem",
-				summary: "Retrieve runtime server information: memory usage, uptime, active streaming sessions, and queue health",
-				description: "Retrieve runtime server information: memory usage, uptime, active streaming sessions, and queue health.",
+				summary:
+					"Retrieve runtime server information: memory usage, uptime, active streaming sessions, queue health, backup freshness, last restore duration and stale configured path warnings",
+				description:
+					"Retrieve runtime server information: memory usage, uptime, active streaming sessions, queue health, backup freshness (last verified copy age), last restore duration, and stale configured data path warnings.",
 			},
 		},
 	)

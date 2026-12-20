@@ -1,5 +1,35 @@
 import { isRecord } from "@/utils/types/type.utils";
-import type { RequestParts } from "./api-1-6.utils";
+import type { RequestParts, Target, TargetRequestOptions } from "./api-1-6.utils";
+
+/** What a target forwards as its body: buffered bytes, or the caller's body stream for a streamed raw upload. */
+export type UploadBody = ArrayBuffer | ReadableStream<Uint8Array>;
+export type ForwardedBody = string | UploadBody | null;
+
+/** Declared length for a forwarded body: exact for buffered/string bodies, the caller's header for an untouched stream. */
+export function forwardedBodyLength(forwarded: ForwardedBody, source: Request): string | null {
+	if (typeof forwarded === "string") return String(Buffer.byteLength(forwarded));
+	if (forwarded instanceof ArrayBuffer) return String(forwarded.byteLength);
+	if (forwarded instanceof ReadableStream) return source.headers.get("content-length");
+
+	return null;
+}
+
+/** Whether every header adjustment below would be a no-op, so the caller's headers can pass straight through. */
+export function canForwardHeadersDirectly(
+	source: Request,
+	target: Target,
+	hasBody: boolean,
+	length: string | null,
+	options: TargetRequestOptions,
+): boolean {
+	return (
+		source.headers.get("content-length") === null &&
+		length === null &&
+		(!options.parseAnswer || source.headers.get("accept-encoding") === null) &&
+		(target.raw === true ||
+			(hasBody ? source.headers.get("content-type") === "application/json" : source.headers.get("content-type") === null))
+	);
+}
 
 /**
  * Text-level splicing for 1.6 body transforms: prove the caller's JSON text is one complete object holding
