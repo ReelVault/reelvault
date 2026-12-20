@@ -5,6 +5,7 @@ import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { MIB } from "@/utils/bytes/bytes.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { removeTree } from "@/utils/filesystem/directory.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { extractArchiveInWorker } from "./plugin-package-extract.runner";
 import { pluginPackageTempDirectory } from "./plugin-package-temp.utils";
 import { createTarStreamExtractor } from "./tar.extractor";
@@ -12,6 +13,20 @@ import { createZipEntryHandler } from "./zip.extractor";
 
 const DEFAULT_MAX_UNCOMPRESSED_BYTES = 512 * MIB;
 const PLUGIN_ROOT_SEARCH_DEPTH = 3;
+
+const logger = createLogger("PluginPackageExtractor");
+
+/**
+ * Runs a staging cleanup without ever replacing the error that ended the
+ * operation: a cleanup failure is logged and dropped.
+ */
+async function cleanupStaging(cleanup: () => Promise<void>): Promise<void> {
+	try {
+		await cleanup();
+	} catch (cleanupError) {
+		logger.warn("Failed to remove a plugin package staging directory", { error: cleanupError });
+	}
+}
 
 interface ExtractedPackage {
 	/** Directory inside the extraction root whose root file is `plugin.json`. */
@@ -82,7 +97,8 @@ export async function extractPluginPackage(
 
 		return { pluginRoot, cleanup: () => removeTree(workRoot) };
 	} catch (error) {
-		await removeTree(workRoot);
+		// The extraction error is the caller's answer; a failed cleanup is only logged.
+		await cleanupStaging(() => removeTree(workRoot));
 		throw error;
 	}
 }
@@ -106,11 +122,18 @@ export async function withExtractedPackageFile<T>(
 		throw error;
 	}
 
+	let result: T;
 	try {
-		return await run(extracted.pluginRoot);
-	} finally {
-		await extracted.cleanup();
+		result = await run(extracted.pluginRoot);
+	} catch (error) {
+		// The work error is the caller's answer; a failed cleanup is only logged.
+		await cleanupStaging(() => extracted.cleanup());
+		throw error;
 	}
+	// With no earlier error the cleanup failure is still the caller's answer, as before.
+	await extracted.cleanup();
+
+	return result;
 }
 
 /** Writes `archive` to a temp file and runs it through {@link withExtractedPackageFile}; the temp file is always removed. */
@@ -121,13 +144,20 @@ export async function withExtractedArchive<T>(
 ): Promise<T> {
 	const archiveRoot = await pluginPackageTempDirectory("reelvault-plugin-archive-");
 	const temporaryPath = join(archiveRoot, `${options.tempPrefix}-${crypto.randomUUID()}.bin`);
+	let result: T;
 	try {
+		// awaits: sequential — the archive is written before it is read for extraction
 		await Bun.write(temporaryPath, archive);
-
-		return await withExtractedPackageFile(temporaryPath, run, options.onExtractError);
-	} finally {
-		await removeTree(archiveRoot);
+		result = await withExtractedPackageFile(temporaryPath, run, options.onExtractError);
+	} catch (error) {
+		// The operation error is the caller's answer; a failed cleanup is only logged.
+		await cleanupStaging(() => removeTree(archiveRoot));
+		throw error;
 	}
+	// With no earlier error the cleanup failure is still the caller's answer, as before.
+	await removeTree(archiveRoot);
+
+	return result;
 }
 
 function sniffArchiveType(chunk: Uint8Array): "zip" | "gzip" | "tar" {

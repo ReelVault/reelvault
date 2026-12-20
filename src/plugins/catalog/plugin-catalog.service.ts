@@ -260,6 +260,7 @@ class PluginCatalogService {
 		// The manifest names the download host, so the repository token goes only to a host the repository itself vouches for.
 		const token = tokenMayAccompany(row.url, candidate.downloadUrl) ? this.tokenFor(row) : undefined;
 		const download = await downloadArchive(candidate.downloadUrl, token ? { token } : {});
+		let installed: InstallCatalogPluginResponse;
 		try {
 			assertChecksumMatches(download.checksum, candidate.checksum, {
 				checksum: false,
@@ -267,7 +268,7 @@ class PluginCatalogService {
 				message: "Plugin package checksum does not match the catalog manifest",
 			});
 
-			return await withExtractedPackageFile(download.filePath, async (pluginRoot) => {
+			installed = await withExtractedPackageFile(download.filePath, async (pluginRoot) => {
 				// The catalog entry is advisory until the package proves it is the selected plugin and version.
 				const packageManifest = await loadPluginManifest(pluginRoot, { fresh: true });
 				if (packageManifest.id !== candidate.id || packageManifest.version !== candidate.version) {
@@ -296,9 +297,17 @@ class PluginCatalogService {
 
 				return result;
 			});
-		} finally {
-			await download.cleanup();
+		} catch (error) {
+			// The install error is the caller's answer; a failed archive cleanup is only logged.
+			await download.cleanup().catch((cleanupError: unknown) => {
+				this.logger.warn("Failed to remove the downloaded plugin archive", { error: cleanupError });
+			});
+			throw error;
 		}
+		// With no earlier error the cleanup failure is still the caller's answer, as before.
+		await download.cleanup();
+
+		return installed;
 	}
 
 	async installFromArchive(archive: Blob, options: { source?: string } = {}): Promise<InstallCatalogPluginResponse> {

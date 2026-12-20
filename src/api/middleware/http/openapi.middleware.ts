@@ -23,6 +23,9 @@ interface SerializedSpec {
 }
 
 const specPath = `${serverConfig.api.openapi.path}/json`;
+/** The docs page is served on both the bare path and the trailing-slash form. */
+const docsPath = serverConfig.api.openapi.path;
+const docsIndexPath = `${docsPath}/`;
 
 /** The header is the primary anti-indexing signal; the UI page repeats it in markup as well. */
 const ROBOTS_META_TAG = '<meta name="robots" content="noindex, nofollow">';
@@ -58,6 +61,27 @@ function resolveStaticResponse(value: unknown): Response | undefined {
 	const resolved = value();
 
 	return resolved instanceof Response ? resolved : undefined;
+}
+
+/**
+ * Rewrites the docs page Response. The stored page Response is reused for every
+ * request (Elysia clones it per handler call), so this reads a clone and leaves
+ * the original unconsumed.
+ */
+function injectRobotsMeta(response: Response): Promise<Response> {
+	return response
+		.clone()
+		.text()
+		.then(
+			(html) =>
+				new Response(
+					html.replace(HTML_HEAD_TAG, `${HTML_HEAD_TAG}${ROBOTS_META_TAG}`).replace(UNPINNED_SCALAR_SCRIPT, PINNED_SCALAR_SCRIPT),
+					{
+						status: response.status,
+						headers: response.headers,
+					},
+				),
+		);
 }
 
 interface OpenApiSpecCache {
@@ -250,23 +274,17 @@ if (serverConfig.api.openapi.enabled) {
 		)
 		// Before the plugin registers its routes: a hook only applies to routes
 		// registered after it, and the UI page route is created by the plugin.
+		// Kept synchronous: a global async hook taxes every request with a promise
+		// and an await even when it early-returns, so the promise exists only on the
+		// docs page path.
 		.use(
-			new Elysia({ name: "OpenApiRobotsMeta" }).onAfterHandle({ as: "global" }, async ({ path, responseValue }) => {
-				if (path !== serverConfig.api.openapi.path && path !== `${serverConfig.api.openapi.path}/`) return;
+			new Elysia({ name: "OpenApiRobotsMeta" }).onAfterHandle({ as: "global" }, ({ path, responseValue }) => {
+				if (path !== docsPath && path !== docsIndexPath) return;
 
 				const response = resolveStaticResponse(responseValue);
 				if (!response) return;
 
-				// The stored page Response is reused for every request (Elysia clones it
-				// per handler call), so read a clone and leave the original unconsumed.
-				const html = (await response.clone().text())
-					.replace(HTML_HEAD_TAG, `${HTML_HEAD_TAG}${ROBOTS_META_TAG}`)
-					.replace(UNPINNED_SCALAR_SCRIPT, PINNED_SCALAR_SCRIPT);
-
-				return new Response(html, {
-					status: response.status,
-					headers: response.headers,
-				});
+				return injectRobotsMeta(response);
 			}),
 		)
 		.use(

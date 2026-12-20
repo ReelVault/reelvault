@@ -159,6 +159,7 @@
 
 ### Fixes
 
+- **A failed cleanup no longer hides the original plugin error** - when installing or extracting a plugin fails and removing its staging files also fails, the caller gets the original error (the cleanup failure is logged); a cleanup failure after an otherwise successful operation still propagates exactly as before.
 - **Rate-limit and input-validation error responses are declared in the API contract** - every rate-limited operation declares `429` (except the public plugin UI and HLS segment routes outside the limiter), and every operation whose request schema can reject input declares `400`, alongside the missing authentication, origin and plugin-route errors, with the published snapshot and completeness gate updated.
 - **Offsite retention leaves copies from another server instance alone** - backup manifests record the data directory's instance identity, and target retention only counts and deletes this instance's automated copies; manifestless, legacy and foreign-instance copies in a shared target directory or prefix are never deleted.
 - **Backup uploads stream to disk with a two-gigabyte default ceiling** - a multipart backup upload is written straight to an owner-only staging file under the configurable `system.database.backupUploadMaxBytes` cap, cleaned up on failure, and no longer limited to the 50 MiB ordinary upload ceiling; uploads remain off by default with the setting exposed.
@@ -478,6 +479,7 @@
 
 ### Performance
 
+- **The docs-page hook no longer taxes every request** — the robots-meta injection is a synchronous hook that creates a promise only on the docs page, saving a paired **37.2 ns** per ordinary request; the docs page and the spec stay byte-identical (real dispatch difference is within routing noise).
 - **Analytics distributions sort without a second copy** — the grouped values are sorted in the array already built from the iterator instead of being copied again, removing one 18k-element copy (≈60 ns typical, ≤11 µs under GC) from a sort-dominated compute; output byte-identical, no reproducible wall change across harnesses (paired confidence intervals include 0).
 - **Subtitle path keys are hashed once** — resolving a subtitle directory drops **787 → 355 ns** for a global cache (sidecar 279 → 75 ns) because the key is computed once per chain and only when the sidecar branch is not taken, with identical keys, directories and paths.
 - **Content-rating lookups build their map without pair arrays** — the 500-entry lookup build drops **30.9 → 22.2 µs** (−28%) by setting entries in a loop instead of materializing a pair array per id, with identical maps (last-wins on duplicates).

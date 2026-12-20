@@ -365,4 +365,38 @@ describe("pluginCatalogService catalog refresh", () => {
 		});
 		expect(cleaned).toBe(true);
 	});
+
+	test("keeps the install error when the downloaded archive cleanup also fails", async () => {
+		const row = await pluginRepositoriesRepository.create({ name: "repo-cleanup-fail", url: "https://example.com/cleanup-fail.json" });
+		const cleanupFailure = new Error("archive cleanup failed");
+		const warnings: Array<{ message: string; meta: Record<string, unknown> | undefined }> = [];
+		activeStubs.push(
+			stubMethod(pluginCatalogService.logger, "warn", (message: string, meta?: Record<string, unknown>) => {
+				warnings.push({ message, meta });
+			}),
+		);
+		downloadImpl = async () => ({
+			directory: "/nonexistent/staging",
+			filePath: "/nonexistent/staging/package.bin",
+			checksum: sha("1"),
+			size: 0,
+			cleanup: () => Promise.reject(cleanupFailure),
+		});
+		activeStubs.push(
+			stubMethod(pluginCatalogService, "fetchManifest", () =>
+				Promise.resolve({
+					manifest: { apiVersion: 1, name: "Test", plugins: [manifestEntry("org.example.cleanup-fail")] },
+					fetchedAt: Date.now(),
+				}),
+			),
+		);
+
+		await expect(
+			pluginCatalogService.installFromCatalog({ repositoryId: row.id, pluginId: "org.example.cleanup-fail" }),
+		).rejects.toMatchObject({
+			code: "plugin.checksum_mismatch",
+		});
+		expect(warnings.map(({ message }) => message)).toEqual(["Failed to remove the downloaded plugin archive"]);
+		expect(warnings[0]?.meta?.error).toBe(cleanupFailure);
+	});
 });
