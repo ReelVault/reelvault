@@ -32,6 +32,16 @@ interface OpenApiDocument {
 
 const METHODS = ["get", "post", "put", "patch", "delete"] as const;
 const ERROR_STATUSES = ["400", "401", "403", "404", "409", "429"];
+/**
+ * Routes outside the global limiter that also carry no route budget: the public
+ * plugin UI routes and the HLS segment routes. Every other operation can answer 429.
+ */
+const RATE_LIMIT_EXEMPT_OPERATIONS: ReadonlySet<string> = new Set([
+	"GET /v1/playback-sessions/{sessionId}/cast/{link}/segments/{segment}",
+	"GET /v1/playback-sessions/{sessionId}/segments/{segment}",
+	"GET /v1/plugins/ui/manifest",
+	"GET /v1/plugins/ui/{pluginId}/*",
+]);
 const DERIVED_OPERATION_ID = /^(get|post|put|patch|delete)V1(?=[A-Z]|$)/;
 const CAMEL_CASE = /^[a-z][A-Za-z0-9]*$/;
 const HAS_UPPERCASE = /[A-Z]/;
@@ -308,5 +318,19 @@ describe("published OpenAPI document", () => {
 		const legacyPaths = Object.keys(document.paths ?? {}).filter((path) => path.startsWith("/v1/playback-sessions/view"));
 
 		expect(legacyPaths).toEqual([]);
+	});
+});
+
+describe("published OpenAPI error declarations", () => {
+	test("every operation declares at least one error response, and every rate-limited operation declares 429", async () => {
+		const operations = await publishedOperations();
+		const noErrors = operations
+			.filter(({ operation }) => !Object.keys(operation.responses ?? {}).some((status) => status.startsWith("4") || status.startsWith("5")))
+			.map(({ key }) => key);
+		const missing429 = operations
+			.filter(({ key, operation }) => !RATE_LIMIT_EXEMPT_OPERATIONS.has(key) && operation.responses?.["429"] === undefined)
+			.map(({ key }) => key);
+
+		expect({ noErrors, missing429 }).toEqual({ noErrors: [], missing429: [] });
 	});
 });

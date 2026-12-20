@@ -38,7 +38,7 @@ export const meAccountRoutes = new Elysia({ prefix: "/me", tags: ["Account"] })
 		async ({ request, session, user, query }) => await sessionsService.list(request.headers, session?.id, user?.id, query),
 		{
 			query: PaginationSchema,
-			response: { ...ROUTE_ERRORS.AUTH, 200: ActiveSessionsResponseSchema },
+			response: { ...ROUTE_ERRORS.AUTH, 403: "error.response", 200: ActiveSessionsResponseSchema },
 			rateLimit: routeLimit("me-sessions-list", 60),
 			detail: {
 				operationId: "listMeSessions",
@@ -56,7 +56,7 @@ export const meAccountRoutes = new Elysia({ prefix: "/me", tags: ["Account"] })
 			return null;
 		},
 		{
-			response: { ...ROUTE_ERRORS.AUTH, 204: t.Null() },
+			response: { ...ROUTE_ERRORS.AUTH, 403: "error.response", 204: t.Null() },
 			rateLimit: routeLimit("me-sessions-revoke-others", 30),
 			detail: {
 				operationId: "revokeOtherMeSessions",
@@ -87,7 +87,7 @@ export const meAccountRoutes = new Elysia({ prefix: "/me", tags: ["Account"] })
 	)
 	.put("/password", async ({ body, request, session, user }) => await authService.changePassword(body, request, user?.id, session?.id), {
 		body: "me.password.body",
-		response: { ...ROUTE_ERRORS.AUTH, 200: "me.password.response", 400: "error.response" },
+		response: { ...ROUTE_ERRORS.AUTH, 403: "error.response", 400: "error.response", 200: "me.password.response" },
 		rateLimit: routeLimit("me-password", 5, ACCOUNT_SECURITY_WINDOW_MS),
 		detail: {
 			operationId: "changeMePassword",
@@ -102,7 +102,7 @@ export const meAccountRoutes = new Elysia({ prefix: "/me", tags: ["Account"] })
 			backupCodesRemaining: (await twoFactorService.countRemainingBackupCodes(request.headers)).remaining,
 		}),
 		{
-			response: { ...ROUTE_ERRORS.AUTH, 200: TwoFactorStatusSchema },
+			response: { ...ROUTE_ERRORS.AUTH, 403: "error.response", 200: TwoFactorStatusSchema },
 			rateLimit: routeLimit("me-two-factor", 30, TWO_FACTOR_MANAGEMENT_WINDOW_MS),
 			detail: {
 				operationId: "getMeTwoFactor",
@@ -114,7 +114,7 @@ export const meAccountRoutes = new Elysia({ prefix: "/me", tags: ["Account"] })
 	)
 	.post("/two-factor", async ({ request, body }) => await twoFactorService.enable(request.headers, body.password), {
 		body: t.Object({ password: t.String({ minLength: 1, maxLength: PASSWORD_MAX_LENGTH, description: "The account password." }) }),
-		response: { ...ROUTE_ERRORS.VALIDATED, 200: TwoFactorEnrollmentSchema },
+		response: { ...ROUTE_ERRORS.VALIDATED, 403: "error.response", 200: TwoFactorEnrollmentSchema },
 		rateLimit: routeLimit("two-factor:enable", 10, TWO_FACTOR_MANAGEMENT_WINDOW_MS),
 		detail: {
 			operationId: "startMeTwoFactor",
@@ -125,7 +125,7 @@ export const meAccountRoutes = new Elysia({ prefix: "/me", tags: ["Account"] })
 	})
 	.post("/two-factor/confirm", async ({ request, body }) => await twoFactorService.verifyTotp(request.headers, body.code), {
 		body: TwoFactorConfirmRequestSchema,
-		response: { ...ROUTE_ERRORS.VALIDATED, 200: TwoFactorSignInResponseSchema },
+		response: { ...ROUTE_ERRORS.VALIDATED, 403: "error.response", 200: TwoFactorSignInResponseSchema },
 		rateLimit: routeLimit("two-factor:confirm", 5, TWO_FACTOR_VERIFY_WINDOW_MS),
 		detail: {
 			operationId: "confirmMeTwoFactor",
@@ -136,7 +136,7 @@ export const meAccountRoutes = new Elysia({ prefix: "/me", tags: ["Account"] })
 	})
 	.post("/two-factor/disable", async ({ request, body }) => await twoFactorService.disable(request.headers, body.password), {
 		body: t.Object({ password: t.String({ minLength: 1, maxLength: PASSWORD_MAX_LENGTH, description: "The account password." }) }),
-		response: { ...ROUTE_ERRORS.VALIDATED, 200: TwoFactorDisableResponseSchema },
+		response: { ...ROUTE_ERRORS.VALIDATED, 403: "error.response", 200: TwoFactorDisableResponseSchema },
 		rateLimit: routeLimit("two-factor:disable", 10, TWO_FACTOR_MANAGEMENT_WINDOW_MS),
 		detail: {
 			operationId: "disableMeTwoFactor",
@@ -149,7 +149,7 @@ export const meAccountRoutes = new Elysia({ prefix: "/me", tags: ["Account"] })
 		async ({ request, body }) => await twoFactorService.generateBackupCodes(request.headers, body.password),
 		{
 			body: t.Object({ password: t.String({ minLength: 1, maxLength: PASSWORD_MAX_LENGTH, description: "The account password." }) }),
-			response: { ...ROUTE_ERRORS.VALIDATED, 200: TwoFactorBackupCodesSchema },
+			response: { ...ROUTE_ERRORS.VALIDATED, 403: "error.response", 200: TwoFactorBackupCodesSchema },
 			rateLimit: routeLimit("two-factor:backup-codes", 10, TWO_FACTOR_MANAGEMENT_WINDOW_MS),
 			detail: {
 				operationId: "regenerateMeBackupCodes",

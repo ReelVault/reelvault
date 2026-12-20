@@ -18,7 +18,7 @@ export const serverRoutes = new Elysia({ prefix: "/server", tags: ["Server"] })
 				}),
 			),
 		}),
-		response: { 400: "error.response", 200: ServerInfoSchema },
+		response: { 400: "error.response", 429: "error.response", 200: ServerInfoSchema },
 		detail: {
 			security: [],
 			operationId: "getServer",
@@ -29,7 +29,7 @@ export const serverRoutes = new Elysia({ prefix: "/server", tags: ["Server"] })
 	})
 	.get("/capabilities", () => serverStateService.getServerCapabilities(), {
 		rateLimit: routeLimit("server-capabilities", 120),
-		response: { 200: ServerCapabilitiesSchema },
+		response: { 429: "error.response", 200: ServerCapabilitiesSchema },
 		detail: {
 			security: [],
 			operationId: "getServerCapabilities",

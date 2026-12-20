@@ -22,7 +22,7 @@ export const twoFactorRoutes = new Elysia({
 		},
 		{
 			body: TwoFactorVerifyRequestSchema,
-			response: { ...ROUTE_ERRORS.VALIDATED_LIMITED, 200: TwoFactorSignInResponseSchema },
+			response: { ...ROUTE_ERRORS.VALIDATED_LIMITED, 403: "error.response", 200: TwoFactorSignInResponseSchema },
 			// TOTP is a 6-digit secret and backup codes are one-time: throttle guessing hard.
 			rateLimit: routeLimit("two-factor:verify", 5, TWO_FACTOR_VERIFY_WINDOW_MS),
 			detail: {

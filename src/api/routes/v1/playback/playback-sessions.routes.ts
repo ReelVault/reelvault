@@ -187,7 +187,7 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 		{
 			params: SessionSegmentParams,
 			// Binary HLS segment — handler returns a Response (fMP4 body), not JSON.
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, ...BinaryResponseSchema },
+			response: { 401: "error.response", 403: "error.response", 404: "error.response", ...BinaryResponseSchema },
 			detail: {
 				operationId: "getPlaybackSessionSegment",
 				summary: "Get an HLS fMP4 initialization or media segment",

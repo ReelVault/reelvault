@@ -28,18 +28,18 @@ jobs:
     timeout-minutes: 120
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           filter: blob:none
           persist-credentials: false
 
       - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
 
       - name: Cache node_modules
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: node_modules
           key: ${{ runner.os }}-${{ runner.arch }}-node_modules-${{ hashFiles('bun.lock', 'package.json', 'patches/*.patch') }}
@@ -50,7 +50,7 @@ jobs:
 
       - name: Cache FFmpeg
         id: ffmpeg-cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.local/ffmpeg
           key: ${{ runner.os }}-${{ runner.arch }}-ffmpeg-${{ env.FFMPEG_VERSION }}
@@ -74,7 +74,7 @@ jobs:
       # The most recent saved baseline on this branch, so the compare is against
       # the same runner class. A missing baseline only skips the compare.
       - name: Restore the previous baseline
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: benchmark-results/load-baseline.json
           key: load-baseline-${{ github.run_id }}
@@ -102,14 +102,14 @@ jobs:
         run: mv benchmark-results/load-baseline-next.json benchmark-results/load-baseline.json
       - name: Cache the baseline
         if: ${{ !cancelled() && hashFiles('benchmark-results/load-baseline.json') != '' }}
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: benchmark-results/load-baseline.json
           key: load-baseline-${{ github.run_id }}
 
       - name: Upload results
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: load-results
           if-no-files-found: warn

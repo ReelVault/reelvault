@@ -159,6 +159,7 @@
 
 ### Fixes
 
+- **Rate-limit and missing error responses are declared in the API contract** - every rate-limited operation now declares `429` (except the public plugin UI and HLS segment routes outside the limiter), and routes that lacked error responses declare their authentication, origin, validation and plugin-route failures, with the published snapshot and completeness gate updated.
 - **Backup uploads stream to disk with a two-gigabyte default ceiling** - a multipart backup upload is written straight to an owner-only staging file under the configurable `system.database.backupUploadMaxBytes` cap, cleaned up on failure, and no longer limited to the 50 MiB ordinary upload ceiling; uploads remain off by default with the setting exposed.
 - **Backup retention keeps separate pools and a daily default** - automated rotation no longer deletes manual, uploaded, pre-update, pre-restore or pre-migration copies and always keeps the newest verified automated backup, while the default backup schedule runs daily.
 - **Backup targets and stored paths are checked against the installation** - a local backup target cannot overlap the server data directory or an active library root, existing operator directories are never chmodded (a non-owner-only mode is warned about), and doctor and admin status report stale absolute `paths.*` overrides left by a move without rewriting them.

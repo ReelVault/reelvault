@@ -50,7 +50,7 @@ export const castStreamRoutes = new Elysia({ prefix: "/playback-sessions", tags:
 		},
 		{
 			params: CastSegmentParams,
-			response: { ...ROUTE_ERRORS.FORBIDDEN_NOT_FOUND, ...BinaryResponseSchema },
+			response: { 401: "error.response", 403: "error.response", 404: "error.response", ...BinaryResponseSchema },
 			detail: {
 				operationId: "getPlaybackSessionCastSegment",
 				summary: "Get an HLS fMP4 segment for a cast receiver",

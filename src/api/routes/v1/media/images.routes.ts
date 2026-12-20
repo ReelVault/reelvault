@@ -59,7 +59,7 @@ export const imagesRoutes = new Elysia({
 				quality: t.Optional(t.Numeric({ minimum: 1, maximum: 100 })),
 				q: t.Optional(t.Numeric({ minimum: 1, maximum: 100 })),
 			}),
-			response: { ...BinaryNotModifiedSchema, 404: "error.response" },
+			response: { ...BinaryNotModifiedSchema, 404: "error.response", 429: "error.response" },
 			detail: {
 				operationId: "getImage",
 				summary: "Retrieve an image file by its ID, with optional resizing support",

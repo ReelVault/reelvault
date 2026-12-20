@@ -3,7 +3,7 @@ import type { PluginHttpStream } from "@reelvault/sdk/plugin";
 import Elysia, { type HTTPHeaders, type StatusMap, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { rateLimitMiddleware } from "@/api/middleware/http/rate-limit.middleware";
-import { commonModel } from "@/api/schemas/common/common.schema";
+import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { PluginIdParams } from "@/api/schemas/common/route-params.schema";
 import { serverConfig } from "@/config/server/server.config";
 import { MINUTE } from "@/config/server/server.constants";
@@ -60,7 +60,11 @@ const pluginRouteOptions = {
 	// ran: Elysia's parser would otherwise consume it in onRequest, before both.
 	parse: "none" as const,
 	// Plugin-owned payload: the plugin's declared response schema validates it.
-	response: t.Unknown(),
+	response: {
+		200: t.Unknown(),
+		...ROUTE_ERRORS.VALIDATED_NOT_FOUND,
+		403: "error.response",
+	} as const,
 };
 
 /** The dispatch operations, one explicit operation id per method and path shape. */
@@ -117,6 +121,7 @@ export const pluginsRoutes = new Elysia({ prefix: "/plugins", tags: ["Plugins"] 
 			// are optional-auth, because public plugin routes must answer anonymously.
 			auth: true,
 			response: {
+				...ROUTE_ERRORS.AUTH,
 				200: t.Array(PluginRuntimeStatusSchema),
 			},
 			detail: {

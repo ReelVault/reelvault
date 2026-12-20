@@ -2,6 +2,7 @@ import { HealthLiveResponseSchema, HealthResponseSchema, type HealthStatus } fro
 import { Elysia, t } from "elysia";
 import { authMiddleware, isAdminFragmentCaller } from "@/api/middleware/auth/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
+import { commonModel } from "@/api/schemas/common/common.schema";
 import { healthService } from "@/services/server/health.service";
 import { coerceBoolean } from "@/utils/types/type.utils";
 
@@ -36,6 +37,7 @@ export const healthRoutes = new Elysia({
 	prefix: "/health",
 	tags: ["Health"],
 })
+	.use(commonModel)
 	.use(authMiddleware)
 	.use(rateLimitMiddleware)
 	.model({
@@ -50,7 +52,7 @@ export const healthRoutes = new Elysia({
 		},
 		{
 			rateLimit: routeLimit("health-live", 120),
-			response: { 200: HealthLiveResponseSchema },
+			response: { 200: HealthLiveResponseSchema, 429: "error.response" },
 			detail: {
 				operationId: "getHealthLive",
 				summary: "Liveness probe: the process is up",
@@ -70,7 +72,7 @@ export const healthRoutes = new Elysia({
 		},
 		{
 			rateLimit: routeLimit("health-ready", 120),
-			response: { 200: "health.response", 503: "health.response" },
+			response: { 200: "health.response", 429: "error.response", 503: "health.response" },
 			detail: {
 				operationId: "getHealthReady",
 				summary: "Readiness probe: 200 when the database responds, 503 otherwise",
@@ -118,6 +120,7 @@ export const healthRoutes = new Elysia({
 			}),
 			response: {
 				200: "health.response",
+				429: "error.response",
 				503: "health.response",
 			},
 			detail: {

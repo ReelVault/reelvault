@@ -51,6 +51,7 @@ export const setupRoutes = new Elysia({
 	.get("", async ({ user, profile }) => await serverStateService.getSetupState(user, profile), {
 		response: {
 			200: SetupStateWithLanEndpointsSchema,
+			429: "error.response",
 		},
 		detail: {
 			security: [],
@@ -77,6 +78,7 @@ export const setupRoutes = new Elysia({
 				400: "error.response",
 				403: "error.response",
 				409: "error.response",
+				429: "error.response",
 			},
 			detail: {
 				operationId: "createSetup",

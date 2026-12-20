@@ -40,6 +40,27 @@ jobs:
     outputs:
       decision: ${{ steps.gate.outputs.decision }}
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fetch main
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main"
+
+      # A tag or manually dispatched commit must be reachable from main; a
+      # release built from a detached/unmerged commit is refused before artifacts.
+      - name: Confirm release commit is on main
+        run: |
+          set -euo pipefail
+          if ! git merge-base --is-ancestor "$(git rev-parse HEAD)" origin/main; then
+            echo "::error::$GITHUB_SHA is not an ancestor of main; refusing to build release artifacts."
+            exit 1
+          fi
+
       - name: Check CI result for this commit
         id: gate
         env:
@@ -112,12 +133,12 @@ jobs:
           exit 1
 
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
 
@@ -160,7 +181,7 @@ jobs:
       # start without FFmpeg/FFprobe; the runner image ships neither.
       - name: Cache FFmpeg
         id: ffmpeg-cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.local/ffmpeg
           key: ${{ runner.os }}-${{ runner.arch }}-ffmpeg-${{ env.FFMPEG_VERSION }}

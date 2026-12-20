@@ -3,7 +3,7 @@ import { join, resolve, sep } from "node:path";
 import { file } from "bun";
 import Elysia, { t } from "elysia";
 import { authMiddleware, isUnlockedAdminProfile } from "@/api/middleware/auth/auth.middleware";
-import { BinaryResponseSchema } from "@/api/schemas/common/common.schema";
+import { BinaryResponseSchema, commonModel } from "@/api/schemas/common/common.schema";
 import { binaryFileResponse } from "@/api/utils/binary-response.utils";
 import { headersFromRecord } from "@/api/utils/http-response.utils";
 import { serverConfig } from "@/config/server/server.config";
@@ -210,6 +210,7 @@ function safePath(base: string, relative: string): string | null {
 }
 
 export const pluginsUiRoutes = new Elysia({ prefix: "/plugins/ui", tags: ["Plugin UI"] })
+	.use(commonModel)
 	.use(authMiddleware)
 	.get(
 		"/manifest",
@@ -230,6 +231,7 @@ export const pluginsUiRoutes = new Elysia({ prefix: "/plugins/ui", tags: ["Plugi
 				// Manifest bodies are plugin-defined and validated at load time
 				// (validatePluginUiManifest), so the envelope only pins the record shape.
 				200: t.Object({ plugins: t.Record(t.String(), t.Unknown()) }),
+				401: "error.response",
 			},
 			detail: {
 				operationId: "getPluginsUiManifest",
@@ -333,7 +335,7 @@ export const pluginsUiRoutes = new Elysia({ prefix: "/plugins/ui", tags: ["Plugi
 		{
 			// No explicit params schema: TypeBox/Elysia cannot mirror a wildcard
 			// (`*`) key, which produced "Failed to create exactMirror" and a 404.
-			response: BinaryResponseSchema,
+			response: { ...BinaryResponseSchema, 403: "error.response", 404: "error.response" },
 			detail: {
 				operationId: "getPluginsUi",
 				summary: "Serves static UI files from a plugin's directory",

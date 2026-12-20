@@ -69,7 +69,7 @@ export const authRoutes = new Elysia({
 	})
 	.post("/login", async ({ body, request }) => await authService.login(body, request), {
 		body: "auth.login.body",
-		response: { 200: "auth.login.response", ...ROUTE_ERRORS.AUTH_LIMITED, 500: "error.response" },
+		response: { 200: "auth.login.response", 400: "error.response", ...ROUTE_ERRORS.AUTH_LIMITED, 500: "error.response" },
 		rateLimit: { ...routeLimit("auth-login", 5), perBody: "email" },
 		detail: {
 			operationId: "loginAuth",
@@ -80,7 +80,7 @@ export const authRoutes = new Elysia({
 	})
 	.get("/providers", () => authPluginService.listProviders(), {
 		rateLimit: routeLimit("auth-plugin-providers", 60),
-		response: { 200: "auth.plugin_providers.response", 500: "error.response" },
+		response: { 200: "auth.plugin_providers.response", 429: "error.response", 500: "error.response" },
 		detail: {
 			operationId: "listAuthProviders",
 			summary: "List the enabled external authentication providers",
@@ -97,7 +97,6 @@ export const authRoutes = new Elysia({
 				200: LoginResponseSchema,
 				...ROUTE_ERRORS.VALIDATED_NOT_FOUND,
 				403: "error.response",
-				429: "error.response",
 				500: "error.response",
 			},
 			// Anonymous callers carry an IP bucket; perParam splits it by provider so one
@@ -129,7 +128,7 @@ export const authRoutes = new Elysia({
 			response: {
 				200: "auth.plugin_begin.response",
 				...ROUTE_ERRORS.VALIDATED_NOT_FOUND,
-				429: "error.response",
+				403: "error.response",
 				500: "error.response",
 			},
 			rateLimit: { ...routeLimit("auth-plugin-begin", 10, ACCOUNT_SECURITY_WINDOW_MS), perParam: "providerId" },
@@ -152,7 +151,7 @@ export const authRoutes = new Elysia({
 		},
 		{
 			rateLimit: routeLimit("auth-plugin-callback", 60),
-			response: { 302: t.Null() },
+			response: { 302: t.Null(), 429: "error.response" },
 			detail: {
 				operationId: "completeAuthProviderCallback",
 				summary: "Redirect a provider callback to the client with its query parameters",
@@ -171,7 +170,6 @@ export const authRoutes = new Elysia({
 				200: LoginResponseSchema,
 				...ROUTE_ERRORS.VALIDATED_NOT_FOUND,
 				403: "error.response",
-				429: "error.response",
 				500: "error.response",
 			},
 			rateLimit: { ...routeLimit("auth-plugin-complete", 5, ACCOUNT_SECURITY_WINDOW_MS), perParam: "providerId" },
@@ -207,7 +205,9 @@ export const authRoutes = new Elysia({
 			rateLimit: routeLimit("auth-logout", 30),
 			response: {
 				200: "auth.logout.response",
+				403: "error.response",
 				404: "error.response",
+				429: "error.response",
 			},
 			detail: {
 				operationId: "logoutAuth",

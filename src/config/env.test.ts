@@ -7,6 +7,7 @@ import {
 	betterAuthSecretStrengthIssue,
 	describeEnvIssues,
 	nonCanonicalIntegerVariables,
+	SECRET_ENV_KEYS,
 	unknownEnvKeys,
 	withoutSecretEnv,
 	writeSecretsFile,
@@ -81,6 +82,13 @@ test("keeps a short BETTER_AUTH_SECRET persisted by an older install working wit
 
 	expect(issue?.severity).toBe("warning");
 	expect(issue?.message).toContain("secrets.env");
+});
+
+test("documents every secret environment key in .env.example", () => {
+	const example = readFileSync(join(import.meta.dir, "../../.env.example"), "utf8");
+	const documented = new Set([...example.matchAll(/^(?:#\s*)?([A-Z][A-Z0-9_]*)=/gm)].map((match) => match[1]));
+
+	expect([...SECRET_ENV_KEYS].filter((key) => !documented.has(key))).toEqual([]);
 });
 
 test("drops credential variables from a child process environment without touching the source", () => {
