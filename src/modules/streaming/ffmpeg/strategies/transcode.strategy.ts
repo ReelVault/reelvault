@@ -63,11 +63,11 @@ export class TranscodeStrategy extends BaseStreamingStrategy {
 
 			// Copy-only paths have no encoder to parallelize; only a real
 			// video/audio re-encode should pay for a thread budget.
-			const threadsArgs: string[] = [];
-			if (decision.videoTranscode || decision.audioTranscode) threadsArgs.push("-threads", String(threads));
+			const threadArgs: string[] = [];
+			if (decision.videoTranscode || decision.audioTranscode) threadArgs.push("-threads", String(threads));
 
 			const outputArgs = [
-				...threadsArgs,
+				...threadArgs,
 				...buildMetadataStripArgs(),
 				...buildTranscodeVideoArgs(decision, this.config, hw, toneMap),
 				...buildTranscodeAudioArgs(decision),
@@ -75,11 +75,15 @@ export class TranscodeStrategy extends BaseStreamingStrategy {
 				...buildHlsMuxerArgs(this.config, startNumber, segmentPattern),
 			];
 
-			// Probing flags, hardware input flags, then fast input seek. Order matters: FFmpeg
-			// processes input args left-to-right before opening the input file.
+			// The same budget caps the decoder too: left alone it starts about one
+			// thread per core, so N streams would run N x cores decoder threads beside
+			// their encoders. Decoded frames are identical at any thread count, only
+			// the parallelism changes. After the hardware flags (the frame-extract
+			// precedent) and before the seek, which stays adjacent to `-i`.
 			const inputArgs = [
 				...this.buildProbeInputArgs(decision.formatName, probeBudget),
 				...buildHwaccelInputArgs(decision, hw, toneMap),
+				...threadArgs,
 				...this.inputSeekArgs(startTime),
 			];
 

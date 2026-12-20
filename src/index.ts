@@ -364,6 +364,9 @@ function registerRuntimeProviders(): void {
 	logger.info("Initializing resource allocator...");
 	resourceAllocator.registerActiveStreamsProvider(() => streamingManager.getActiveSessions());
 	resourceAllocator.registerActiveWorkersProvider(() => workerService.pool.getRunningCounts());
+	// Downloads yield to playback: their concurrency is the software-encode budget
+	// streams are not using, and only the streaming runtime counts those.
+	systemResourcesService.registerActiveSoftwareStreamsProvider(() => streamingManager.countSoftwareVideoTranscodes());
 	// Resource alerts and rescue state are admin-panel material — keep them off non-admin sockets.
 	resourceAllocator.registerAlertListener(async (alert) => {
 		adminFailureNotificationService.notifyResourceAlert(alert.code, alert.params ?? {});

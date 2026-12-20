@@ -28,18 +28,18 @@ describe("SystemResourcesService sizing formulas (injected hardware)", () => {
 			trickplay: number;
 		}
 		const table: ReadonlyArray<[number, number, "balanced" | "conservative" | "performance", ExpectedBudgets]> = [
-			// 2 fast cores: floor(2/3)=0 threads → clamp to 1; pool floor hits the 3 minimum.
+			// 2 fast cores: floor(2/2)=1 ffmpeg thread; pool floor hits the 3 minimum.
 			[2, 1.0, "balanced", { capacity: 2, reserved: 1, background: 1, ffmpeg: 1, sharp: 1, scanner: 1, ffprobe: 1, pool: 3, trickplay: 1 }],
-			// 4 fast cores: balanced reserve ceil(4×0.33)=2.
-			[4, 1.0, "balanced", { capacity: 4, reserved: 2, background: 2, ffmpeg: 1, sharp: 2, scanner: 2, ffprobe: 2, pool: 5, trickplay: 1 }],
+			// 4 fast cores: balanced reserve ceil(4×0.33)=2; ffmpeg gets half the cores.
+			[4, 1.0, "balanced", { capacity: 4, reserved: 2, background: 2, ffmpeg: 2, sharp: 2, scanner: 2, ffprobe: 2, pool: 5, trickplay: 1 }],
 			// 8 slow cores: balanced auto-downgrades to conservative reserve ceil(8×0.5)=4.
-			[8, 0.5, "balanced", { capacity: 4, reserved: 4, background: 4, ffmpeg: 2, sharp: 2, scanner: 2, ffprobe: 2, pool: 5, trickplay: 2 }],
+			[8, 0.5, "balanced", { capacity: 4, reserved: 4, background: 4, ffmpeg: 4, sharp: 2, scanner: 2, ffprobe: 2, pool: 5, trickplay: 2 }],
 			// 16 very fast cores: subprocess budgets hit their caps, not capacity.
 			[
 				16,
 				1.5,
 				"balanced",
-				{ capacity: 24, reserved: 6, background: 10, ffmpeg: 5, sharp: 4, scanner: 6, ffprobe: 3, pool: 12, trickplay: 2 },
+				{ capacity: 24, reserved: 6, background: 10, ffmpeg: 8, sharp: 4, scanner: 6, ffprobe: 3, pool: 12, trickplay: 2 },
 			],
 			// 32 slowest cores: threads cap at 8, pool at 12.
 			[
@@ -53,14 +53,14 @@ describe("SystemResourcesService sizing formulas (injected hardware)", () => {
 				8,
 				1.0,
 				"conservative",
-				{ capacity: 8, reserved: 4, background: 4, ffmpeg: 2, sharp: 4, scanner: 4, ffprobe: 3, pool: 10, trickplay: 2 },
+				{ capacity: 8, reserved: 4, background: 4, ffmpeg: 4, sharp: 4, scanner: 4, ffprobe: 3, pool: 10, trickplay: 2 },
 			],
 			// Performance reserve floor(eff×0.15), minimum 1.
 			[
 				8,
 				1.0,
 				"performance",
-				{ capacity: 8, reserved: 1, background: 7, ffmpeg: 2, sharp: 4, scanner: 4, ffprobe: 3, pool: 10, trickplay: 2 },
+				{ capacity: 8, reserved: 1, background: 7, ffmpeg: 4, sharp: 4, scanner: 4, ffprobe: 3, pool: 10, trickplay: 2 },
 			],
 		];
 

@@ -125,9 +125,13 @@ export function deriveCpuMetrics(
 		reservedWebCores,
 		backgroundBudgetCores: Math.max(1, effectiveCores - reservedWebCores),
 		cpuProfile: settings.cpuProfile,
-		// One transcode must not eat the whole machine: ~⅓ of the threads per
-		// FFmpeg process leaves the rest for HTTP and other sessions.
-		ffmpegThreads: settings.ffmpegThreads ?? capacityBudget(effectiveCores, { divisor: 3, min: 1, max: CAPS.ffmpegThreads }),
+		// One transcode must not eat the whole machine, but a lone stream must still
+		// get more than one encoder thread: half the cores per FFmpeg process, split
+		// further by the process count at the call site. Measured on 4 pinned cores,
+		// lone 720p x264: 1 thread 2.79 s vs 2 threads 1.26 s (−55%), 4 threads no
+		// further gain; 4 concurrent streams get nothing from 2 threads (3.51 vs
+		// 3.46 s), which the split already guarantees.
+		ffmpegThreads: settings.ffmpegThreads ?? capacityBudget(effectiveCores, { divisor: 2, min: 1, max: CAPS.ffmpegThreads }),
 		sharpConcurrency: capacityBudget(capacity, { divisor: 2, min: 1, max: CAPS.sharpConcurrency }),
 		workerPoolMaxConcurrent:
 			settings.poolMaxConcurrent ?? capacityBudget(capacity, { divisor: 1, min: 3, max: CAPS.poolMax, multiplier: 1.25 }),

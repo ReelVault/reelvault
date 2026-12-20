@@ -375,6 +375,11 @@ class StreamingManager {
 		return this.store.tryReserveSoftwareTranscode(sessionId, limit);
 	}
 
+	/** Software video encodes running (or reserved) for playback sessions right now. */
+	countSoftwareVideoTranscodes(): number {
+		return this.store.countSoftwareVideoTranscodes();
+	}
+
 	releaseSoftwareTranscode(sessionId: string): void {
 		this.store.releaseSoftwareTranscode(sessionId);
 	}

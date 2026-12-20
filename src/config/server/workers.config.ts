@@ -177,7 +177,15 @@ export const workerConfig = {
 			// limit still gates how many of them one profile may hold at once.
 			downloadsProcess: {
 				get concurrency() {
-					return systemResourcesService.getSoftwareTranscodeConcurrency();
+					// Playback has priority: downloads get the software-encode slots
+					// streams are not using, and never fewer than one (0 means "auto"
+					// to the worker registry). Both sides read the same limit (admin
+					// pin or CPU-derived). Measured on 4 pinned cores: 4 streams
+					// + 4 downloads doubled each stream's wall (3.5 -> 7.1 s), while
+					// 4 streams + 1 download cost 4.3 s.
+					const available = systemResourcesService.getSoftwareTranscodeLimit() - systemResourcesService.getActiveSoftwareStreams();
+
+					return Math.max(1, available);
 				},
 				get timeoutMs() {
 					return systemSettingsStore.get("workers.definitions.downloadsProcess.timeoutMs");

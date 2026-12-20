@@ -1,12 +1,9 @@
 import type { PlaybackDecision } from "@reelvault/sdk/common";
-import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
 
 /** Configured software-transcode cap, or the CPU-derived automatic one when the setting is 0. */
 export function resolveSoftwareTranscodeLimit(): number {
-	const configured = serverConfig.stream.maxSoftwareTranscodes;
-
-	return configured > 0 ? configured : systemResourcesService.getSoftwareTranscodeConcurrency();
+	return systemResourcesService.getSoftwareTranscodeLimit();
 }
 
 /**

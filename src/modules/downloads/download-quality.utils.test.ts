@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
-import { buildDownloadOutputArgs, ffmpegTimeToSeconds, resolveDownloadQuality } from "./download-quality.utils";
+import { buildDownloadInputArgs, buildDownloadOutputArgs, ffmpegTimeToSeconds, resolveDownloadQuality } from "./download-quality.utils";
 
 const activeStubs: Array<{ restore(): void }> = [];
 
@@ -67,6 +67,18 @@ describe("buildDownloadOutputArgs", () => {
 		const args = buildDownloadOutputArgs("720p-mobile", 600, 2);
 
 		expect(args[args.indexOf("-threads") + 1]).toBe("4");
+	});
+});
+
+describe("buildDownloadInputArgs", () => {
+	test("original stream-copies, so nothing is capped on the decoder", () => {
+		expect(buildDownloadInputArgs("original")).toEqual([]);
+	});
+
+	test("caps the decoder of a re-encode with the download thread budget", () => {
+		activeStubs.push(stubMethod(systemResourcesService, "getFfmpegThreads", () => 8));
+
+		expect(buildDownloadInputArgs("720p-mobile", 2)).toEqual(["-threads", "4"]);
 	});
 });
 

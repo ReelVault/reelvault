@@ -40,6 +40,7 @@ const allowAccess = () => Promise.resolve();
 const db = useTestDatabase();
 const spies: Array<{ mockRestore(): void }> = [];
 const capturedOutputArgs: string[][] = [];
+const capturedInputArgs: string[][] = [];
 
 beforeEach(async () => {
 	workerService.registry.register(downloadsProcessWorker);
@@ -265,6 +266,11 @@ function fakeFfmpeg(exitCode: number | null, onRun?: (outputPath: string) => Pro
 	class FakeBuilder extends FFmpegBuilder {
 		private exitHandler: Parameters<FFmpegBuilder["onExit"]>[0] | undefined;
 		override input() {
+			return this;
+		}
+		override inputArgs(args: string[]) {
+			capturedInputArgs.push([...args]);
+
 			return this;
 		}
 		override outputArgs(args: string[]) {
@@ -1679,6 +1685,7 @@ describe("DownloadsService abort during a run", () => {
 describe("DownloadsService concurrent thread budget", () => {
 	test("two downloads running at once split the ffmpeg thread budget between them", async () => {
 		capturedOutputArgs.splice(0);
+		capturedInputArgs.splice(0);
 		spies.push(spyOn(systemResourcesService, "getFfmpegThreads").mockReturnValue(8));
 		await insertDownload({ id: "dl-threads-a", status: "processing" });
 		await insertDownload({ id: "dl-threads-b", status: "processing", mediaFileId: "file-3" });
@@ -1727,6 +1734,8 @@ describe("DownloadsService concurrent thread budget", () => {
 		await Promise.all([firstRun, secondRun]);
 
 		expect(capturedOutputArgs.map((args) => args[args.indexOf("-threads") + 1])).toEqual(["4", "4"]);
+		// The decoder cap is an input option; the encoder budget alone would leave it automatic.
+		expect(capturedInputArgs.map((args) => args[args.indexOf("-threads") + 1])).toEqual(["4", "4"]);
 	});
 });
 

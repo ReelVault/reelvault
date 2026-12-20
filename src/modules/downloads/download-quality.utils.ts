@@ -37,6 +37,18 @@ export function ffmpegTimeToSeconds(value: string): number {
 }
 
 /**
+ * Decoder-side thread cap for a download re-encode. `original` stream-copies,
+ * so nothing is decoded there. The budget is the same one the encoder split
+ * uses: an uncapped decoder starts about one thread per core beside every
+ * download. Decoded frames are identical at any thread count.
+ */
+export function buildDownloadInputArgs(quality: DownloadQuality, activeDownloads = 1): string[] {
+	if (quality === "original") return [];
+
+	return ["-threads", String(resolveDownloadThreads(activeDownloads))];
+}
+
+/**
  * Output args for an offline-download MP4. `original` stream-copies (source
  * must already be MP4-compatible — the job fails with a clear error otherwise),
  * the re-encode presets scale down to the target size (never up: a smaller

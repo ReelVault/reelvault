@@ -29,7 +29,7 @@ import {
 	downloadFileName,
 	downloadPartialFileName,
 } from "./download-files.utils";
-import { buildDownloadOutputArgs, ffmpegTimeToSeconds } from "./download-quality.utils";
+import { buildDownloadInputArgs, buildDownloadOutputArgs, ffmpegTimeToSeconds } from "./download-quality.utils";
 import { computeDownloadPathKey, downloadDirectoryForPath, writeDownloadManifest } from "./download-storage.utils";
 
 /** What a run shares with the service: its logger and the kill-switches of in-flight ffmpeg runs, keyed by download id. */
@@ -416,6 +416,7 @@ function runFfmpeg(
 	return new Promise<number | null>((resolve, reject) => {
 		const builder = ffMpegService
 			.create()
+			.inputArgs(buildDownloadInputArgs(quality, context.abortHandles.size))
 			.input(filePath)
 			// Registered in `abortHandles` since the run claimed its slot, so the
 			// map size is the in-flight download count this spawn shares with.

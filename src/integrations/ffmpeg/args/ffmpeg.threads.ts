@@ -36,7 +36,11 @@ export function resolveStreamingThreads(configured: number, activeTranscodes: nu
  */
 export function resolveDownloadThreads(activeDownloads: number): number {
 	const budget = systemResourcesService.getFfmpegThreads();
-	if (activeDownloads <= 1) return budget;
+	// Downloads also share the machine with playback: split by both pools. The
+	// streaming side keeps its own split (playback has priority); only downloads
+	// shrink when streams run.
+	const sharing = activeDownloads + systemResourcesService.getActiveSoftwareStreams();
+	if (sharing <= 1) return budget;
 
-	return clamp(Math.floor(budget / activeDownloads), 1, MAX_ADAPTIVE_THREADS);
+	return clamp(Math.floor(budget / sharing), 1, MAX_ADAPTIVE_THREADS);
 }

@@ -92,6 +92,28 @@ describe("serverConfig downloads worker concurrency", () => {
 
 		expect(serverConfig.workers.definitions.downloadsProcess.concurrency).toBe(3);
 	});
+
+	test("downloads yield to playback: concurrency is the budget streams leave, floored at one", () => {
+		activeStubs.push(stubMethod(systemResourcesService, "getSoftwareTranscodeConcurrency", () => 4));
+		let activeStreams = 0;
+		activeStubs.push(stubMethod(systemResourcesService, "getActiveSoftwareStreams", () => activeStreams));
+
+		expect(serverConfig.workers.definitions.downloadsProcess.concurrency).toBe(4);
+		activeStreams = 3;
+		expect(serverConfig.workers.definitions.downloadsProcess.concurrency).toBe(1);
+		// A fully booked budget still lets one download run: the registry reads 0 as "auto".
+		activeStreams = 4;
+		expect(serverConfig.workers.definitions.downloadsProcess.concurrency).toBe(1);
+	});
+
+	test("the shared budget is the admin-pinned limit when one is set", () => {
+		activeStubs.push(stubMethod(systemResourcesService, "getSoftwareTranscodeConcurrency", () => 8));
+		activeStubs.push(stubMethod(systemResourcesService, "getActiveSoftwareStreams", () => 1));
+		systemSettingsStore.setRuntimeValue("stream.maxSoftwareTranscodes", 2);
+
+		// Pinned to 2, one stream leaves one slot - not the derived 8 - 1.
+		expect(serverConfig.workers.definitions.downloadsProcess.concurrency).toBe(1);
+	});
 });
 
 describe("serverConfig HLS segment length", () => {

@@ -8,6 +8,10 @@ function budget(value: number): void {
 	spies.push(spyOn(systemResourcesService, "getFfmpegThreads").mockReturnValue(value));
 }
 
+function activeStreams(value: number): void {
+	spies.push(spyOn(systemResourcesService, "getActiveSoftwareStreams").mockReturnValue(value));
+}
+
 afterEach(() => {
 	for (const spy of spies.splice(0)) spy.mockRestore();
 });
@@ -59,5 +63,20 @@ describe("resolveDownloadThreads", () => {
 		expect(resolveDownloadThreads(2)).toBe(4);
 		expect(resolveDownloadThreads(4)).toBe(2);
 		expect(resolveDownloadThreads(100)).toBe(1);
+	});
+
+	test("playback shrinks the download share of the same budget", () => {
+		budget(8);
+		activeStreams(1);
+
+		// One stream + one download: the download's share halves instead of taking the whole budget.
+		expect(resolveDownloadThreads(1)).toBe(4);
+	});
+
+	test("the shared split never drops a download below one thread", () => {
+		budget(4);
+		activeStreams(8);
+
+		expect(resolveDownloadThreads(4)).toBe(1);
 	});
 });

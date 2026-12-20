@@ -481,6 +481,9 @@
 
 ### Performance
 
+- **A lone stream gets more encoder threads** - the split divides by two instead of three (min 1, cap 8): a 720p lone encode drops **2.79 -> 1.26 s (-55%)** with flat CPU, while four concurrent streams keep their share.
+- **Decoder threads are budgeted too** - the input side gets the same split budget as the encoder: decode parallelism on four streams fell from 3.2 to 1.0 cores with the same total CPU and identical decoded output.
+- **Downloads yield to playback** - download concurrency is the shared software-transcode limit minus active streams (floored at one): four streams plus downloads finish **39% sooner** (7.1 -> 4.3 s).
 - **Scheduler startup no longer waits for the backup hash** - the newest backup is hashed after listen instead of blocking boot: **2,056 -> 1,228 ms** to ready on a 1.1 GB catalog, with the same heartbeat timestamps.
 - **Admin audit uses the session identity instead of re-reading the actor** - one statement per audited operation instead of two: **112.5 -> 72.1 µs** (paired median 44.1 µs, noisy; the audit ~5 µs was understated).
 - **The trickplay manifest upgrade stops rescanning once it is provably done** - the marker advances only when every remaining skip is a pre-path-keyed layout: steady boot **~174 -> ~37 ms** on a real catalog, the first boot upgrading the same 1,908 manifests, and degraded catalogs deliberately keep rescanning.

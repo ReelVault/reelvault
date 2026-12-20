@@ -202,10 +202,16 @@ describe("transcode strategy thread budget", () => {
 		const root = mkdtempSync(join(tmpdir(), "reelvault-transcode-copy-"));
 		const input = join(root, "input.mkv");
 		writeFileSync(input, "not-a-real-media-file");
+		let inputArgs: string[] = [];
 		let output: string[] = [];
-		stubFfmpegBuilder(undefined, (args) => {
-			output = args;
-		});
+		stubFfmpegBuilder(
+			(args) => {
+				inputArgs = args;
+			},
+			(args) => {
+				output = args;
+			},
+		);
 
 		await new TranscodeStrategy(config).startSession({
 			sessionId: "s5",
@@ -214,7 +220,29 @@ describe("transcode strategy thread budget", () => {
 			decision: createMockPlaybackDecision({ mode: "transcode" }),
 		});
 
+		expect(inputArgs).not.toContain("-threads");
 		expect(output).not.toContain("-threads");
+	});
+
+	test("caps the decoder with the same budget as the encoder", async () => {
+		const root = mkdtempSync(join(tmpdir(), "reelvault-transcode-decode-"));
+		const input = join(root, "input.mkv");
+		writeFileSync(input, "not-a-real-media-file");
+		spies.push(spyOn(systemResourcesService, "getFfmpegThreads").mockReturnValue(2));
+		let inputArgs: string[] = [];
+		stubFfmpegBuilder((args) => {
+			inputArgs = args;
+		});
+
+		await new TranscodeStrategy(config).startSession({
+			sessionId: "s8",
+			inputPath: input,
+			outputDir: join(root, "out"),
+			decision: createMockPlaybackDecision({ mode: "transcode", videoTranscode: true }),
+		});
+
+		// Input options precede `-i`: the cap is an option of the decoder, not the encoder.
+		expect(inputArgs[inputArgs.indexOf("-threads") + 1]).toBe("2");
 	});
 
 	test("keeps a pinned -threads budget when video is re-encoded", async () => {

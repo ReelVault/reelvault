@@ -56,6 +56,8 @@ export class SystemResourcesService {
 	private cachedHardwareCores?: number | undefined;
 	private cachedSpeedFactor?: number | undefined;
 	private cachedMetrics?: { metrics: CpuResourceMetrics; expiresAt: number } | undefined;
+	/** Playback's software-encode count, registered by the composition root. */
+	private activeSoftwareStreamsProvider?: (() => number) | undefined;
 	private readonly overrides: SystemResourcesOverrides;
 	/** Samples loop stalls so each metrics snapshot reports utilization over its window.
 	 * A 1 s cadence still catches stalls (lateness accumulates as `now - expected`)
@@ -168,6 +170,31 @@ export class SystemResourcesService {
 
 	getFfmpegThreads(): number {
 		return this.getMetrics().ffmpegThreads;
+	}
+
+	/**
+	 * Wired by the composition root (`src/index.ts`): the streaming runtime owns
+	 * the software-encode counter and config cannot import it. Unregistered (tests,
+	 * scripts) reads as zero active streams.
+	 */
+	registerActiveSoftwareStreamsProvider(provider: () => number): void {
+		this.activeSoftwareStreamsProvider = provider;
+	}
+
+	/** Software video encodes (running or reserved) of playback sessions. */
+	getActiveSoftwareStreams(): number {
+		return this.activeSoftwareStreamsProvider?.() ?? 0;
+	}
+
+	/**
+	 * How many software video encodes may run at once: the admin setting when
+	 * pinned, the CPU-derived concurrency otherwise. One rule for every pool
+	 * (playback and downloads) so they share the same budget.
+	 */
+	getSoftwareTranscodeLimit(): number {
+		const configured = systemSettingsStore.get("stream.maxSoftwareTranscodes");
+
+		return configured > 0 ? configured : this.getSoftwareTranscodeConcurrency();
 	}
 
 	/** Concurrent sharp encodes. The CPU budget is not the only limit: one
