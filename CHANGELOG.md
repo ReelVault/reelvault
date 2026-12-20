@@ -478,6 +478,7 @@
 
 ### Performance
 
+- **Content-rating lookups build their map without pair arrays** — the 500-entry lookup build drops **30.9 → 22.2 µs** (−28%) by setting entries in a loop instead of materializing a pair array per id, with identical maps (last-wins on duplicates).
 - **Playback progress aggregates with fewer allocations** — a 480-row progress compute drops **211 → 194 µs** for a movie (−8%; series 297 → 275 µs) by building the row map and status object in single loops instead of intermediate arrays, with identical output.
 - **Library health lists skip unread statistics** — a cold health page drops **5.65 → 0.57 ms** (−90%; with paths 9.82 → 5.63 ms, −43%) because the health fragment loads only the paths it reports instead of also computing per-path statistics.
 - **XML documents skip the DTD scan when they cannot contain a declaration** — a 2.2 MiB inline parse drops **0.247 → 0.059 ms** (4.2×) because the entity/DTD guard first checks for the literal `<!`, with identical verdicts on 200,022 inputs.

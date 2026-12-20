@@ -164,7 +164,8 @@ export async function mediaFileAccessRefusals(
 	const identities = await findIdentitiesWithLibraryByIds(ids);
 	const metadataIds = unique(identities.map((identity) => identity.metadataId));
 	const ratings = await findCardContentRatings(metadataIds.map((id): RatedCardKey => ({ id, type: "movie" })));
-	const metadataIdByFileId = new Map(identities.map((identity) => [identity.id, identity.metadataId]));
+	const metadataIdByFileId = new Map<string, string>();
+	for (const identity of identities) metadataIdByFileId.set(identity.id, identity.metadataId);
 
 	for (const mediaFileId of ids) {
 		try {

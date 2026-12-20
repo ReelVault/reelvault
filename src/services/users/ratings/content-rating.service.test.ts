@@ -4,14 +4,24 @@ import { buildContentRatingPolicyFilter } from "@/repositories/catalog/metadata-
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { clearPolicyState } from "../../../../tests/helpers/kids-policy.fixture";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { checkProperty, checkPropertyAsync, custom } from "../../../../tests/helpers/property.helper";
-import { insertMetadata, insertProfilePolicies, insertProfiles, insertUsers } from "../../../../tests/helpers/rows.fixture";
+import {
+	insertLibraries,
+	insertMediaFiles,
+	insertMetadata,
+	insertMovies,
+	insertProfilePolicies,
+	insertProfiles,
+	insertUsers,
+} from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import {
 	assertTitleAllowedForProfile,
 	assertTitlesAllowedForProfile,
 	assertViewerProfileKnown,
 	isRatingAllowed,
+	mediaFileAccessRefusals,
 	ratingFilterForProfile,
 } from "./content-rating.service";
 
@@ -20,6 +30,7 @@ const { client } = useTestDatabase();
 afterEach(() => {
 	clearPolicyState();
 	setSystemTime();
+	restoreModuleMocks();
 });
 
 describe("rating allow-list", () => {
@@ -283,6 +294,88 @@ describe("write ceiling", () => {
 		await seedCeiling();
 
 		await expect(assertTitleAllowedForProfile("profile-adult", "title-r")).resolves.toBeUndefined();
+	});
+});
+
+describe("media file refusals", () => {
+	const upToPg = { allowedRatings: new Set(["G", "PG"]), includeUnrated: false };
+
+	async function seedFiles(): Promise<void> {
+		await insertLibraries(client(), { id: "library-1", name: "Movies", type: "movies" });
+		await insertMetadata(client(), [
+			{ id: "title-g", stableKey: "title-g", title: "G", type: "movie", releaseDate: "2020-01-01", contentRating: "G" },
+			{ id: "title-r", stableKey: "title-r", title: "R", type: "movie", releaseDate: "2020-01-01", contentRating: "R" },
+			{ id: "title-unrated", stableKey: "title-unrated", title: "Unrated", type: "movie", releaseDate: "2020-01-01" },
+		]);
+		await insertMovies(client(), [
+			{ id: "movie-g", stableKey: "movie-g", metadataId: "title-g" },
+			{ id: "movie-r", stableKey: "movie-r", metadataId: "title-r" },
+			{ id: "movie-unrated", stableKey: "movie-unrated", metadataId: "title-unrated" },
+		]);
+		await insertMediaFiles(client(), [
+			{ id: "file-g", libraryId: "library-1", metadataId: "title-g", movieId: "movie-g", filePath: "/media/g.mkv", fileName: "g.mkv" },
+			{ id: "file-r", libraryId: "library-1", metadataId: "title-r", movieId: "movie-r", filePath: "/media/r.mkv", fileName: "r.mkv" },
+			{
+				id: "file-unrated",
+				libraryId: "library-1",
+				metadataId: "title-unrated",
+				movieId: "movie-unrated",
+				filePath: "/media/unrated.mkv",
+				fileName: "unrated.mkv",
+			},
+		]);
+	}
+
+	test("each media file is judged by its own title's rating", async () => {
+		await seedFiles();
+
+		const refusals = await mediaFileAccessRefusals(["file-g", "file-r"], upToPg);
+
+		expect([...refusals.keys()]).toEqual(["file-r"]);
+		expect(refusals.get("file-r")).toMatchObject({
+			category: "not_found",
+			code: "entity.not_found",
+			params: { entityType: "Metadata", entityId: "title-r" },
+		});
+	});
+
+	test("an id without an identity row is refused as a missing MediaFile", async () => {
+		await seedFiles();
+
+		const refusals = await mediaFileAccessRefusals(["file-g", "ghost-file"], upToPg);
+
+		expect([...refusals.keys()]).toEqual(["ghost-file"]);
+		expect(refusals.get("ghost-file")?.params).toMatchObject({ entityType: "MediaFile", entityId: "ghost-file" });
+	});
+
+	test("a title with no rating is refused unless the policy keeps unrated titles", async () => {
+		await seedFiles();
+
+		const refused = await mediaFileAccessRefusals(["file-unrated"], upToPg);
+		const kept = await mediaFileAccessRefusals(["file-unrated"], { ...upToPg, includeUnrated: true });
+
+		expect([...refused.keys()]).toEqual(["file-unrated"]);
+		expect(refused.get("file-unrated")?.params).toMatchObject({ entityType: "Metadata", entityId: "title-unrated" });
+		expect(kept.size).toBe(0);
+	});
+
+	// The identity read is one row per media file id (primary key, many-to-one join),
+	// so duplicate rows can only reach the map through the module seam. This pins the
+	// last-wins contract a first-wins loop would silently break.
+	test("a repeated identity id keeps the last metadata id", async () => {
+		await seedFiles();
+		mockModuleWithRealExports("@/repositories/media/media-files/identities.reader", {
+			findIdentitiesWithLibraryByIds: async () => [
+				{ id: "dup-file", metadataId: "title-g" },
+				{ id: "other-file", metadataId: "title-g" },
+				{ id: "dup-file", metadataId: "title-r" },
+			],
+		});
+
+		const refusals = await mediaFileAccessRefusals(["dup-file", "other-file"], upToPg);
+
+		expect([...refusals.keys()]).toEqual(["dup-file"]);
+		expect(refusals.get("dup-file")?.params).toMatchObject({ entityType: "Metadata", entityId: "title-r" });
 	});
 });
 
