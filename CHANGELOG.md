@@ -481,6 +481,10 @@
 
 ### Performance
 
+- **Download claims reuse one database client** — the client is fetched once per statement builder: **10.6 → 3.9 ns** for the pair, with identical SQL text and parameters.
+- **Field-configuration cache hits return the cached object** — **19 → 4 ns** per hit instead of rebuilding a wrapper.
+- **XML text extraction appends in place** — 50 items **681 → 362 ns** (−47%), same order and element shapes.
+- **Media-file chapter maps are filled directly** — one Map and one pair array fewer: ~**0.65 µs** saved on the map mechanics (the full call is GC-dominated).
 - **Cron matching compiles each expression once** — the derived value sets are cached per expression: `*/5 * * * *` **9.9 → 6.3 ns** and `30 3 * * 1` **2.7 → 0.47 ns** per match.
 - **Worker stats mappers assign fields directly** — the contract mappers drop the intermediate source object and keys array: **513 → 265 ns** and **265 → 164 ns**.
 - **Admin user updates map the profile once** — **146 → 82 ns** per update.

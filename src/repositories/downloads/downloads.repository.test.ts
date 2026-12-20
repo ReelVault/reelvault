@@ -341,6 +341,45 @@ describe("downloadsRepository profile page rating ceiling", () => {
 	});
 });
 
+describe("downloadsRepository processing claim", () => {
+	/**
+	 * Mutation caught: the slot comparison `<` weakened to `<=` claims a third row
+	 * at the cap; a dropped `pending`/profile filter in the guard changes the
+	 * count the claim sees.
+	 */
+	test("starts a pending download only while its profile has a free running slot", async () => {
+		await insertDownload("dl-running", "processing", new Date(), await insertSecondMediaFile());
+		await insertDownload("dl-pending", "pending");
+
+		expect(await downloadsRepository.claimForProcessing("dl-pending", "profile-1", 2)).toBe(true);
+		expect(await downloadsRepository.findById("dl-pending")).toMatchObject({ status: "processing" });
+
+		const thirdFileId = await insertMovieMediaFile(db.client(), "/media/movie-3.mkv", "movie-3");
+		await insertDownload("dl-waiting", "pending", new Date(), thirdFileId);
+
+		// Two rows now run for profile-1: at the same cap the third stays waiting.
+		expect(await downloadsRepository.claimForProcessing("dl-waiting", "profile-1", 2)).toBe(false);
+		expect(await downloadsRepository.findById("dl-waiting")).toMatchObject({ status: "pending" });
+	});
+
+	/** Mutation caught: dropping the profile filter counts another profile's running row and refuses the claim. */
+	test("counts only the target profile's running downloads", async () => {
+		await db.client().insert(schema.profiles).values({ id: "profile-2", userId: "user-1", name: "Bob" });
+		await db
+			.client()
+			.insert(schema.downloads)
+			.values({
+				id: "dl-other-profile",
+				profileId: "profile-2",
+				mediaFileId: await insertSecondMediaFile(),
+				status: "processing",
+			});
+		await insertDownload("dl-pending", "pending");
+
+		expect(await downloadsRepository.claimForProcessing("dl-pending", "profile-1", 1)).toBe(true);
+	});
+});
+
 describe("downloads quota sum plan", () => {
 	/**
 	 * Pins the covering index under `storageUsedByProfile` (the quota SUM of the

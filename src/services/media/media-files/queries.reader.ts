@@ -232,7 +232,12 @@ export async function listChaptersByMediaFileIds(mediaFileIds: readonly string[]
 			else rowsByFileId.set(chapter.mediaFileId, [chapter]);
 		}
 
-		return new Map([...rowsByFileId].map(([mediaFileId, rows]) => [mediaFileId, toPublicChapters(rows)]));
+		const chaptersByFileId = new Map<string, PublicMediaChapter[]>();
+		for (const [mediaFileId, rows] of rowsByFileId) {
+			chaptersByFileId.set(mediaFileId, toPublicChapters(rows));
+		}
+
+		return chaptersByFileId;
 	});
 }
 

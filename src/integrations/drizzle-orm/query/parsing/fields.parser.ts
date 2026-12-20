@@ -11,10 +11,12 @@ const FORBIDDEN_FIELD_SEGMENTS: ReadonlySet<string> = new Set(["__proto__", "con
  * same projection on every request, so a repeat is a map lookup instead of a
  * re-parse. The bound clears the whole map rather than growing with caller
  * strings; only successful parses are stored, so a refused string stays
- * refused (and re-throws) on every call. A hit returns a fresh wrapper over
- * the shared fields/relations/mask — configs are only read downstream, so
- * sharing the parsed internals is safe; the wrapper keeps a caller's
- * top-level assignment from reaching the cached entry.
+ * refused (and re-throws) on every call. A hit returns the stored config
+ * itself when its `__original` still equals the requested string (the key it
+ * was stored under), which is what the miss path hands out too; configs are
+ * only read downstream. Only an entry whose `__original` was mutated by a
+ * caller falls back to a fresh wrapper, so the caller still sees the string
+ * it asked for while fields/relations/mask stay shared.
  */
 const PARSED_FIELDS_CACHE_LIMIT = 128;
 const parsedFieldsCache = new Map<string, ParsedFieldsConfig>();
@@ -47,7 +49,13 @@ export function parseFields<F extends string>({ fields: fieldsString }: { fields
 	// The length check runs before the lookup, so an over-long string never
 	// pays a hash of its full body; cached entries are all within the limit.
 	const cached = parsedFieldsCache.get(fieldsString);
-	if (cached) return { ...cached, __original: fieldsString };
+	if (cached) {
+		// The key is the entry's own `__original`, so an equal entry is exactly the caller's
+		// literal; the map erased that type and the predicate re-claims it.
+		if (!isCachedFor(cached, fieldsString)) return { ...cached, __original: fieldsString };
+
+		return cached;
+	}
 
 	const fields = unique(trimAndFilter(fieldsString.split(",")));
 
@@ -95,6 +103,16 @@ export function parseFields<F extends string>({ fields: fieldsString }: { fields
 	parsedFieldsCache.set(fieldsString, parsed);
 
 	return parsed;
+}
+
+/**
+ * The cache key is the entry's own `__original`, so an equal entry carries
+ * exactly the caller's literal string; the map erased that type and this
+ * predicate re-claims it at the single boundary (the SDK re-claims joined
+ * field paths the same way in `assertJoinedPaths`).
+ */
+function isCachedFor<F extends string>(cached: ParsedFieldsConfig, fieldsString: F): cached is ParsedFieldsConfig<F> {
+	return cached.__original === fieldsString;
 }
 
 /** Selected fields plus a `parent.*` marker for every nested field (used by `includesField`). */

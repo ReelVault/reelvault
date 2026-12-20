@@ -58,4 +58,10 @@ describe("readXmlTexts", () => {
 		expect(readXmlTexts(catalog, "tag")).toEqual(["only"]);
 		expect(readXmlTexts(catalog, "missing")).toEqual([]);
 	});
+
+	test("keeps order across mixed values and drops empty ones", async () => {
+		const catalog = await parse('<catalog><tag>first</tag><tag>  </tag><tag lang="en">attr</tag><tag>last</tag></catalog>');
+
+		expect(readXmlTexts(catalog, "tag")).toEqual(["first", "attr", "last"]);
+	});
 });

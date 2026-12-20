@@ -37,12 +37,14 @@ export function readXmlText(element: Readonly<Record<string, unknown>>, elementN
 export function readXmlTexts(element: Readonly<Record<string, unknown>>, elementName: string): readonly string[] {
 	const value = element[elementName];
 	const values = Array.isArray(value) ? value : [value];
+	const texts: string[] = [];
 
-	return values.flatMap((item) => {
+	for (const item of values) {
 		const text = toText(item);
+		if (text !== undefined) texts.push(text);
+	}
 
-		return text === undefined ? [] : [text];
-	});
+	return texts;
 }
 
 /** Repeated child elements as objects (e.g. `<actor>`/`<rating>` lists). */

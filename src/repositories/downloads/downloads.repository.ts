@@ -491,13 +491,12 @@ const overrides = {
 	 * update are one statement, so two workers cannot both take the last slot. False means it did not start.
 	 */
 	async claimForProcessing(id: string, profileId: string, maxRunning: number): Promise<boolean> {
-		const runningInProfile = databaseFactory
-			.getClient()
+		const client = databaseFactory.getClient();
+		const runningInProfile = client
 			.select({ count: count() })
 			.from(downloads.table)
 			.where(and(eq(downloads.table.profileId, profileId), eq(downloads.table.status, "processing")));
-		const result = await databaseFactory
-			.getClient()
+		const result = await client
 			.update(downloads.table)
 			.set({ status: "processing" })
 			.where(and(eq(downloads.table.id, id), eq(downloads.table.status, "pending"), sql`(${runningInProfile}) < ${maxRunning}`));

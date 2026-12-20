@@ -2,6 +2,40 @@ import { describe, expect, test } from "bun:test";
 import { applyFields, includesField, type ParsedFieldsConfig, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { checkProperty, custom } from "../../../../../tests/helpers/property.helper";
 
+describe("parseFields cache", () => {
+	test("a repeated parse of the same string reuses the cached config", () => {
+		const first = parseFields({ fields: "id,title,overview,genres.id" });
+		const second = parseFields({ fields: "id,title,overview,genres.id" });
+
+		expect(second).toBe(first);
+		expect(second.fields).toEqual(["id", "title", "overview", "genres.id"]);
+		expect(second.relations).toEqual({ genres: ["id"] });
+	});
+
+	test("a cached config whose original string was mutated is wrapped with the requested one", () => {
+		const fields = "id,title,releaseDate";
+		// The hit path normally returns the stored config; a caller mutation is the only way
+		// its `__original` can stop matching the key, and then the wrapper must still answer
+		// the string that was asked for. Restored below so the shared cache stays clean.
+		const cached: ParsedFieldsConfig = parseFields({ fields });
+		cached.__original = "mutated";
+		try {
+			const wrapped = parseFields({ fields });
+
+			expect(wrapped).not.toBe(cached);
+			expect(wrapped.__original).toBe(fields);
+			expect(wrapped.fields).toBe(cached.fields);
+			expect(applyFields({ id: "1", title: "T", releaseDate: "2020-01-01", overview: "x" }, wrapped)).toEqual({
+				id: "1",
+				title: "T",
+				releaseDate: "2020-01-01",
+			});
+		} finally {
+			cached.__original = fields;
+		}
+	});
+});
+
 describe("parseFields limits", () => {
 	/** The error a call throws, so its code and params can be asserted. */
 	function thrownBy(call: () => unknown): unknown {
