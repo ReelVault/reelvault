@@ -436,15 +436,17 @@ async function buildRecentPlays(plays: AnalyticsPlay[], profileById: Map<string,
 }
 
 /** Minutes and plays grouped by weekday/hour and by local day, merged from the per-(weekday, hour, day) groups. */
-function buildDistribution(groups: Map<number, DistributionGroup>) {
+export function buildDistribution(groups: Map<number, DistributionGroup>) {
 	const hourlyBySlot: Array<{ dayOfWeek: number; hour: number; minutes: number } | undefined> = [];
 	const dailyByDay = new Map<number, { day: string; minutes: number; playCount: number }>();
-	const ordered = [...groups.values()].toSorted((left, right) => {
+	const ordered = [...groups.values()];
+	ordered.sort((left, right) => {
 		if (left.dayOfWeek !== right.dayOfWeek) return left.dayOfWeek - right.dayOfWeek;
 		if (left.hour !== right.hour) return left.hour - right.hour;
 		if (left.day === right.day) return 0;
 		return left.day < right.day ? -1 : 1;
 	});
+
 	for (const group of ordered) {
 		const minutes = group.seconds / 60;
 		const slotIndex = group.dayOfWeek * 24 + group.hour;

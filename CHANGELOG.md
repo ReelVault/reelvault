@@ -478,6 +478,7 @@
 
 ### Performance
 
+- **Analytics distributions sort without a second copy** — the grouped values are sorted in the array already built from the iterator instead of being copied again, removing one 18k-element copy (≈60 ns typical, ≤11 µs under GC) from a sort-dominated compute; output byte-identical, no reproducible wall change across harnesses (paired confidence intervals include 0).
 - **Subtitle path keys are hashed once** — resolving a subtitle directory drops **787 → 355 ns** for a global cache (sidecar 279 → 75 ns) because the key is computed once per chain and only when the sidecar branch is not taken, with identical keys, directories and paths.
 - **Content-rating lookups build their map without pair arrays** — the 500-entry lookup build drops **30.9 → 22.2 µs** (−28%) by setting entries in a loop instead of materializing a pair array per id, with identical maps (last-wins on duplicates).
 - **Playback progress aggregates with fewer allocations** — a 480-row progress compute drops **211 → 194 µs** for a movie (−8%; series 297 → 275 µs) by building the row map and status object in single loops instead of intermediate arrays, with identical output.
