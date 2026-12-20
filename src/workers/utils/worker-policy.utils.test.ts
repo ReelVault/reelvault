@@ -293,7 +293,7 @@ describe("computeNextRunAt cron matching", () => {
 		expect(next).toEqual(new Date(2026, 8, 15, 3, 30));
 	});
 
-	test("honours a stepped hour range at its boundary", () => {
+	test("picks the first stepped minute of the next hour inside an hour range", () => {
 		const from = new Date(2026, 8, 15, 2, 59);
 
 		expect(computeNextRunAt([], "*/7 2-4 * * *", from)).toEqual(new Date(2026, 8, 15, 3, 0));

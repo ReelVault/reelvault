@@ -90,6 +90,7 @@ describe("worker operation contract mapping", () => {
 		});
 		// completedAt is null on the row; the contract leaves the key out instead of sending null.
 		expect(contract).not.toHaveProperty("completedAt");
+		expect(contract).not.toHaveProperty("error");
 	});
 
 	test("reports a stored exception message as a stable code, never the message", () => {
