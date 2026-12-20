@@ -9,9 +9,36 @@ import { getPlaybackItemStatus } from "./playback-status.utils";
 
 const EMPTY_PROGRESS: SeasonProgress = { watchedCount: 0, totalCount: 0, percent: null };
 
+/**
+ * The season rows the visibility check decides from: id, title id and title
+ * type. Callers that already hold the season rows pass their id -> title id
+ * map, so only the title type is read; a page missing any title id falls back
+ * to reading the seasons themselves.
+ */
+async function seasonTitleRows(
+	seasonIds: readonly string[],
+	seasonMetadataIds: ReadonlyMap<string, string> | undefined,
+): Promise<Array<{ id: string; metadataId: string; metadataType: string | null }>> {
+	const metadataIdBySeason = new Map<string, string>();
+	for (const id of seasonIds) {
+		const metadataId = seasonMetadataIds?.get(id);
+		if (metadataId === undefined) return await playbackRepository.findSeasonsMetadataIds(seasonIds);
+
+		metadataIdBySeason.set(id, metadataId);
+	}
+
+	const types = await playbackRepository.findMetadataTypesByIds([...metadataIdBySeason.values()]);
+
+	return [...metadataIdBySeason].map(([id, metadataId]) => ({ id, metadataId, metadataType: types.get(metadataId) ?? null }));
+}
+
 /** The seasons whose episodes the profile may see: a series title above the profile's rating ceiling hides every episode of its seasons. */
-async function visibleSeasonIds(seasonIds: readonly string[], profileId: string | undefined): Promise<Set<string>> {
-	const [seasons, policy] = await Promise.all([playbackRepository.findSeasonsMetadataIds(seasonIds), resolveProfilePolicy(profileId)]);
+async function visibleSeasonIds(
+	seasonIds: readonly string[],
+	seasonMetadataIds: ReadonlyMap<string, string> | undefined,
+	profileId: string | undefined,
+): Promise<Set<string>> {
+	const [seasons, policy] = await Promise.all([seasonTitleRows(seasonIds, seasonMetadataIds), resolveProfilePolicy(profileId)]);
 	const eligible = seasons.filter((season) => season.metadataType !== null && season.metadataType !== "movie");
 
 	if (policy.allowedRatings === null) return new Set(eligible.map((season) => season.id));
@@ -64,14 +91,20 @@ function countSeasonProgress(rows: readonly SeasonProgressRow[]): SeasonProgress
  * season's completed episodes of its playable total — regular episodes with
  * a media file, the same denominator the series progress aggregates use —
  * with `percent` null when nothing is countable. A season whose title the
- * profile's rating ceiling hides counts nothing.
+ * profile's rating ceiling hides counts nothing. Callers that already read the
+ * season rows pass their id -> title id map (`seasonMetadataIds`); a `fields`
+ * projection that dropped `metadataId` leaves it out and the row is read here.
  */
-export async function getSeasonProgresses(seasonIds: readonly string[], profileId?: string): Promise<Map<string, SeasonProgress>> {
+export async function getSeasonProgresses(
+	seasonIds: readonly string[],
+	profileId?: string,
+	seasonMetadataIds?: ReadonlyMap<string, string>,
+): Promise<Map<string, SeasonProgress>> {
 	const ids = unique(seasonIds);
 	const progresses = new Map(ids.map((id) => [id, { ...EMPTY_PROGRESS }]));
 	if (ids.length === 0) return progresses;
 
-	const visible = await visibleSeasonIds(ids, profileId);
+	const visible = await visibleSeasonIds(ids, seasonMetadataIds, profileId);
 	if (visible.size === 0) return progresses;
 
 	const rows = await playbackRepository.findSeasonsProgressData([...visible], profileId);

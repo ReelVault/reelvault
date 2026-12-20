@@ -13,7 +13,7 @@ import {
 } from "./history.repository";
 import { findFirstWatchedAt, findInsightAggregates, findInsightRelations } from "./insights.reader";
 import { findWatchedPage } from "./listing.reader";
-import { findPluginHistoryPage, findPluginHistoryTotals, findPluginTopGenres, findPluginTopMetadataIds } from "./plugin-history.reader";
+import { findPluginHistoryPage, findPluginHistoryStats } from "./plugin-history.reader";
 import { findViewingsForTitle } from "./title-history.reader";
 
 export const watchedHistoryRepository = {
@@ -25,9 +25,7 @@ export const watchedHistoryRepository = {
 	findInsightRelations,
 	findFirstWatchedAt,
 	findPluginHistoryPage,
-	findPluginHistoryTotals,
-	findPluginTopGenres,
-	findPluginTopMetadataIds,
+	findPluginHistoryStats,
 	findTopWatchedMedia,
 	findTopPlayedMedia,
 	findGlobalAnalytics,

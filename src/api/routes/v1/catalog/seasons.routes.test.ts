@@ -31,6 +31,11 @@ function seasonStatements(statements: string[]): string[] {
 	return statements.filter((statement) => statement.includes('"seasons"'));
 }
 
+/** Statements whose FROM is the seasons table itself (not an episodes read that joins it). */
+function seasonRowReads(statements: string[]): string[] {
+	return statements.filter((statement) => statement.includes('from "seasons"'));
+}
+
 afterAll(() => clearRateLimitBuckets());
 afterEach(clearPolicyState);
 
@@ -394,6 +399,37 @@ test("a genre still answers its full row", async () => {
 	expect(Object.keys(body).toSorted().join(",")).toBe("createdAt,id,name,stableKey,updatedAt");
 	expect(body.id).toBe("genre-1");
 	expect(body.name).toBe("Drama");
+});
+
+test("include=progress does not re-read the season row the detail read already returned", async () => {
+	stubSignedInSession("user-1");
+
+	const { statements } = await countStatements(sqlite(), () => app.handle(seasonRequest("season-1", "?include=progress")));
+
+	expect(seasonRowReads(statements)).toHaveLength(1);
+});
+
+test("the list progress include does not re-read the season rows of the page", async () => {
+	stubSignedInSession("user-1");
+	const listRequest = (query = "") =>
+		new Request(`http://localhost/seasons${query}`, { headers: { authorization: "Bearer test", "x-profile-id": "profile-1" } });
+	// Warm the page-count cache, so only the page read itself can appear in the log.
+	await app.handle(listRequest());
+
+	const { statements } = await countStatements(sqlite(), () => app.handle(listRequest("?include=progress")));
+
+	expect(seasonRowReads(statements)).toHaveLength(1);
+});
+
+test("include=progress still counts when fields dropped metadataId from the row", async () => {
+	stubSignedInSession("user-1");
+	await seedEpisodeProgress("profile-1", ["e-1"], ["e-2"]);
+
+	const response = await app.handle(seasonRequest("season-1", "?fields=id&include=progress"));
+	const body = (await response.json()) as SeasonBody;
+
+	expect(response.status).toBe(200);
+	expect(body.progress).toEqual({ watchedCount: 1, totalCount: 2, percent: 50 });
 });
 
 test("include=images reads the season row once, reusing the row the detail read returned", async () => {

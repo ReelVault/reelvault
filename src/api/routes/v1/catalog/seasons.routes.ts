@@ -31,8 +31,15 @@ async function batchSeasonProgress(
 	const fragments = new Map<string, Record<string, unknown>>();
 	if (!included.has("progress")) return fragments;
 
-	const ids = rows.flatMap((row) => (typeof row.id === "string" ? [row.id] : []));
-	for (const [id, progress] of await getSeasonProgresses(ids, context.profileId)) {
+	const ids: string[] = [];
+	const metadataIds = new Map<string, string>();
+	for (const row of rows) {
+		if (typeof row.id !== "string") continue;
+
+		ids.push(row.id);
+		if (typeof row.metadataId === "string") metadataIds.set(row.id, row.metadataId);
+	}
+	for (const [id, progress] of await getSeasonProgresses(ids, context.profileId, metadataIds)) {
 		fragments.set(id, { progress });
 	}
 
@@ -74,7 +81,11 @@ export const seasonsRoutes = createCatalogResourceRoutes({
 				fragment.images = await seasonsService.getImages(seasonId, imageId);
 			}
 			if (included.has("progress") && seasonId !== undefined) {
-				const progress = (await getSeasonProgresses([seasonId], context.profileId)).get(seasonId);
+				// A projected row may have dropped metadataId; undefined then means "read the season in the progress check".
+				const metadataId = stringField(entity, "metadataId");
+				const progress = (
+					await getSeasonProgresses([seasonId], context.profileId, metadataId === undefined ? undefined : new Map([[seasonId, metadataId]]))
+				).get(seasonId);
 				if (progress) fragment.progress = progress;
 			}
 

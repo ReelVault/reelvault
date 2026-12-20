@@ -14,6 +14,7 @@ import {
 	insertWatchedHistory,
 	updateMediaFileDuration,
 } from "../../../tests/helpers/rows.fixture";
+import { countStatements } from "../../../tests/helpers/statement-count.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { pluginHistoryService } from "./plugin.history";
 
@@ -311,6 +312,59 @@ describe("pluginHistoryService.stats", () => {
 		expect(stats.topGenres).toEqual([
 			{ genre: "Action", count: 2 },
 			{ genre: "Drama", count: 1 },
+		]);
+	});
+
+	test("summarises the profile's history in one statement", async () => {
+		await seedWatches();
+
+		const { statements } = await countStatements(db.sqlite(), () =>
+			withRequestContext(() => pluginHistoryService.stats(HISTORY_PLUGIN_ID)),
+		);
+
+		expect(statements).toHaveLength(1);
+	});
+
+	test("ranks tied titles by id and tied genres by name", async () => {
+		const fileA = await seedTitle("meta-a");
+		const fileB = await seedTitle("meta-b");
+		const now = new Date();
+		for (const [id, mediaFileId] of [
+			["play-a", fileA],
+			["play-b", fileB],
+		] as const) {
+			await insertWatchedHistory(db.client(), {
+				id,
+				mediaFileId,
+				profileId: "profile-1",
+				durationWatched: 60,
+				isFullWatch: false,
+				watchedAt: now,
+				createdAt: now,
+				updatedAt: now,
+			});
+		}
+		await insertGenres(db.client(), [
+			{ id: "genre-z", stableKey: "genre-z", name: "Zeta" },
+			{ id: "genre-a", stableKey: "genre-a", name: "Alpha" },
+		]);
+		await db
+			.client()
+			.insert(schema.metadataGenres)
+			.values([
+				{ metadataId: "meta-a", genreId: "genre-z" },
+				{ metadataId: "meta-b", genreId: "genre-a" },
+			]);
+
+		const stats = await withRequestContext(() => pluginHistoryService.stats(HISTORY_PLUGIN_ID));
+
+		expect(stats.topMetadataIds).toEqual([
+			{ metadataId: "meta-a", count: 1 },
+			{ metadataId: "meta-b", count: 1 },
+		]);
+		expect(stats.topGenres).toEqual([
+			{ genre: "Alpha", count: 1 },
+			{ genre: "Zeta", count: 1 },
 		]);
 	});
 

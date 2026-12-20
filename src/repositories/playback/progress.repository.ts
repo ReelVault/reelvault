@@ -148,6 +148,19 @@ export type EpisodeProgressRow = Pick<
 	"mediaFileId" | "position" | "duration" | "completed" | "updatedAt"
 >;
 
+/** Title id -> title type for the given titles. A missing title stays absent from the map. */
+export async function findMetadataTypesByIds(metadataIds: readonly string[]): Promise<Map<string, string>> {
+	if (metadataIds.length === 0) return new Map();
+
+	const rows = await databaseFactory
+		.getClient()
+		.select({ id: schema.metadata.id, type: schema.metadata.type })
+		.from(schema.metadata)
+		.where(inArray(schema.metadata.id, unique(metadataIds)));
+
+	return new Map(rows.map((row) => [row.id, row.type]));
+}
+
 /**
  * Season id -> title id and title type, for a page of episodes that needs
  * each one's title. The type is null when the title row is missing (left

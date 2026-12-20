@@ -94,18 +94,7 @@ export const pluginHistoryService = {
 
 	async stats(pluginId: string, options?: PluginHistoryStatsOptions): Promise<PluginHistoryStats> {
 		const profileId = scopedProfileId(pluginId, options?.profileId);
-		const limit = PLUGIN_HISTORY_TOP_LIMIT;
-		const [totals, topMetadataIds, topGenres] = await Promise.all([
-			pluginHistoryData.findTotals(profileId),
-			pluginHistoryData.findTopMetadataIds(profileId, limit),
-			pluginHistoryData.findTopGenres(profileId, limit),
-		]);
 
-		return {
-			totalWatchTime: totals.totalWatchTime,
-			completedCount: totals.completedCount,
-			topMetadataIds,
-			topGenres,
-		};
+		return await pluginHistoryData.findStats(profileId, PLUGIN_HISTORY_TOP_LIMIT);
 	},
 };

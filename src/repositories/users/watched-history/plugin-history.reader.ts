@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gte, type SQL, sql } from "drizzle-orm";
+import { and, desc, eq, gte, type SQL, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 
@@ -56,47 +56,92 @@ export async function findPluginHistoryPage({ profileId, limit, offset, since }:
 		.offset(offset);
 }
 
-/** SQL-side totals: no history rows are loaded into memory for the summary. */
-export async function findPluginHistoryTotals(
+/**
+ * The plugin history summary in one statement: the profile's rows feed the
+ * totals and both top lists, which used to be three separate reads. Raw SQL
+ * because the query builder cannot express the tagged union of three
+ * aggregates; every identifier comes from the schema and the final order keeps
+ * each list's order (count descending, title id / genre name ascending).
+ * A MATERIALIZED CTE was measured slower (it loses the index plans), so the
+ * CTE stays inlinable: the saving is the two fewer statements, not a shared scan.
+ */
+export async function findPluginHistoryStats(
 	profileId: string,
+	limit: number,
 	since?: Date,
-): Promise<{ totalWatchTime: number; completedCount: number }> {
-	const [row] = await databaseFactory
+): Promise<{
+	totalWatchTime: number;
+	completedCount: number;
+	topMetadataIds: Array<{ metadataId: string; count: number }>;
+	topGenres: Array<{ genre: string; count: number }>;
+}> {
+	const rows = await databaseFactory
 		.getClient()
 		.select({
-			totalWatchTime: sql<number>`coalesce(sum(${schema.watchedHistory.durationWatched}), 0)`.mapWith(Number),
-			completedCount: sql<number>`coalesce(sum(case when ${schema.watchedHistory.isFullWatch} then 1 else 0 end), 0)`.mapWith(Number),
+			// The bun-sqlite driver runs every statement with safe integers, so INTEGER columns arrive as bigint.
+			kind: sql<bigint>`"stats"."kind"`,
+			label: sql<string>`"stats"."label"`,
+			value: sql<bigint>`"stats"."value"`,
+			extra: sql<bigint>`"stats"."extra"`,
 		})
-		.from(schema.watchedHistory)
-		.where(and(...profileConditions(profileId, since)));
+		.from(sql`
+			(
+				WITH filtered AS (
+					SELECT ${schema.watchedHistory.mediaFileId} AS media_file_id,
+						${schema.watchedHistory.durationWatched} AS duration_watched,
+						${schema.watchedHistory.isFullWatch} AS is_full_watch
+					FROM ${schema.watchedHistory}
+					WHERE ${and(...profileConditions(profileId, since))}
+				),
+				totals AS (
+					SELECT COALESCE(SUM(duration_watched), 0) AS watch_time,
+						COALESCE(SUM(CASE WHEN is_full_watch THEN 1 ELSE 0 END), 0) AS completed
+					FROM filtered
+				),
+				top_metadata AS (
+					SELECT ${schema.mediaFiles.metadataId} AS label, COUNT(*) AS plays
+					FROM filtered
+					JOIN ${schema.mediaFiles} ON ${schema.mediaFiles.id} = filtered.media_file_id
+					GROUP BY ${schema.mediaFiles.metadataId}
+					ORDER BY plays DESC, label ASC
+					LIMIT ${limit}
+				),
+				top_genres AS (
+					SELECT ${schema.genres.name} AS label, COUNT(*) AS plays
+					FROM filtered
+					JOIN ${schema.mediaFiles} ON ${schema.mediaFiles.id} = filtered.media_file_id
+					JOIN ${schema.metadataGenres} ON ${schema.metadataGenres.metadataId} = ${schema.mediaFiles.metadataId}
+					JOIN ${schema.genres} ON ${schema.genres.id} = ${schema.metadataGenres.genreId}
+					GROUP BY ${schema.genres.id}, ${schema.genres.name}
+					ORDER BY plays DESC, label ASC
+					LIMIT ${limit}
+				)
+				SELECT 0 AS kind, '' AS label, watch_time AS value, completed AS extra FROM totals
+				UNION ALL
+				SELECT 1 AS kind, label, plays AS value, 0 AS extra FROM top_metadata
+				UNION ALL
+				SELECT 2 AS kind, label, plays AS value, 0 AS extra FROM top_genres
+			) AS "stats"
+		`)
+		.orderBy(sql`"stats"."kind" ASC, "stats"."value" DESC, "stats"."label" ASC`);
 
-	return { totalWatchTime: row?.totalWatchTime ?? 0, completedCount: row?.completedCount ?? 0 };
-}
+	const stats = {
+		totalWatchTime: 0,
+		completedCount: 0,
+		topMetadataIds: [] as Array<{ metadataId: string; count: number }>,
+		topGenres: [] as Array<{ genre: string; count: number }>,
+	};
+	for (const row of rows) {
+		const kind = Number(row.kind);
+		if (kind === 0) {
+			stats.totalWatchTime = Number(row.value);
+			stats.completedCount = Number(row.extra);
+		} else if (kind === 1) {
+			stats.topMetadataIds.push({ metadataId: row.label, count: Number(row.value) });
+		} else {
+			stats.topGenres.push({ genre: row.label, count: Number(row.value) });
+		}
+	}
 
-/** Top titles by play count, bounded in SQL before the result reaches a plugin. */
-export async function findPluginTopMetadataIds(profileId: string, limit: number, since?: Date) {
-	return await databaseFactory
-		.getClient()
-		.select({ metadataId: schema.mediaFiles.metadataId, count: count() })
-		.from(schema.watchedHistory)
-		.innerJoin(schema.mediaFiles, eq(schema.mediaFiles.id, schema.watchedHistory.mediaFileId))
-		.where(and(...profileConditions(profileId, since)))
-		.groupBy(schema.mediaFiles.metadataId)
-		.orderBy(desc(count()), asc(schema.mediaFiles.metadataId))
-		.limit(limit);
-}
-
-/** Top genres by play count; empty when the catalog has no genre links. */
-export async function findPluginTopGenres(profileId: string, limit: number, since?: Date) {
-	return await databaseFactory
-		.getClient()
-		.select({ genre: schema.genres.name, count: count() })
-		.from(schema.watchedHistory)
-		.innerJoin(schema.mediaFiles, eq(schema.mediaFiles.id, schema.watchedHistory.mediaFileId))
-		.innerJoin(schema.metadataGenres, eq(schema.metadataGenres.metadataId, schema.mediaFiles.metadataId))
-		.innerJoin(schema.genres, eq(schema.genres.id, schema.metadataGenres.genreId))
-		.where(and(...profileConditions(profileId, since)))
-		.groupBy(schema.genres.id, schema.genres.name)
-		.orderBy(desc(count()), asc(schema.genres.name))
-		.limit(limit);
+	return stats;
 }

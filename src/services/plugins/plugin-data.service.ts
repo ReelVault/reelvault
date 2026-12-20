@@ -74,12 +74,8 @@ export const pluginMetadataData = {
 export const pluginHistoryData = {
 	findPage: (...args: Parameters<typeof watchedHistoryRepository.findPluginHistoryPage>) =>
 		watchedHistoryRepository.findPluginHistoryPage(...args),
-	findTotals: (...args: Parameters<typeof watchedHistoryRepository.findPluginHistoryTotals>) =>
-		watchedHistoryRepository.findPluginHistoryTotals(...args),
-	findTopMetadataIds: (...args: Parameters<typeof watchedHistoryRepository.findPluginTopMetadataIds>) =>
-		watchedHistoryRepository.findPluginTopMetadataIds(...args),
-	findTopGenres: (...args: Parameters<typeof watchedHistoryRepository.findPluginTopGenres>) =>
-		watchedHistoryRepository.findPluginTopGenres(...args),
+	findStats: (...args: Parameters<typeof watchedHistoryRepository.findPluginHistoryStats>) =>
+		watchedHistoryRepository.findPluginHistoryStats(...args),
 };
 
 export const pluginMarkerData = {
