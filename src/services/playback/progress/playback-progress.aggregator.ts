@@ -85,18 +85,22 @@ function seriesProgress(
 	};
 }
 
-/** Saved progress keyed by media file, with the row's timestamp as an ISO string. */
+/**
+ * Saved progress keyed by media file, with the row's timestamp as an ISO string.
+ * The row itself is left untouched: the overview path feeds the same rows to the
+ * smart-play computation after this one, and that reads `updatedAt` as a Date.
+ */
 function progressByMediaFileIdOf(progressRows: PlaybackProgressComputeData["progressRows"]): ProgressByMediaFile {
-	return new Map<string, PlaybackProgressItem>(
-		progressRows.map((progress) => [
-			progress.mediaFileId,
-			{
-				...progress,
-				duration: progress.duration ?? 0,
-				updatedAt: progress.updatedAt.toISOString(),
-			},
-		]),
-	);
+	const progressByMediaFileId: ProgressByMediaFile = new Map();
+	for (const progress of progressRows) {
+		progressByMediaFileId.set(progress.mediaFileId, {
+			...progress,
+			duration: progress.duration ?? 0,
+			updatedAt: progress.updatedAt.toISOString(),
+		});
+	}
+
+	return progressByMediaFileId;
 }
 
 /**
@@ -104,7 +108,14 @@ function progressByMediaFileIdOf(progressRows: PlaybackProgressComputeData["prog
  * instead of re-deriving "which saved progress belongs to which file".
  */
 function buildFileProgress(progressByMediaFileId: ProgressByMediaFile): MetadataPlaybackProgress["fileProgress"] {
-	return Object.fromEntries([...progressByMediaFileId].map(([fileId, item]) => [fileId, getPlaybackItemStatus([item])]));
+	const fileProgress: MetadataPlaybackProgress["fileProgress"] = {};
+	const itemSlot: PlaybackProgressItem[] = [];
+	for (const [fileId, progress] of progressByMediaFileId) {
+		itemSlot[0] = progress;
+		fileProgress[fileId] = getPlaybackItemStatus(itemSlot);
+	}
+
+	return fileProgress;
 }
 
 export function computePlaybackProgress(data: PlaybackProgressComputeData): MetadataPlaybackProgress {

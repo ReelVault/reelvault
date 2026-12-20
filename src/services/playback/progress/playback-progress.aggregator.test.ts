@@ -188,6 +188,63 @@ describe("computePlaybackProgress resume positions", () => {
 	});
 });
 
+describe("computePlaybackProgress saved-row normalization", () => {
+	test("normalizes each saved row: absent and null durations become 0, timestamps become ISO strings", () => {
+		const result = computePlaybackProgress({
+			metadata: { type: "movie" },
+			mediaFiles: [],
+			progressRows: [
+				{ mediaFileId: "file-a", position: 100, completed: false, updatedAt: new Date("2026-01-02T03:04:05+02:00") },
+				{ mediaFileId: "file-b", position: 0, duration: null, completed: false, updatedAt: new Date("2026-01-02T03:04:05.123Z") },
+				{ mediaFileId: "file-c", position: 600, duration: 0, completed: true, updatedAt: new Date(0) },
+				{ mediaFileId: "file-d", position: 250, duration: 1200, completed: false, updatedAt: new Date("2026-01-02T03:04:05.000Z") },
+			],
+			episodes: [],
+		});
+
+		expect(result.fileProgress).toEqual({
+			"file-a": {
+				status: "in_progress",
+				progress: { mediaFileId: "file-a", position: 100, duration: 0, completed: false, updatedAt: "2026-01-02T01:04:05.000Z" },
+				resumePositionSeconds: 100,
+			},
+			"file-b": {
+				status: "unwatched",
+				progress: { mediaFileId: "file-b", position: 0, duration: 0, completed: false, updatedAt: "2026-01-02T03:04:05.123Z" },
+				resumePositionSeconds: null,
+			},
+			"file-c": {
+				status: "watched",
+				progress: { mediaFileId: "file-c", position: 600, duration: 0, completed: true, updatedAt: "1970-01-01T00:00:00.000Z" },
+				resumePositionSeconds: null,
+			},
+			"file-d": {
+				status: "in_progress",
+				progress: { mediaFileId: "file-d", position: 250, duration: 1200, completed: false, updatedAt: "2026-01-02T03:04:05.000Z" },
+				resumePositionSeconds: 250,
+			},
+		});
+	});
+
+	test("core: normalizes an absent duration to 0 and the timestamp to an ISO string", () => {
+		const result = computeCoreProgress({
+			metadata: { type: "movie" },
+			mediaFiles: [{ id: "file-1", movieId: "movie-1", episodeId: null }],
+			progressRows: [{ mediaFileId: "file-1", position: 100, completed: false, updatedAt: new Date("2026-01-02T03:04:05+02:00") }],
+			episodes: [],
+		});
+
+		expect(result.progress).toEqual({
+			mediaFileId: "file-1",
+			position: 100,
+			duration: 0,
+			completed: false,
+			updatedAt: "2026-01-02T01:04:05.000Z",
+		});
+		expect(result.resumePositionSeconds).toBe(100);
+	});
+});
+
 describe("computeCoreProgress", () => {
 	test("movie: derives status from the newest progress row without the fileProgress fragment", () => {
 		const result = computeCoreProgress({
@@ -1506,6 +1563,28 @@ describe("computePlaybackOverview missing follow-ups", () => {
 			},
 			specialsCount: 0,
 		});
+	});
+});
+
+describe("computePlaybackOverview shared saved rows", () => {
+	test("the smart-play suggestion still reads saved timestamps as Dates after the progress aggregate", () => {
+		const result = computePlaybackOverview(
+			{
+				metadata: overviewMeta,
+				mediaFiles: standardFiles(3),
+				progressRows: [overviewProgress("file-1", "ep-1", "2026-01-02T00:00:00Z")],
+				seasons: season1,
+				episodes: standardEpisodes(3),
+			},
+			{
+				metadataId: "meta-1",
+				nextUpRules: { rejectedSeriesIds: [], maxAgeDays: 7, rewatchSeriesIds: [] },
+				now: new Date("2026-01-05T00:00:00Z"),
+			},
+		);
+
+		expect(result.smartPlay.suggestion).toMatchObject({ type: "next_episode", mediaFileId: "file-2" });
+		expect(result.progress.fileProgress["file-1"]?.progress?.updatedAt).toBe("2026-01-02T00:00:00.000Z");
 	});
 });
 
