@@ -478,6 +478,7 @@
 
 ### Performance
 
+- **XML documents skip the DTD scan when they cannot contain a declaration** — a 2.2 MiB inline parse drops **0.247 → 0.059 ms** (4.2×) because the entity/DTD guard first checks for the literal `<!`, with identical verdicts on 200,022 inputs.
 - **Admin session summaries aggregate in SQL** — the activity summary drops **12.66 → 4.32 ms** for 25,000 session rows (500 rows 0.34 → 0.21 ms) by grouping per user with the policy window as a SQL CASE instead of loading every session row.
 - **Backup uploads avoid copying every chunk** — a 50 MiB restore upload drops **14.1 → 11.7 ms** because the parser hands the request-body chunks to the multipart parser as views instead of copying each one, with identical assembled bytes and error responses.
 - **Boot does less work** — the trickplay boot pass drops **48.6 → 41.1 ms** (−7.5 ms) by reading the changed-row count instead of materializing 16k returned ids, and the SDK shim leaves an unchanged file untouched.

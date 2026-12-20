@@ -91,7 +91,9 @@ const DTD_OR_ENTITY_REGEX = /<!DOCTYPE|<!ENTITY/i;
 
 /** True when the DTD/entity guard rejects the document before any parsing. */
 export function hasForbiddenXmlDeclaration(input: string): boolean {
-	return DTD_OR_ENTITY_REGEX.test(input);
+	// Both alternatives start with the literal `<!`, so its absence is an exact
+	// and much cheaper rejection than the whole-document regex scan.
+	return input.includes("<!") && DTD_OR_ENTITY_REGEX.test(input);
 }
 
 /**

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -287,6 +287,33 @@ describe("readXmlDocument pool overload", () => {
 		});
 
 		await expect(parse).rejects.toMatchObject({ name: "CancellationError" });
+	});
+});
+
+describe("hasForbiddenXmlDeclaration", () => {
+	test("rejects a DTD or entity declaration whatever its case", () => {
+		expect(hasForbiddenXmlDeclaration(`<!DOCTYPE foo [<!ENTITY x "y">]><foo>&x;</foo>`)).toBe(true);
+		expect(hasForbiddenXmlDeclaration("<!doctype foo><foo/>")).toBe(true);
+		expect(hasForbiddenXmlDeclaration(`<!Entity x "y"><foo>&x;</foo>`)).toBe(true);
+		expect(hasForbiddenXmlDeclaration("<movie><title>Plain</title></movie>")).toBe(false);
+		// A `<!` that is not a declaration passes: pins the regex, not just the pre-gate.
+		expect(hasForbiddenXmlDeclaration("<!-- comment --><foo/>")).toBe(false);
+		expect(hasForbiddenXmlDeclaration("<![CDATA[plain]]><foo/>")).toBe(false);
+	});
+
+	test("a document without '<!' never runs the DTD/entity regex", () => {
+		const regexTest = spyOn(RegExp.prototype, "test");
+		let verdict = true;
+		let regexCalls = -1;
+		try {
+			verdict = hasForbiddenXmlDeclaration("<movie><title>No declarations</title></movie>");
+			regexCalls = regexTest.mock.calls.length;
+		} finally {
+			regexTest.mockRestore();
+		}
+
+		expect(verdict).toBe(false);
+		expect(regexCalls).toBe(0);
 	});
 });
 
