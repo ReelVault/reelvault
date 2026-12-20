@@ -42,6 +42,12 @@ export async function applyOperationCounts(
 /** Statuses a job still holds a run slot or waits for one in. */
 export const ACTIVE_JOB_STATUSES = ["pending", "running"] as const;
 
+/** Literal SQL forms of the closed status list: no interpolation reaches `sql.raw`. */
+const ACTIVE_JOB_STATUS_LITERALS: Readonly<Record<(typeof ACTIVE_JOB_STATUSES)[number], string>> = {
+	pending: "'pending'",
+	running: "'running'",
+};
+
 /**
  * Active-status predicate with the statuses inlined as SQL literals. They are
  * frozen server constants, never request input, so there is no injection
@@ -53,9 +59,8 @@ export const ACTIVE_JOB_STATUSES = ["pending", "running"] as const;
  * `sql.raw` bypasses binding and escaping, so a status must stay plain
  * identifier-like text (letters, digits, `_`): never request input.
  */
-export const activeJobStatusWhere: SQL = sql`${items.status} IN (${sql.join(
-	ACTIVE_JOB_STATUSES.map((status) => sql.raw(`'${status}'`)),
-	sql`, `,
+export const activeJobStatusWhere: SQL = sql`${items.status} IN (${sql.raw(
+	ACTIVE_JOB_STATUSES.map((status) => ACTIVE_JOB_STATUS_LITERALS[status]).join(", "),
 )})`;
 
 /** Statuses a job never leaves. */

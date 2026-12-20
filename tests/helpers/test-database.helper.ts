@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, spyOn } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
@@ -13,6 +13,29 @@ import { clearCatalogFilterOptionsCache } from "@/services/catalog/catalog-filte
 import { clearPluginStorageByteTotals } from "@/services/plugins/plugin-storage-quota.service";
 import { clearNamedCaches } from "@/utils/cache/memory-cache/cache-registry.registry";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
+
+/**
+ * One migrated database template per test process: rebuilding every schema from
+ * migrations before every test dominated file time. Each test still gets its own
+ * fresh copy, so isolation is unchanged.
+ */
+let templatePath: string | undefined;
+
+function databaseTemplatePath(): string {
+	if (templatePath) return templatePath;
+	const templateRoot = join(process.env.ROOT_DIR ?? tmpdir(), "test-db-template");
+	mkdirSync(templateRoot, { recursive: true });
+	templatePath = join(templateRoot, "template.sqlite");
+	const template = new DatabaseFactory(templatePath);
+	try {
+		template.migrate();
+		template.sqlite.run("PRAGMA wal_checkpoint(TRUNCATE)");
+	} finally {
+		template.shutdown();
+	}
+
+	return templatePath;
+}
 
 /**
  * Gives every test in the calling file its own migrated SQLite database and routes the
@@ -38,8 +61,9 @@ export function useTestDatabase(): {
 
 	beforeEach(() => {
 		tempDir = mkdtempSync(join(tmpdir(), "rv-test-db-"));
-		factory = new DatabaseFactory(join(tempDir, "test.sqlite"));
-		factory.migrate();
+		const databasePath = join(tempDir, "test.sqlite");
+		copyFileSync(databaseTemplatePath(), databasePath);
+		factory = new DatabaseFactory(databasePath);
 		// Policy, profile and preference caches are process-wide; a fresh database must not see the previous test's rows.
 		profilePoliciesRepository.invalidate();
 		profilePreferencesRepository.invalidateAll();

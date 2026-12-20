@@ -1,4 +1,5 @@
 import { existsSync, readdirSync } from "node:fs";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { AdminUpdateAsset, AdminUpdateRelease } from "@reelvault/sdk/common";
 import { resolveWebVersion } from "@/config/server/web-dist.utils";
@@ -15,7 +16,7 @@ import {
 import { findReleaseAsset, releaseAssetName } from "@/services/updates/update-release.utils";
 import { withTimeout } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
-import { statfsWithTimeout } from "@/utils/filesystem/file.utils";
+import { getFileStats, statfsWithTimeout } from "@/utils/filesystem/file.utils";
 import { isNewerVersion, minServerVersionError } from "@/utils/release/semver.utils";
 import type { UpdateInstallState } from "./update-install.types";
 
@@ -36,6 +37,23 @@ type DiskStatfsReader = (path: string) => Promise<DiskStatfs>;
 
 const defaultDiskStatfsReader: DiskStatfsReader = (target) => statfsWithTimeout(target, DISK_STATFS_TIMEOUT_MS);
 
+/** Bytes held by the previous rollback trees the update must keep until the swap discards them. */
+async function directoryBytes(directory: string): Promise<number> {
+	const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
+	let bytes = 0;
+	for (const entry of entries) {
+		const path = join(directory, entry.name);
+		if (entry.isDirectory()) bytes += await directoryBytes(path);
+		else if (entry.isFile()) bytes += (await getFileStats(path))?.size ?? 0;
+	}
+
+	return bytes;
+}
+
+function previousTreeBytes(root: string): Promise<number> {
+	return directoryBytes(join(root, PREVIOUS_DIR));
+}
+
 /** Refuses an install whose archives, unpacked, the disk cannot hold. The bytes are the archives' sizes, before headroom. */
 export async function assertFreeSpaceFor(
 	state: UpdateInstallState,
@@ -48,7 +66,8 @@ export async function assertFreeSpaceFor(
 	const stats = await withTimeout(readStatfs(state.root), timeoutMs, `statfs ${state.root}`).catch(() => null);
 	if (!stats) return; // free space cannot be read here; a disk that fills up still fails the install loudly
 
-	const requiredBytes = archiveBytes * DISK_HEADROOM_FACTOR;
+	const previousBytes = await withTimeout(previousTreeBytes(state.root), timeoutMs, `measure ${PREVIOUS_DIR}`).catch(() => 0);
+	const requiredBytes = archiveBytes * DISK_HEADROOM_FACTOR + previousBytes;
 	const freeBytes = stats.bavail * stats.bsize;
 	if (freeBytes < requiredBytes) {
 		throw new DomainError("validation", "The disk does not have enough free space for this update", {

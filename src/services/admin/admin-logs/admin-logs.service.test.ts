@@ -144,6 +144,24 @@ describe("AdminService log bundle", () => {
 		expect(filename).toStartWith("reelvault-logs-");
 		expect(Object.keys(unzipSync(data)).toSorted()).toEqual(["ffmpeg/transcode-1.log", "reelvault.log"]);
 	});
+
+	test("keeps the newest tail of a log that exceeds the archive cap instead of omitting it", async () => {
+		const newestMarker = "newest-log-tail-marker\n";
+		const newest = `${"x".repeat(1_800)}\n${newestMarker}`;
+		await writeFile(join(testLogsDir, "reelvault.log"), newest);
+		await utimes(join(testLogsDir, "reelvault.log"), new Date(Date.now() + 60_000), new Date(Date.now() + 60_000));
+
+		const { data } = await adminLogsService.getLogBundle(undefined, 1_024);
+		const entries = unzipSync(data);
+		const kept = new TextDecoder().decode(entries["reelvault.log"]);
+		const note = new TextDecoder().decode(entries["omitted.txt"]);
+
+		expect(new TextEncoder().encode(kept).byteLength).toBe(1_024);
+		expect(kept.endsWith(newestMarker)).toBe(true);
+		expect(note).toContain("reelvault.log");
+		expect(note).toContain("Omitted files:");
+		expect(note).toContain("ffmpeg/transcode-1.log");
+	});
 });
 
 describe("AdminService getLogs module, exclude and time filters", () => {

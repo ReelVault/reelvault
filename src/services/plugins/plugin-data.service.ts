@@ -30,6 +30,7 @@ export const pluginStorageData = {
 	delete: (...args: Parameters<typeof pluginStorageRepository.delete>) => pluginStorageRepository.delete(...args),
 	findKeysByPlugin: (...args: Parameters<typeof pluginStorageRepository.findKeysByPlugin>) =>
 		pluginStorageRepository.findKeysByPlugin(...args),
+	countByPlugin: (...args: Parameters<typeof pluginStorageRepository.countByPlugin>) => pluginStorageRepository.countByPlugin(...args),
 	sumValueBytesByPlugin: (...args: Parameters<typeof pluginStorageRepository.sumValueBytesByPlugin>) =>
 		pluginStorageRepository.sumValueBytesByPlugin(...args),
 	deleteForPlugin: (...args: Parameters<typeof pluginStorageRepository.deleteForPlugin>) =>

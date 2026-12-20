@@ -1,7 +1,8 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, jest, test } from "bun:test";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
+import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { databaseBackupService } from "@/services/admin/database/database-backup.service";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
@@ -128,5 +129,33 @@ describe("metrics slow query counter", () => {
 		const exposition = await metricsService.render();
 
 		expect(exposition).toContain("reelvault_db_slow_queries 3");
+	});
+});
+
+describe("metrics source deadlines", () => {
+	test("omits a source that misses its deadline instead of stalling the scrape", async () => {
+		stubBackupSummary();
+		stubs.push(stubMethod(workerJobRepository, "getStats", () => Promise.resolve([])));
+		stubs.push(
+			stubMethod(
+				librariesRepository,
+				"count",
+				() =>
+					new Promise<never>(() => {
+						// Never settles: the scrape deadline must cut this source off.
+					}),
+			),
+		);
+		jest.useFakeTimers();
+		try {
+			const pending = metricsService.render();
+			await jest.advanceTimersByTimeAsync(5_000);
+			const exposition = await pending;
+
+			expect(exposition).not.toContain("reelvault_libraries_total");
+			expect(exposition).toContain("reelvault_build_info");
+		} finally {
+			jest.useRealTimers();
+		}
 	});
 });

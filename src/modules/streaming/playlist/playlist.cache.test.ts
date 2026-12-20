@@ -6,7 +6,7 @@ import { $ } from "bun";
 import { SystemResourcesService } from "@/config/system-resources.service";
 import { PlaylistFileCache, type PlaylistFileReadResult, playlistCacheByteBudget, weighPlaylistViews } from "./playlist.cache";
 
-const dir = join(tmpdir(), `reelvault-playlist-cache-${Date.now()}`);
+const dir = join(tmpdir(), `reelvault-playlist-cache-${crypto.randomUUID()}`);
 const playlistPath = join(dir, "playlist.m3u8");
 
 const playlistBody = `#EXTM3U

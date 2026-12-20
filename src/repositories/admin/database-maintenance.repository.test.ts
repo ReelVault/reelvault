@@ -55,3 +55,35 @@ test("remaps paths in a staging copy without leaving a rollback journal behind",
 	expect(result.libraryPaths).toBe(1);
 	expect(existsSync(`${path}-journal`)).toBe(false);
 });
+
+test("remaps subtitle, image and scan-queue paths too", async () => {
+	const path = join(tempDir, "remap-extra.sqlite");
+	await databaseFactory.backup(path);
+	const writable = new Database(path);
+	writable.run("PRAGMA journal_mode = WAL");
+	writable.run(
+		"INSERT INTO subtitles (id, media_file_id, language, format, type, file_path, created_at, updated_at) VALUES ('sub-1', 'mf-1', 'en', 'srt', 'external', '/old/movies/movie.en.srt', 0, 0)",
+	);
+	writable.run(
+		"INSERT INTO images (id, stable_key, local_path, content_type, created_at, updated_at) VALUES ('img-1', 'poster-1', '/old/images/poster.webp', 'image/webp', 0, 0)",
+	);
+	writable.run(
+		"INSERT INTO scan_findings (library_id, file_path, file_name, source, reason, created_at, updated_at) VALUES ('lib-1', '/old/movies/bad.mkv', 'bad.mkv', 'scan', 'probe_failed', 0, 0)",
+	);
+	writable.run("INSERT INTO scan_blocked_paths (library_id, path, created_at, updated_at) VALUES ('lib-1', '/old/movies/extras', 0, 0)");
+	writable.close();
+
+	const result = databaseMaintenanceRepository.applyPathRemaps(path, [{ from: "/old", to: "/new" }]);
+	const reader = new Database(path, { readonly: true });
+	try {
+		expect(result).toEqual({ libraryPaths: 0, mediaFiles: 0 });
+		expect(reader.query("SELECT file_path FROM subtitles WHERE id = 'sub-1'").get()).toEqual({ file_path: "/new/movies/movie.en.srt" });
+		expect(reader.query("SELECT local_path FROM images WHERE id = 'img-1'").get()).toEqual({ local_path: "/new/images/poster.webp" });
+		expect(reader.query("SELECT file_path FROM scan_findings WHERE library_id = 'lib-1'").get()).toEqual({
+			file_path: "/new/movies/bad.mkv",
+		});
+		expect(reader.query("SELECT path FROM scan_blocked_paths WHERE library_id = 'lib-1'").get()).toEqual({ path: "/new/movies/extras" });
+	} finally {
+		reader.close();
+	}
+});

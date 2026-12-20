@@ -6,16 +6,38 @@ import { MIB } from "@/utils/bytes/bytes.utils";
 import { applyDeploymentTier } from "./remote-access-tier";
 
 const TRAILING_SLASH_RE = /\/$/;
+const TLS_FAILURE_PATTERN = /CERT|TLS|SSL|SELF[-_ ]?SIGNED|UNABLE_TO_VERIFY|HOSTNAME/i;
 
-async function checkSelfReachable(publicUrl: string): Promise<{ ok: boolean } | null> {
+type ReachabilityFailure = "tls" | "network";
+
+function isTlsFailure(error: unknown, seen = new Set<unknown>()): boolean {
+	if (error === null || error === undefined || seen.has(error)) return false;
+	seen.add(error);
+	if (typeof error === "string") return TLS_FAILURE_PATTERN.test(error);
+	if (typeof error !== "object") return false;
+	const record = error as { code?: unknown; message?: unknown; cause?: unknown };
+	if (typeof record.code === "string" && TLS_FAILURE_PATTERN.test(record.code)) return true;
+	if (typeof record.message === "string" && TLS_FAILURE_PATTERN.test(record.message)) return true;
+
+	return isTlsFailure(record.cause, seen);
+}
+
+function healthUrlFor(publicUrl: URL): URL {
+	const basePath = publicUrl.pathname.replace(TRAILING_SLASH_RE, "");
+
+	return new URL(`${basePath}/v1/health`, publicUrl.origin);
+}
+
+async function checkSelfReachable(publicUrl: URL): Promise<{ ok: true } | { ok: false; reason: ReachabilityFailure }> {
 	try {
-		const response = await fetch(`${publicUrl.replace(TRAILING_SLASH_RE, "")}/v1/health`, {
+		const response = await fetch(healthUrlFor(publicUrl), {
 			signal: AbortSignal.timeout(5000),
 		});
+		await response.body?.cancel();
 
-		return { ok: response.ok };
-	} catch {
-		return { ok: false };
+		return response.ok ? { ok: true } : { ok: false, reason: "network" };
+	} catch (error) {
+		return { ok: false, reason: isTlsFailure(error) ? "tls" : "network" };
 	}
 }
 
@@ -119,16 +141,17 @@ APP_TRUSTED_PROXY_COUNT=1
 async function getDiagnostics(): Promise<RemoteAccessDiagnostics> {
 	const trimmedUrl = env.APP_PUBLIC_URL?.trim();
 	const publicUrl = trimmedUrl === undefined || trimmedUrl === "" ? null : trimmedUrl;
+	const parsedPublicUrl = publicUrl === null ? undefined : parseAppPublicUrl(publicUrl);
 	const checks: RemoteAccessCheck[] = [];
 
 	checks.push(
-		publicUrl
+		publicUrl && parsedPublicUrl
 			? { id: "public-url", ok: true, code: "remote_access.public_url_set", params: { publicUrl } }
 			: { id: "public-url", ok: false, code: "remote_access.public_url_missing" },
 	);
 
-	const isHttps = Boolean(publicUrl?.startsWith("https://"));
-	if (!publicUrl) checks.push({ id: "https", ok: null, code: "remote_access.https_no_public_url" });
+	const isHttps = parsedPublicUrl?.protocol === "https:";
+	if (!parsedPublicUrl) checks.push({ id: "https", ok: null, code: "remote_access.https_no_public_url" });
 	else if (isHttps) checks.push({ id: "https", ok: true, code: "remote_access.https_enabled" });
 	else checks.push({ id: "https", ok: false, code: "remote_access.https_disabled" });
 
@@ -145,16 +168,20 @@ async function getDiagnostics(): Promise<RemoteAccessDiagnostics> {
 	checks.push(
 		trustedProxyCount > 0
 			? { id: "trusted-proxy", ok: true, code: "remote_access.trusted_proxy_set", params: { count: trustedProxyCount } }
-			: { id: "trusted-proxy", ok: publicUrl ? null : true, code: "remote_access.trusted_proxy_missing" },
+			: {
+					id: "trusted-proxy",
+					ok: loopbackBind ? false : null,
+					code: "remote_access.trusted_proxy_missing",
+				},
 	);
 
-	let reachable: { ok: boolean } | null = null;
-	if (publicUrl) {
-		reachable = await checkSelfReachable(publicUrl);
+	let reachable: Awaited<ReturnType<typeof checkSelfReachable>> | null = null;
+	if (parsedPublicUrl) {
+		reachable = await checkSelfReachable(parsedPublicUrl);
 	}
 	if (reachable === null) checks.push({ id: "reachable", ok: null, code: "remote_access.reachable_not_configured" });
 	else if (reachable.ok) checks.push({ id: "reachable", ok: true, code: "remote_access.reachable_ok" });
-	else checks.push({ id: "reachable", ok: false, code: "remote_access.reachable_failed" });
+	else checks.push({ id: "reachable", ok: false, code: "remote_access.reachable_failed", params: { reason: reachable.reason } });
 
 	return {
 		publicUrl,

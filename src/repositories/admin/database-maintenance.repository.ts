@@ -42,6 +42,14 @@ const libraryPathColumn = getTableColumns(schema.libraryPaths).path.name;
 const mediaFilesTable = getTableName(schema.mediaFiles);
 const mediaFilePathColumn = getTableColumns(schema.mediaFiles).filePath.name;
 
+/** Other stored absolute paths rewritten alongside library roots and media files. */
+const EXTRA_PATH_TARGETS: ReadonlyArray<{ table: string; column: string }> = [
+	{ table: getTableName(schema.subtitles), column: getTableColumns(schema.subtitles).filePath.name },
+	{ table: getTableName(schema.images), column: getTableColumns(schema.images).localPath.name },
+	{ table: getTableName(schema.scanFindings), column: getTableColumns(schema.scanFindings).filePath.name },
+	{ table: getTableName(schema.scanBlockedPaths), column: getTableColumns(schema.scanBlockedPaths).path.name },
+];
+
 /** Raw SQL is required: these reads run against a standalone backup file, not the live Drizzle connection. */
 function tableExists(db: Database, name: string): boolean {
 	return db.query<{ name: string }, [string]>("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== null;
@@ -255,6 +263,11 @@ export const databaseMaintenanceRepository = {
 					}
 					if (tableExists(db, mediaFilesTable)) {
 						mediaFiles += rewritePathPrefix(db, mediaFilesTable, mediaFilePathColumn, mapping);
+					}
+					for (const target of EXTRA_PATH_TARGETS) {
+						if (tableExists(db, target.table) && columnExists(db, target.table, target.column)) {
+							rewritePathPrefix(db, target.table, target.column, mapping);
+						}
 					}
 				}
 				if (ordered.length > 0) recomputeStoredFolderPaths(db);

@@ -29,6 +29,11 @@ function backupUploadLimitBytes(): number {
 	return systemSettingsStore.get("system.database.backupUploadMaxBytes") + MULTIPART_FORM_OVERHEAD_BYTES;
 }
 
+function metadataImageUploadLimitBytes(): number {
+	// The legacy upload buffers the form, so cap it at the image setting instead of the transport ceiling.
+	return systemSettingsStore.get("images.maxUploadBytes") + MULTIPART_FORM_OVERHEAD_BYTES;
+}
+
 /**
  * The only routes that may exceed the default. Each entry is an exact method and
  * anchored path; a `:param` segment is `[^/]+`. The limit is the same constant
@@ -65,6 +70,7 @@ export const REQUEST_BODY_LIMIT_POLICIES: readonly RequestBodyLimitPolicy[] = [
 		method: "POST",
 		path: /^\/v1\/metadata\/[^/]+\/images\/upload\/?$/,
 		limitBytes: MAX_REQUEST_BODY_BYTES + MULTIPART_FORM_OVERHEAD_BYTES,
+		dynamicLimitBytes: metadataImageUploadLimitBytes,
 	},
 	{ method: "PUT", path: /^\/v1\/libraries\/[^/]+\/image\/?$/, limitBytes: MAX_REQUEST_BODY_BYTES + MULTIPART_FORM_OVERHEAD_BYTES },
 	{ method: "PUT", path: /^\/v1\/libraries\/[^/]+\/icon\/?$/, limitBytes: LIBRARY_ICON_MAX_BYTES + MULTIPART_FORM_OVERHEAD_BYTES },

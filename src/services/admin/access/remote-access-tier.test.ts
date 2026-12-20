@@ -28,10 +28,10 @@ describe("classifyDeploymentTier", () => {
 });
 
 describe("applyDeploymentTier", () => {
-	test("a server without a public URL shows only its bind check under the Quick tier", () => {
+	test("a server without a public URL shows its bind and proxy checks under the Quick tier", () => {
 		const checks = applyDeploymentTier({ publicUrl: null, checks: ALL_CHECKS });
 
-		expect(checks.map((check) => check.id)).toEqual(["deployment-tier", "bind-host"]);
+		expect(checks.map((check) => check.id)).toEqual(["deployment-tier", "bind-host", "trusted-proxy"]);
 		expect(checks[0]).toEqual({ id: "deployment-tier", ok: null, code: "remote_access.deployment_tier", params: { tier: "quick" } });
 	});
 

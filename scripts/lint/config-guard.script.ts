@@ -19,6 +19,9 @@
  *  - no literal `excluded.<column>` references in SQL templates — an upsert
  *    that names the proposed row by hand breaks silently when the schema
  *    renames the column, so the reference is built from the schema instead;
+ *  - no raw connection SQL template interpolation outside the low-level SQL
+ *    owners, and no template interpolation inside `sql.raw(...)` — values go
+ *    through bound parameters and identifiers come from schema/constants;
  *  - the TypeScript strictness flags stay on;
  *  - the rules the quality contract depends on keep their severity, in the
  *    root rule map and in every scoped override;
@@ -328,6 +331,48 @@ export function scanFileForExcludedLiterals(file: string, content: string): Find
 				problem: `literal excluded column reference (${reference[0]}) — build it from the schema with excludedColumn()`,
 			});
 		}
+	}
+
+	return findings;
+}
+
+/** Raw SQLite call with a template literal first argument (direct `.run/.query/...` on a connection). */
+const RAW_SQL_TEMPLATE_CALL =
+	/(?:\b(?:db|sqlite|txClient|connection|client|probeSqlite|txSqlite)\b|\.sqlite)\??\.\s*(?:run|query|all|get|exec|prepare)(?:<[^>]*>)?\s*\(\s*`/g;
+/** Dynamic interpolation handed straight to `sql.raw` (it bypasses Drizzle's binding). */
+const SQL_RAW_TEMPLATE_INTERPOLATION = /sql\.raw\s*\(\s*`[^`]*\$\{/g;
+
+/** Existing low-level SQL owners: schema-derived identifiers and connection pragmas are reviewed there. */
+const RAW_SQL_ALLOWED_OWNERS = [
+	"src/integrations/drizzle-orm/",
+	"src/repositories/admin/database-maintenance.repository.ts",
+	"src/repositories/admin/user-adoption/source.reader.ts",
+] as const;
+
+function skipsRawSqlScan(file: string): boolean {
+	return file.endsWith(".test.ts") || file.endsWith(".spec.ts") || file.endsWith(".fixture.ts") || file.startsWith("scripts/benchmarks/");
+}
+
+/** Raw SQL template interpolation and `sql.raw` interpolation outside the sanctioned SQL owners. */
+export function scanFileForRawSqlInterpolation(file: string, content: string): Finding[] {
+	const findings: Finding[] = [];
+	if (skipsRawSqlScan(file)) return findings;
+	for (const match of content.matchAll(SQL_RAW_TEMPLATE_INTERPOLATION)) {
+		const lineNumber = content.slice(0, match.index).split("\n").length;
+		findings.push({
+			file: `${file}:${lineNumber}`,
+			problem: "sql.raw template interpolation — pass a frozen constant or bound parameter instead",
+		});
+	}
+	if (RAW_SQL_ALLOWED_OWNERS.some((owner) => file === owner || file.startsWith(owner))) return findings;
+
+	for (const match of content.matchAll(RAW_SQL_TEMPLATE_CALL)) {
+		if (!match[0].includes("`")) continue;
+		const lineNumber = content.slice(0, match.index).split("\n").length;
+		findings.push({
+			file: `${file}:${lineNumber}`,
+			problem: "raw SQL template call — use the Drizzle query builder/sql tag or a bound ? parameter",
+		});
 	}
 
 	return findings;
@@ -756,6 +801,7 @@ async function main(): Promise<void> {
 		const content = await readFile(file, "utf8");
 		findings.push(...scanFileForSuppressions(file, content));
 		findings.push(...scanFileForExcludedLiterals(file, content));
+		findings.push(...scanFileForRawSqlInterpolation(file, content));
 		findings.push(...checkRepositoryBoundaries(file, content));
 		if (!mayReadHost(file)) findings.push(...scanFileForHostResources(file, content));
 	}
@@ -770,7 +816,7 @@ async function main(): Promise<void> {
 
 	if (findings.length === 0) {
 		console.log(
-			"Config guard: no suppression comments, no environment-gated test skips, no host resource reads, no literal excluded column references, no new ignore entries, strict TypeScript flags intact, grit plugins registered, contract rules enabled.",
+			"Config guard: no suppression comments, no environment-gated test skips, no host resource reads, no literal excluded column references, no raw SQL template interpolation, no new ignore entries, strict TypeScript flags intact, grit plugins registered, contract rules enabled.",
 		);
 		return;
 	}

@@ -125,6 +125,36 @@ describe("plugin storage", () => {
 	});
 });
 
+describe("plugin storage key cap", () => {
+	test("refuses a new key at the SDK key limit while overwrites and deletes still work", async () => {
+		const client = db.client();
+		const pluginId = "org.reelvault.key-cap";
+		for (let start = 0; start < PLUGIN_MAX_STORAGE_KEYS; start += 500) {
+			const count = Math.min(500, PLUGIN_MAX_STORAGE_KEYS - start);
+			await client.insert(schema.pluginStorage).values(
+				Array.from({ length: count }, (_, index) => ({
+					pluginId,
+					key: `key-${start + index}`,
+					value: "1",
+				})),
+			);
+		}
+
+		await expect(pluginStorageService.set(pluginId, "new-key", 2)).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.storage_quota_exceeded",
+			params: { maxKeys: PLUGIN_MAX_STORAGE_KEYS },
+		});
+		await pluginStorageService.set(pluginId, "key-0", 2);
+		await pluginStorageService.update(pluginId, "key-0", () => 3);
+		expect(await pluginStorageService.get(pluginId, "key-0")).toBe(3);
+		expect(await pluginStorageService.get(pluginId, "new-key")).toBeUndefined();
+
+		await pluginStorageService.delete(pluginId, "key-0");
+		await pluginStorageService.set(pluginId, "new-key", 2);
+		expect(await pluginStorageService.get(pluginId, "new-key")).toBe(2);
+	});
+});
 describe("plugin storage quota verdicts", () => {
 	test("refuses the second consecutive write when the first write's bytes fill the quota", async () => {
 		await pluginStorageService.set("org.reelvault.quota-cache", "first", "12345", 10);

@@ -114,6 +114,21 @@ describe("assertFreeSpaceFor", () => {
 		// 1024 blocks of 1024 bytes free against a 200-byte archive: the headroom needs 1000.
 		await expect(assertFreeSpaceFor(state, 200, () => Promise.resolve({ bsize: 1024, bavail: 1024 }))).resolves.toBeUndefined();
 	});
+
+	test("counts the existing .previous tree in the required bytes", async () => {
+		const root = createRoot();
+		mkdirSync(join(root, ".previous", "server"), { recursive: true });
+		writeFileSync(join(root, ".previous", "server", "payload"), new Uint8Array(100));
+		const state = installState(root);
+
+		// 5 * 10 archive bytes + 100 bytes of existing .previous = 150; 120 is not enough, 150 is.
+		await expect(assertFreeSpaceFor(state, 10, () => Promise.resolve({ bsize: 1, bavail: 120 }))).rejects.toMatchObject({
+			category: "validation",
+			code: "update.insufficient_disk_space",
+			params: { requiredBytes: 150, freeBytes: 120 },
+		});
+		await expect(assertFreeSpaceFor(state, 10, () => Promise.resolve({ bsize: 1, bavail: 150 }))).resolves.toBeUndefined();
+	});
 });
 
 /** The refusal code of the rollback preconditions, or null when a rollback may start. */

@@ -20,6 +20,7 @@ import { type SubtitleContent, subtitleContentResolver } from "@/modules/subtitl
 import { decodeSubtitleBytes } from "@/modules/subtitles/content/subtitle-encoding.utils";
 import { subtitleExtractorService } from "@/modules/subtitles/extract/subtitle-extractor.service";
 import { subtitleFileCleaner } from "@/modules/subtitles/files/subtitle-file.cleaner";
+import { assertValidSubtitleSourcePath } from "@/modules/subtitles/files/subtitle-source-path.validator";
 import { detectUploadedSubtitleFormat } from "@/modules/subtitles/files/subtitle-upload.utils";
 import { subtitleInfoCache } from "@/modules/subtitles/info/subtitle-info.cache";
 import { subtitleProviderService } from "@/plugins/capabilities/subtitle-provider.service";
@@ -141,6 +142,7 @@ export class SubtitlesService {
 	async create(body: CreateSubtitleRequest): Promise<Subtitle> {
 		return await runSafely(this, "create", async () => {
 			const type = resolveSubtitleType(body);
+			if (body.sourcePath !== undefined) await assertValidSubtitleSourcePath(body.mediaFileId, body.sourcePath);
 			const created = await this.loadSubtitle(body.mediaFileId, () => subtitlesRepository.createAndRead(body, type));
 			invalidateResponseBodies();
 
@@ -223,8 +225,10 @@ export class SubtitlesService {
 
 	async update(id: string, body: UpdateSubtitleRequest): Promise<Subtitle> {
 		return await runSafely(this, "update", async () => {
-			// awaits: sequential — waits for the in-flight extraction before the row is changed
 			const previous = await findSubtitle(id);
+			if (previous && body.sourcePath !== undefined) {
+				await assertValidSubtitleSourcePath(body.mediaFileId ?? previous.mediaFileId, body.sourcePath);
+			}
 			// An in-flight extraction read the old row; let it settle before the VTT
 			// is dropped, or it can rename the old cues back after the delete.
 			await subtitleExtractorService.waitForInFlight(id);

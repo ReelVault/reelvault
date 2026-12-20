@@ -175,8 +175,9 @@ jobs:
       # On a pull request the diff selects the tests: bun follows each test file's imports and
       # runs only the tests that reach a file changed since main. These inputs are invisible to
       # that import graph, so a change to any of them reruns everything: the lockfile, bunfig,
-      # tsconfig, package.json, patches, the test preload and the CI workflow itself. The merge
-      # queue and main always run the full suite, so selection only narrows PR feedback.
+      # tsconfig, package.json, patches, migrations, the OpenAPI snapshot, the composition root,
+      # the test preload and the CI workflow itself. The merge queue and main always run the full
+      # suite, so selection only narrows PR feedback.
       - name: Resolve the changed base
         id: changed
         if: github.event_name == 'pull_request'
@@ -185,7 +186,7 @@ jobs:
           git fetch --depth=1 origin main
           base=$(git rev-parse FETCH_HEAD)
           changed=$(git diff --name-only "$base" HEAD)
-          if printf '%s\n' "$changed" | grep -Eq '^(bun\.lock|bunfig\.toml|tsconfig\.json|package\.json|patches/|tests/test\.preload\.ts|\.github/)'; then
+          if printf '%s\n' "$changed" | grep -Eq '^(bun\.lock|bunfig\.toml|tsconfig\.json|package\.json|patches/|src/integrations/drizzle-orm/migrations/|tests/api/openapi-spec\.json|src/index\.ts|tests/test\.preload\.ts|\.github/)'; then
             echo "A shared input changed, so every test runs." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
@@ -200,6 +201,7 @@ jobs:
       # PRs restore the latest timings main saved; main restores its own previous run and
       # rewrites them below.
       - name: Restore test timings
+        id: timings
         uses: actions/cache/restore@v6
         with:
           path: test-timings.json
@@ -211,6 +213,9 @@ jobs:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}
           CHANGED_BASE: ${{ steps.changed.outputs.base }}
+          # A cold timings cache seeds every file with the same weight; the 40 s budget only
+          # means something once a restored baseline balanced the shards.
+          TIMINGS_RESTORED: ${{ steps.timings.outputs.cache-matched-key != '' }}
           # Coverage is on for full runs, and on a pull request only with the
           # `coverage` label: instrumentation roughly doubles test time, and a
           # shared-input PR runs the whole suite against the same 40s shard budget.
@@ -225,7 +230,7 @@ jobs:
           selected=()
           coverage=()
           if [ -n "${CHANGED_BASE:-}" ]; then
-            selected=(--changed="$CHANGED_BASE" --pass-with-no-tests)
+            selected=(--changed="$CHANGED_BASE")
           fi
           if [ "$COVERAGE" = "true" ]; then
             coverage=(--coverage --coverage-reporter=lcov --coverage-dir="coverage/shard-$SHARD")
@@ -247,9 +252,13 @@ jobs:
           # 40s, not 30: the shard plan targets ~37s each (966s of runner file time over 16
           # shards and 4 workers per shard), so a 30s bound would fail on runner noise, not on a
           # regression. 30s needs 20+ shards (over the 20-job concurrency cap) or 16-core runners.
-          if [ "$elapsed" -gt 40 ]; then
+          # A cold cache has no baseline weights, so it is only reported, never failed here.
+          if [ "$elapsed" -gt 40 ] && [ "$TIMINGS_RESTORED" = "true" ]; then
             echo "::error::This test shard took ${elapsed}s, over the 40s budget. Split the slowest file or buy cores."
             exit 1
+          fi
+          if [ "$elapsed" -gt 40 ]; then
+            echo "::warning::This test shard took ${elapsed}s on a cold timings cache; the next run gets a balanced baseline."
           fi
 
       # A selected PR run covers only the diff, so the whole-project floor is measured on the

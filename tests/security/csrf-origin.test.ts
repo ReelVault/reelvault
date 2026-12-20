@@ -32,7 +32,7 @@ test.each(ORIGIN_GUARDED_ROUTES)("POST $path refuses a foreign Origin before aut
 
 test("the setup admin route carries the auth origin guard hook", () => {
 	const routes = (apiRouter as unknown as { routes: Array<{ method: string; path: string; hooks?: Record<string, unknown> }> }).routes;
-	const route = routes.find((candidate) => candidate.method === "POST" && candidate.path === "/v1/setup/");
+	const route = routes.find((candidate) => candidate.method === "POST" && candidate.path === "/v1/setup");
 	const hookGroups = Object.values(route?.hooks ?? {});
 	const hooks = hookGroups.flatMap((group) => (Array.isArray(group) ? group : []));
 

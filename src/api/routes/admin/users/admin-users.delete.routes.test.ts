@@ -78,8 +78,13 @@ test("deleting an account removes its sessions, devices and profiles and announc
 	await insertPushDevices(db.client(), pushDeviceSeed("victim-device", "victim", "ExponentPushToken[victim]"));
 	const deletedEvents: string[] = [];
 	eventUnsubscribers.push(
-		pluginEventBus.on("delete-test-plugin", "user.deleted", (payload) => {
-			deletedEvents.push(payload.userId);
+		pluginEventBus.on("delete-test-plugin", "profile.deleted", async (payload) => {
+			await Promise.resolve();
+			deletedEvents.push(`profile:${payload.profileId}`);
+		}),
+		pluginEventBus.on("delete-test-plugin", "user.deleted", async (payload) => {
+			await Promise.resolve();
+			deletedEvents.push(`user:${payload.userId}`);
 		}),
 	);
 	stubs.push(
@@ -94,8 +99,7 @@ test("deleting an account removes its sessions, devices and profiles and announc
 	expect(await selectSessions(db.client())).toEqual([]);
 	expect(await selectPushDevices(db.client())).toEqual([]);
 	expect(await selectProfiles(db.client())).toEqual([]);
-	await waitFor(() => deletedEvents.length > 0);
-	expect(deletedEvents).toEqual(["victim"]);
+	expect(deletedEvents).toEqual(["profile:victim-profile", "user:victim"]);
 	await waitFor(async () =>
 		(await selectAdminAuditLogs(db.client())).some((entry) => entry.action === "delete" && entry.resourceType === "user"),
 	);

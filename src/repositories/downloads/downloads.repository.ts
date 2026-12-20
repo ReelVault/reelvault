@@ -601,13 +601,11 @@ export const downloadsPreMigrationRepair: PreMigrationRepair = {
 		return Boolean(hasDownloads && !hasDownloadsIndex);
 	},
 	run: (db: Database): void => {
-		const earlierActive =
-			"earlier.status IN ('pending', 'processing') AND (earlier.created_at < downloads.created_at OR (earlier.created_at = downloads.created_at AND earlier.id < downloads.id))";
 		db.run(
-			`UPDATE downloads SET status = 'cancelled' WHERE status IN ('pending', 'processing') AND EXISTS (SELECT 1 FROM downloads AS earlier WHERE earlier.profile_id = downloads.profile_id AND earlier.media_file_id = downloads.media_file_id AND ${earlierActive})`,
+			"UPDATE downloads SET status = 'cancelled' WHERE status IN ('pending', 'processing') AND EXISTS (SELECT 1 FROM downloads AS earlier WHERE earlier.profile_id = downloads.profile_id AND earlier.media_file_id = downloads.media_file_id AND earlier.status IN ('pending', 'processing') AND (earlier.created_at < downloads.created_at OR (earlier.created_at = downloads.created_at AND earlier.id < downloads.id)))",
 		);
 		db.run(
-			`UPDATE downloads SET status = 'cancelled' WHERE status IN ('pending', 'processing') AND EXISTS (SELECT 1 FROM downloads AS earlier WHERE earlier.media_file_id = downloads.media_file_id AND earlier.quality = downloads.quality AND ${earlierActive})`,
+			"UPDATE downloads SET status = 'cancelled' WHERE status IN ('pending', 'processing') AND EXISTS (SELECT 1 FROM downloads AS earlier WHERE earlier.media_file_id = downloads.media_file_id AND earlier.quality = downloads.quality AND earlier.status IN ('pending', 'processing') AND (earlier.created_at < downloads.created_at OR (earlier.created_at = downloads.created_at AND earlier.id < downloads.id)))",
 		);
 	},
 };

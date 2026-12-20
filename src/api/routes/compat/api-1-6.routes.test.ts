@@ -1450,7 +1450,7 @@ test("the 1.6 refresh-images route refuses a read-only API key before the refres
 	expect(response.status).toBe(403);
 	expect(response.headers.get("deprecation")).toBeNull();
 	expect(await response.json()).toEqual({
-		type: "about:blank",
+		type: "https://reelvault.org/problems/api_key.read_only",
 		title: "Forbidden",
 		status: 403,
 		detail: "You do not have permission to perform this request.",

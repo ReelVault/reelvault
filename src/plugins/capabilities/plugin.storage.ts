@@ -15,6 +15,16 @@ function utf8ByteLength(value: string): number {
 	return Buffer.byteLength(value, "utf8");
 }
 
+/** The SDK key cap is enforced on a new key, not on overwriting, updating or deleting an existing one. */
+async function assertCanAddStorageKey(pluginId: string): Promise<void> {
+	if ((await pluginStorageData.countByPlugin(pluginId)) < PLUGIN_MAX_STORAGE_KEYS) return;
+
+	throw new DomainError("validation", `Plugin storage must not exceed ${PLUGIN_MAX_STORAGE_KEYS} keys`, {
+		code: "plugin.storage_quota_exceeded",
+		params: { maxKeys: PLUGIN_MAX_STORAGE_KEYS },
+	});
+}
+
 class PluginStorageService {
 	readonly serviceName = "PluginStorageService";
 	readonly logger = createLogger("PluginStorageService");
@@ -123,6 +133,12 @@ class PluginStorageService {
 		hasCurrentValue: boolean;
 	}): Promise<void> {
 		await withPluginStorageQuota(input.pluginId, async () => {
+			let currentValue = input.currentValue;
+			if (!input.hasCurrentValue) {
+				currentValue = await pluginStorageData.findValue(input.pluginId, input.key);
+			}
+			if (currentValue === undefined) await assertCanAddStorageKey(input.pluginId);
+
 			if (input.maxBytes === undefined) {
 				await pluginStorageData.set(input.pluginId, input.key, input.serialized);
 				invalidatePluginStorageBytes(input.pluginId);
@@ -130,10 +146,6 @@ class PluginStorageService {
 				return;
 			}
 
-			let currentValue = input.currentValue;
-			if (!input.hasCurrentValue) {
-				currentValue = await pluginStorageData.findValue(input.pluginId, input.key);
-			}
 			const replacingBytes = currentValue === undefined ? 0 : utf8ByteLength(currentValue);
 			const newBytes = utf8ByteLength(input.serialized);
 			// awaits: sequential — the quota verdict must pass before the upsert; the cached total is replaced only after it commits

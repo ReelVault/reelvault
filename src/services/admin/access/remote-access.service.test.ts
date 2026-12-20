@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { env } from "@/config/env.config";
-import { buildCaddyfile, buildEnvSnippet, buildNginxConfig } from "./remote-access.service";
+import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
+import { buildCaddyfile, buildEnvSnippet, buildNginxConfig, remoteAccessService } from "./remote-access.service";
 
 test("the nginx snippet forwards WebSocket upgrades and enables HSTS", () => {
 	const snippet = buildNginxConfig("https://tv.example.com");
@@ -59,5 +60,74 @@ test("the env snippet keeps comments out of values and never forces a bind host"
 	for (const line of lines) {
 		if (line.trimStart().startsWith("#")) continue;
 		expect(line).not.toContain("#");
+	}
+});
+
+test("diagnostics parse the URL scheme and probe the health endpoint under the public path", async () => {
+	const previousUrl = env.APP_PUBLIC_URL;
+	const previousTrusted = env.APP_TRUSTED_PROXY_COUNT;
+	const urls: string[] = [];
+	env.APP_PUBLIC_URL = "HTTPS://TV.Example.com/reelvault/";
+	env.APP_TRUSTED_PROXY_COUNT = 1;
+	const fetchStub = stubMethod(globalThis, "fetch", (input: RequestInfo | URL) => {
+		if (typeof input === "string") urls.push(input);
+		else if (input instanceof URL) urls.push(input.href);
+		else urls.push(input.url);
+
+		return Promise.resolve(new Response("ok"));
+	});
+	try {
+		const diagnostics = await remoteAccessService.getDiagnostics();
+
+		expect(diagnostics.checks).toContainEqual({ id: "https", ok: true, code: "remote_access.https_enabled" });
+		expect(diagnostics.checks).toContainEqual({ id: "reachable", ok: true, code: "remote_access.reachable_ok" });
+		expect(urls).toEqual(["https://tv.example.com/reelvault/v1/health"]);
+	} finally {
+		env.APP_PUBLIC_URL = previousUrl;
+		env.APP_TRUSTED_PROXY_COUNT = previousTrusted;
+		fetchStub.restore();
+	}
+});
+
+test("diagnostics report a certificate failure separately from an unreachable host", async () => {
+	const previousUrl = env.APP_PUBLIC_URL;
+	const previousTrusted = env.APP_TRUSTED_PROXY_COUNT;
+	env.APP_PUBLIC_URL = "https://tv.example.com";
+	env.APP_TRUSTED_PROXY_COUNT = 1;
+	const fetchStub = stubMethod(globalThis, "fetch", () => {
+		return Promise.reject(Object.assign(new Error("self-signed certificate"), { code: "DEPTH_ZERO_SELF_SIGNED_CERT" }));
+	});
+	try {
+		const diagnostics = await remoteAccessService.getDiagnostics();
+
+		expect(diagnostics.checks).toContainEqual(
+			expect.objectContaining({ id: "reachable", ok: false, code: "remote_access.reachable_failed", params: { reason: "tls" } }),
+		);
+	} finally {
+		env.APP_PUBLIC_URL = previousUrl;
+		env.APP_TRUSTED_PROXY_COUNT = previousTrusted;
+		fetchStub.restore();
+	}
+});
+
+test("diagnostics warn about a missing proxy count on a loopback bind in the Quick tier", async () => {
+	const previousUrl = env.APP_PUBLIC_URL;
+	const previousTrusted = env.APP_TRUSTED_PROXY_COUNT;
+	env.APP_PUBLIC_URL = undefined;
+	env.APP_TRUSTED_PROXY_COUNT = 0;
+	try {
+		const diagnostics = await remoteAccessService.getDiagnostics();
+
+		expect(diagnostics.checks).toContainEqual({
+			id: "deployment-tier",
+			ok: null,
+			code: "remote_access.deployment_tier",
+			params: { tier: "quick" },
+		});
+		expect(diagnostics.checks.map((check) => check.id)).toContain("trusted-proxy");
+		expect(diagnostics.checks).toContainEqual({ id: "trusted-proxy", ok: false, code: "remote_access.trusted_proxy_missing" });
+	} finally {
+		env.APP_PUBLIC_URL = previousUrl;
+		env.APP_TRUSTED_PROXY_COUNT = previousTrusted;
 	}
 });

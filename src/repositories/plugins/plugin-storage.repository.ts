@@ -22,6 +22,17 @@ export const pluginStorageRepository = {
 		return entry?.value;
 	},
 
+	/** Number of key-value entries one plugin holds, for the SDK storage key cap. */
+	async countByPlugin(pluginId: string): Promise<number> {
+		const [row] = await databaseFactory
+			.getClient()
+			.select({ count: sql<number>`count(*)`.mapWith(Number) })
+			.from(pluginStorageRepository.table)
+			.where(eq(pluginStorageRepository.table.pluginId, pluginId));
+
+		return row?.count ?? 0;
+	},
+
 	/** UTF-8 bytes of every key-value entry of one plugin, for its manifest storage quota. */
 	async sumValueBytesByPlugin(pluginId: string, tx?: DatabaseTransaction): Promise<number> {
 		const [row] = await databaseFactory

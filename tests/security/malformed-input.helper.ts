@@ -79,6 +79,26 @@ export const MALFORMED_SCHEMA_BODIES: Array<{ name: string; rawBody: string }> =
 
 export const MALFORMED_BODIES = [...MALFORMED_PARSER_BODIES, ...MALFORMED_SCHEMA_BODIES];
 
+/** Multipart bodies that never form a valid file upload. */
+export const MALFORMED_MULTIPART_BODIES: Array<{ name: string; rawBody: string; headers: Record<string, string> }> = [
+	{
+		name: "missing boundary",
+		rawBody: "not multipart at all",
+		headers: { "content-type": "multipart/form-data" },
+	},
+	{
+		name: "truncated part",
+		rawBody:
+			'--boundary\r\nContent-Disposition: form-data; name="file"; filename="x.bin"\r\nContent-Type: application/octet-stream\r\n\r\nabc',
+		headers: { "content-type": "multipart/form-data; boundary=boundary" },
+	},
+	{
+		name: "broken headers",
+		rawBody: "--b\r\nnot-a-header\r\n\r\nvalue\r\n--b--\r\n",
+		headers: { "content-type": "multipart/form-data; boundary=b" },
+	},
+];
+
 /** SQL metacharacters in the places a request reaches SQL: values, sort/filter keys, cursors, fields. */
 export const SQL_QUERY_STRINGS = [
 	"?q=' OR 1=1 --",
@@ -126,23 +146,38 @@ export function bodyRoutes(): RouteEntry[] {
  * refused in any documented way, but it must never crash the handler and an anonymous caller
  * must never succeed. Error responses must use the JSON error envelope.
  */
-export async function sweepAnonymous(bodies: ReadonlyArray<{ name: string; rawBody: string }>): Promise<string[]> {
+function anonymousBodyFinding(
+	route: RouteEntry,
+	malformed: { name: string; rawBody: string },
+	response: Response,
+	text: string,
+): string | undefined {
+	const label = `${route.method} ${route.template} [${malformed.name}] anonymous`;
+	if (ANONYMOUS_BY_DESIGN.has(`${route.method} ${route.template}`)) {
+		return response.status >= 500 ? `${label} -> ${response.status}` : undefined;
+	}
+	if (!ANONYMOUS_REFUSALS.has(response.status)) return `${label} -> ${response.status} ${text.slice(0, 140)}`;
+	if (!isJsonError(response, text) && response.status !== 405) return `${label} error without JSON envelope -> ${response.status}`;
+
+	return undefined;
+}
+
+export async function sweepAnonymous(
+	bodies: ReadonlyArray<{ name: string; rawBody: string; headers?: Record<string, string> | undefined }>,
+): Promise<string[]> {
 	const findings: string[] = [];
 	for (const route of bodyRoutes()) {
 		for (const malformed of bodies) {
-			const response = await sweep(5000, route.method, route.path, { rawBody: malformed.rawBody });
+			const response = await sweep(5000, route.method, route.path, {
+				rawBody: malformed.rawBody,
+				...(malformed.headers ? { headers: malformed.headers } : {}),
+			});
 			if (response === "timeout") {
 				findings.push(`${route.method} ${route.template} [${malformed.name}] anonymous: timed out`);
 				continue;
 			}
-			const text = await response.text();
-			if (ANONYMOUS_BY_DESIGN.has(`${route.method} ${route.template}`)) {
-				if (response.status >= 500) findings.push(`${route.method} ${route.template} [${malformed.name}] anonymous -> ${response.status}`);
-			} else if (!ANONYMOUS_REFUSALS.has(response.status)) {
-				findings.push(`${route.method} ${route.template} [${malformed.name}] anonymous -> ${response.status} ${text.slice(0, 140)}`);
-			} else if (!isJsonError(response, text) && response.status !== 405) {
-				findings.push(`${route.method} ${route.template} [${malformed.name}] anonymous error without JSON envelope -> ${response.status}`);
-			}
+			const finding = anonymousBodyFinding(route, malformed, response, await response.text());
+			if (finding) findings.push(finding);
 		}
 	}
 

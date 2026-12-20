@@ -22,9 +22,9 @@ const LOCAL_NAME_SUFFIXES: readonly string[] = [".local", ".lan", ".home", ".hom
 
 const PROXY_TIER_CHECK_IDS: readonly string[] = ["public-url", "https", "bind-host", "trusted-proxy", "reachable"];
 
-/** The checks each tier shows. Quick needs only the bind address: a public URL, HTTPS and a proxy do not apply to it. */
+/** The checks each tier shows. Quick omits public URL/HTTPS/reachability, but still warns when a loopback bind sits behind an undeclared proxy. */
 const TIER_CHECK_IDS: Readonly<Record<DeploymentTier, readonly string[]>> = {
-	quick: ["bind-host"],
+	quick: ["bind-host", "trusted-proxy"],
 	home_https: PROXY_TIER_CHECK_IDS,
 	remote: PROXY_TIER_CHECK_IDS,
 };

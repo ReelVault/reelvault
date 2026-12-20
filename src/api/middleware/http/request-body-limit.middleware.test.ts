@@ -8,9 +8,10 @@ import { requestBodyLimitFor, requestBodyLimitMiddleware } from "./request-body-
 const DEFAULT_BODY_LIMIT_BYTES = 2 * 1024 * 1024;
 const UPLOAD_BODY_LIMIT_BYTES = 50 * 1024 * 1024;
 const BACKUP_UPLOAD_LIMIT_BYTES = 2 * 1024 * 1024 * 1024;
+const METADATA_IMAGE_UPLOAD_LIMIT_BYTES = 20 * 1024 * 1024;
 
 afterEach(() => {
-	systemSettingsStore.deleteRuntimeValues(["system.database.backupUploadMaxBytes"]);
+	systemSettingsStore.deleteRuntimeValues(["system.database.backupUploadMaxBytes", "images.maxUploadBytes"]);
 });
 
 function createHarness() {
@@ -136,7 +137,9 @@ test("a body-bearing request with a non-numeric Content-Length is refused before
 
 test("the path policy uses exact routes, not substrings", () => {
 	expect(requestBodyLimitFor("POST", "/v1/admin/plugins/uploads/validate")).toBe(UPLOAD_BODY_LIMIT_BYTES + MULTIPART_FORM_OVERHEAD_BYTES);
-	expect(requestBodyLimitFor("POST", "/v1/metadata/m1/images/upload")).toBe(UPLOAD_BODY_LIMIT_BYTES + MULTIPART_FORM_OVERHEAD_BYTES);
+	expect(requestBodyLimitFor("POST", "/v1/metadata/m1/images/upload")).toBe(
+		METADATA_IMAGE_UPLOAD_LIMIT_BYTES + MULTIPART_FORM_OVERHEAD_BYTES,
+	);
 	expect(requestBodyLimitFor("POST", "/v1/subtitles/upload")).toBe(1024 * 1024 + MULTIPART_FORM_OVERHEAD_BYTES);
 	expect(requestBodyLimitFor("POST", "/v1/auth/login")).toBe(DEFAULT_BODY_LIMIT_BYTES);
 	expect(requestBodyLimitFor("POST", "/v1/admin/plugins/uploads/validate/extra")).toBe(DEFAULT_BODY_LIMIT_BYTES);
@@ -220,6 +223,15 @@ test("a chunked body is refused on every route with the envelope, so the Bun bac
 	expect(await upload.json()).toMatchObject({ code: "validation.payload_length_required" });
 	expect(harness.loginCalls()).toBe(0);
 	expect(harness.uploadCalls()).toBe(0);
+});
+
+test("the legacy artwork upload is capped by the image upload setting plus framing", () => {
+	expect(requestBodyLimitFor("POST", "/v1/metadata/m1/images/upload")).toBe(
+		METADATA_IMAGE_UPLOAD_LIMIT_BYTES + MULTIPART_FORM_OVERHEAD_BYTES,
+	);
+
+	systemSettingsStore.setRuntimeValue("images.maxUploadBytes", 5 * 1024 * 1024);
+	expect(requestBodyLimitFor("POST", "/v1/metadata/m1/images/upload")).toBe(5 * 1024 * 1024 + MULTIPART_FORM_OVERHEAD_BYTES);
 });
 
 test("a backup upload admits the configurable backup ceiling plus multipart framing instead of the 50 MiB transport cap", () => {

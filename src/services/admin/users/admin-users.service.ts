@@ -398,7 +398,9 @@ class AdminUsersService {
 			// The account is gone: run the maintenance sweeps that would otherwise clean its
 			// files on their daily or TTL pass, while the deleted profile ids are still known.
 			await cleanupDeletedAccountFiles(profiles.map((profile) => profile.avatarUrl));
-			pluginEventBus.publish("user.deleted", { userId });
+			// Every cascade profile is announced before the account deletion event.
+			for (const profile of profiles) await pluginEventBus.emit("profile.deleted", { profileId: profile.id, userId });
+			await pluginEventBus.emit("user.deleted", { userId });
 			recordAuditSafe(
 				{
 					action: "delete",

@@ -727,7 +727,7 @@ test("POST /v1/me/downloads/:jobId/cancel answers 409 in the problem envelope fo
 	expect(response.status).toBe(409);
 	expect(response.headers.get("content-type")).toStartWith("application/problem+json");
 	expect(body).toMatchObject({
-		type: "about:blank",
+		type: "https://reelvault.org/problems/completed_download_cancel",
 		title: "Conflict",
 		status: 409,
 		detail: "The request conflicts with the current state of the resource.",

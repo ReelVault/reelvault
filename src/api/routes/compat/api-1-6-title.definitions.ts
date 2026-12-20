@@ -1,6 +1,7 @@
 import { peekAllowsAdminAccess } from "@/api/middleware/auth/auth.middleware";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { isRecord } from "@/utils/types/type.utils";
 import {
 	arrayOfDataReply,
@@ -204,7 +205,15 @@ async function bulkRefreshImagesLegacy(request: Request, parts: RequestParts, di
  * the path, so this rebuilds the form without `type` and dispatches to the PUT route.
  */
 async function metadataImageUploadLegacy(request: Request, parts: RequestParts, dispatch: Dispatch): Promise<Response> {
-	const form = await request.formData();
+	let form: FormData;
+	try {
+		form = await request.formData();
+	} catch (error) {
+		throw new DomainError("validation", "Legacy artwork upload must be a multipart form", {
+			cause: error,
+			code: "validation.invalid_request",
+		});
+	}
 	const type = form.get("type");
 	const file = form.get("file");
 	const body = new FormData();

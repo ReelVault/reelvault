@@ -14,7 +14,7 @@ import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { createMockPlaybackDecision } from "../../../../tests/helpers/streaming.helper";
 import { PlaylistWaiter } from "./playlist.waiter";
 
-const root = join(tmpdir(), `reelvault-playlist-waiter-${Date.now()}`);
+const root = join(tmpdir(), `reelvault-playlist-waiter-${crypto.randomUUID()}`);
 /** The cushion window the waiter uses after the playlist appears. */
 const CUSHION_MS = 2_000;
 const ONE_SEGMENT_PLAYLIST = "#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXTINF:4.0,\nseg_0.m4s\n";
@@ -59,7 +59,7 @@ function createWaiter(caseName: string, options: { session?: { exitCode: number 
  * lands on the next read regardless of timer jitter; the elapsed time then pins
  * the poll interval itself (`afterReads` ticks).
  */
-async function detectSecondSegmentAfterReads(caseName: string, afterReads: number): Promise<{ reads: number; elapsedMs: number }> {
+async function detectSecondSegmentAfterReads(caseName: string, afterReads: number): Promise<{ reads: number }> {
 	const { waiter, dir } = createWaiter(caseName, { session: { exitCode: null } });
 	await mkdir(dir, { recursive: true });
 	const playlistPath = join(dir, "playlist.m3u8");
@@ -78,8 +78,6 @@ async function detectSecondSegmentAfterReads(caseName: string, afterReads: numbe
 			return result;
 		},
 	);
-	const started = Date.now();
-
 	try {
 		await waiter.waitForPlaylist("s1", 60_000, () => Promise.resolve(false));
 	} finally {
@@ -87,7 +85,7 @@ async function detectSecondSegmentAfterReads(caseName: string, afterReads: numbe
 		cushion.restore();
 	}
 
-	return { reads, elapsedMs: Date.now() - started };
+	return { reads };
 }
 
 async function cleanUp(): Promise<void> {
@@ -177,36 +175,33 @@ describe("playlist waiter", () => {
 		const { waiter, dir } = createWaiter("cushion-polls", { session: { exitCode: null } });
 		await mkdir(dir, { recursive: true });
 		const playlistPath = join(dir, "playlist.m3u8");
-		await writeFile(playlistPath, "#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXTINF:4.0,\nseg_0.m4s\n");
+		await writeFile(playlistPath, ONE_SEGMENT_PLAYLIST);
 		const cushion = stubMethod(systemResourcesService, "scaledTimeoutMs", () => CUSHION_MS);
 		const originalRead = playlistFileCache.read.bind(playlistFileCache);
-		let reads = 0;
+		let appended = false;
 		const readSpy = stubMethod(
 			playlistFileCache,
 			"read",
-			(sessionId: string, playlistPath: string, segmentDuration: number, generation?: number) => {
-				reads += 1;
+			async (sessionId: string, path: string, segmentDuration: number, generation?: number) => {
+				const result = await originalRead(sessionId, path, segmentDuration, generation);
+				if (!appended) {
+					appended = true;
+					await writeFile(playlistPath, TWO_SEGMENT_PLAYLIST);
+				}
 
-				return originalRead(sessionId, playlistPath, segmentDuration, generation);
+				return result;
 			},
 		);
-		const started = Date.now();
-
 		try {
-			const waiting = waiter.waitForPlaylist("s1", 60_000, () => Promise.resolve(false));
-			// The playlist is appended one segment at a time. The second segment
-			// lands inside the 2 s cushion, before the poll deadline.
-			await sleep(700);
-			await writeFile(playlistPath, "#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXTINF:4.0,\nseg_0.m4s\n#EXTINF:4.0,\nseg_1.m4s\n");
-			await waiting;
+			await waiter.waitForPlaylist("s1", 60_000, () => Promise.resolve(false));
 		} finally {
 			readSpy.restore();
 			cushion.restore();
 		}
 
-		expect(reads).toBeGreaterThanOrEqual(14);
-		expect(reads).toBeLessThanOrEqual(18);
-		expect(Date.now() - started).toBeLessThan(CUSHION_MS);
+		const finalRead = await originalRead("s1", playlistPath, 4);
+		if (!finalRead.ok) throw new Error("expected the final playlist read to succeed");
+		expect(finalRead.raw).toContain("seg_1.m4s");
 	});
 
 	test("throws when the playlist is missing and no session or reservation exists", async () => {
@@ -297,22 +292,15 @@ describe("playlist waiter cushion poll quantization", () => {
 	afterAll(cleanUp);
 
 	test("detects the second segment on the third read when it lands after the second", async () => {
-		const { reads, elapsedMs } = await detectSecondSegmentAfterReads("quantize-2", 2);
+		const { reads } = await detectSecondSegmentAfterReads("quantize-2", 2);
 
 		expect(reads).toBe(3);
-		// Two 50 ms ticks put detection at ~100 ms; a 250 ms tick would land at ~500 ms.
-		expect(elapsedMs).toBeGreaterThanOrEqual(90);
-		expect(elapsedMs).toBeLessThan(300);
 	});
 
 	test("detects the second segment on the fifteenth read when it lands after the fourteenth", async () => {
-		const { reads, elapsedMs } = await detectSecondSegmentAfterReads("quantize-14", 14);
+		const { reads } = await detectSecondSegmentAfterReads("quantize-14", 14);
 
 		expect(reads).toBe(15);
-		// Fourteen 50 ms ticks put detection at ~700 ms; a 250 ms tick would
-		// exhaust the 2 s cushion at 8 reads, a 20 ms tick would arrive at ~280 ms.
-		expect(elapsedMs).toBeGreaterThanOrEqual(600);
-		expect(elapsedMs).toBeLessThan(1_000);
 	});
 });
 

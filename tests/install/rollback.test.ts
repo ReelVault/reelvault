@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { copyFile, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { swapIntoPlace } from "@/services/updates/update-swap.utils";
 
 const SCRIPT = join(process.cwd(), "install", "rollback.sh");
 const roots: string[] = [];
@@ -167,4 +168,30 @@ test("lists at most the five newest backups and still succeeds", async () => {
 			.split("\n")
 			.filter((line) => line.includes("backup-")).length,
 	).toBe(5);
+});
+
+test("an update swap followed by the offline rollback restores the old server tree and names the linked backup", async () => {
+	const root = await archiveRoot();
+	const dataDir = join(root, "data");
+	const staged = await mkdtemp(join(tmpdir(), "reelvault-rollback-staged-"));
+	roots.push(staged);
+	await mkdir(join(root, "server"), { recursive: true });
+	await mkdir(join(root, "bun"), { recursive: true });
+	await writeFile(join(root, "server", "version.txt"), "old");
+	await writeFile(join(root, "bun", "bun"), "old-bun");
+	await mkdir(join(staged, "server"), { recursive: true });
+	await mkdir(join(staged, "bun"), { recursive: true });
+	await writeFile(join(staged, "server", "version.txt"), "new");
+	await writeFile(join(staged, "bun", "bun"), "new-bun");
+
+	swapIntoPlace(root, staged, "server", "1.0.0", { metadata: { backupFileName: "reelvault_backup_pre_update.sqlite" } });
+	expect(await Bun.file(join(root, "server", "version.txt")).text()).toBe("new");
+
+	const result = runRollback(root, dataDir);
+
+	expect(result.exitCode).toBe(0);
+	expect(await Bun.file(join(root, "server", "version.txt")).text()).toBe("old");
+	expect(await Bun.file(join(root, "bun", "bun")).text()).toBe("old-bun");
+	expect(result.stdout.toString()).toContain("reelvault_backup_pre_update.sqlite");
+	expect(await readdir(join(root, ".previous"))).toEqual([]);
 });

@@ -259,6 +259,82 @@ test("update that replaces the source deletes the previous external file", async
 	expect(await Bun.file(oldPath).exists()).toBeFalse();
 });
 
+test("create refuses a subtitle sourcePath outside the managed folder and video sidecar", async () => {
+	const mediaFileId = await seedMovie();
+	const outside = join(tmpdir(), `rv-subtitle-outside-${crypto.randomUUID()}.srt`);
+	await Bun.write(outside, "1\n00:00:01,000 --> 00:00:02,000\nOutside\n");
+	try {
+		await expect(subtitlesService.create({ mediaFileId, language: "pl", format: "srt", sourcePath: outside })).rejects.toMatchObject({
+			category: "validation",
+			code: "subtitle.source_invalid",
+		});
+	} finally {
+		await deleteFile(outside);
+	}
+});
+
+test("create accepts a text sidecar beside a library video and refuses one with the wrong extension or content", async () => {
+	const libraryRoot = await mkdtemp(join(tmpdir(), "rv-subtitle-source-"));
+	try {
+		const mediaPath = join(libraryRoot, "movie.mkv");
+		await Bun.write(mediaPath, "video");
+		const mediaFileId = await insertMovieMediaFile(db.client(), mediaPath, "sidecar-source-movie");
+		const [movie] = await db
+			.client()
+			.select({ libraryId: schema.mediaFiles.libraryId })
+			.from(schema.mediaFiles)
+			.where(eq(schema.mediaFiles.id, mediaFileId));
+		if (!movie) throw new Error("Expected a media file row");
+		await db
+			.client()
+			.insert(schema.libraryPaths)
+			.values({ libraryId: movie.libraryId, stableKey: `sidecar-source-root-${crypto.randomUUID()}`, path: libraryRoot });
+
+		const wrongExtension = join(libraryRoot, "movie.pl.txt");
+		await Bun.write(wrongExtension, "1\n00:00:01,000 --> 00:00:02,000\nHello\n");
+		await expect(subtitlesService.create({ mediaFileId, language: "pl", format: "srt", sourcePath: wrongExtension })).rejects.toMatchObject(
+			{ category: "validation", code: "subtitle.source_invalid" },
+		);
+
+		const wrongContent = join(libraryRoot, "movie.pl.srt");
+		await Bun.write(wrongContent, "<html><body>not a subtitle</body></html>");
+		await expect(subtitlesService.create({ mediaFileId, language: "pl", format: "srt", sourcePath: wrongContent })).rejects.toMatchObject({
+			category: "validation",
+			code: "subtitle.source_invalid",
+		});
+
+		await Bun.write(wrongContent, "1\n00:00:01,000 --> 00:00:02,000\nHello\n");
+		const created = await subtitlesService.create({ mediaFileId, language: "pl", format: "srt", sourcePath: wrongContent });
+
+		expect(created).toMatchObject({ mediaFileId, type: "external", language: "pl", format: "srt" });
+	} finally {
+		await rm(libraryRoot, { recursive: true, force: true });
+	}
+});
+
+test("update refuses a sourcePath outside managed storage and leaves the stored path unchanged", async () => {
+	const mediaFileId = await seedMovie();
+	await createDirectory(serverConfig.paths.subtitles);
+	const keptPath = join(serverConfig.paths.subtitles, "update-kept.vtt");
+	await Bun.write(keptPath, "WEBVTT\n");
+	await db
+		.client()
+		.insert(schema.subtitles)
+		.values({ id: "sub-1", mediaFileId, language: "pl", format: "vtt", type: "external", filePath: keptPath });
+	const outside = join(tmpdir(), `rv-subtitle-update-outside-${crypto.randomUUID()}.vtt`);
+	await Bun.write(outside, "WEBVTT\n");
+	try {
+		await expect(subtitlesService.update("sub-1", { sourcePath: outside })).rejects.toMatchObject({
+			category: "validation",
+			code: "subtitle.source_invalid",
+		});
+		const rows = await db.client().select({ filePath: schema.subtitles.filePath }).from(schema.subtitles);
+		expect(rows).toEqual([{ filePath: keptPath }]);
+	} finally {
+		await deleteFile(outside);
+	}
+});
+
 test("getContent resolves an embedded track through the info cache and extraction", async () => {
 	stubExtraction();
 	const mediaFileId = await seedMovie();

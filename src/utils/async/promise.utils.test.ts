@@ -138,7 +138,7 @@ describe("mapConcurrent first rejection", () => {
 
 describe("waitForFile", () => {
 	it("resolves immediately if file already exists", async () => {
-		const tempPath = join(tmpdir(), `reelvault-test-waitforfile-exists-${Date.now()}.txt`);
+		const tempPath = join(tmpdir(), `reelvault-test-waitforfile-exists-${crypto.randomUUID()}.txt`);
 		await write(tempPath, "hello");
 		try {
 			await expect(waitForFile(tempPath, 1000)).resolves.toBeUndefined();
@@ -152,7 +152,7 @@ describe("waitForFile", () => {
 	});
 
 	it("resolves when file is written asynchronously", async () => {
-		const tempPath = join(tmpdir(), `reelvault-test-waitforfile-async-${Date.now()}.txt`);
+		const tempPath = join(tmpdir(), `reelvault-test-waitforfile-async-${crypto.randomUUID()}.txt`);
 		try {
 			const waitPromise = waitForFile(tempPath, 2000, 50);
 			await Bun.sleep(50);
@@ -168,7 +168,7 @@ describe("waitForFile", () => {
 	});
 
 	it("rejects when file does not appear within timeout", async () => {
-		const nonExistentPath = join(tmpdir(), `reelvault-test-nonexistent-${Date.now()}.txt`);
+		const nonExistentPath = join(tmpdir(), `reelvault-test-nonexistent-${crypto.randomUUID()}.txt`);
 		await expect(waitForFile(nonExistentPath, 100, 20)).rejects.toMatchObject({
 			category: "timeout",
 			code: "file.wait_timeout",
@@ -182,13 +182,15 @@ describe("waitForFile abort support", () => {
 		const reason = new Error("Cancelled before the wait");
 		controller.abort(reason);
 
-		await expect(waitForFile(join(tmpdir(), `reelvault-test-aborted-${Date.now()}.txt`), 1000, 20, controller.signal)).rejects.toBe(reason);
+		await expect(
+			waitForFile(join(tmpdir(), `reelvault-test-aborted-${crypto.randomUUID()}.txt`), 1000, 20, controller.signal),
+		).rejects.toBe(reason);
 	});
 
 	it("rejects with the abort reason when the signal aborts mid-wait", async () => {
 		const controller = new AbortController();
 		const reason = new Error("Cancelled mid-wait");
-		const tempPath = join(tmpdir(), `reelvault-test-abort-midwait-${Date.now()}.txt`);
+		const tempPath = join(tmpdir(), `reelvault-test-abort-midwait-${crypto.randomUUID()}.txt`);
 
 		const waitPromise = waitForFile(tempPath, 10_000, 20, controller.signal);
 		await Bun.sleep(20);
@@ -199,7 +201,7 @@ describe("waitForFile abort support", () => {
 	});
 
 	it("resolves normally when no signal is aborted", async () => {
-		const tempPath = join(tmpdir(), `reelvault-test-abort-unaffected-${Date.now()}.txt`);
+		const tempPath = join(tmpdir(), `reelvault-test-abort-unaffected-${crypto.randomUUID()}.txt`);
 		try {
 			const waitPromise = waitForFile(tempPath, 2000, 20);
 			await Bun.sleep(20);

@@ -1,7 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { resolveBetterAuthBaseUrl, trustedOriginsFor } from "@/integrations/better-auth/better-auth.config";
+import {
+	betterAuthLogger,
+	readSessionLifetimeSeconds,
+	resolveBetterAuthBaseUrl,
+	trustedOriginsFor,
+} from "@/integrations/better-auth/better-auth.config";
 import { isOriginAllowed } from "@/utils/http/origin-trust.utils";
+import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 
 // The settings store is process-global: never leak a LAN setting into other tests.
 afterEach(() => systemSettingsStore.clearRuntimeValues());
@@ -198,5 +204,48 @@ describe("Better Auth base URL", () => {
 		expect(wildcard.baseUrl).toBe("http://localhost:3030");
 		expect(wildcard.warning).toContain("APP_PUBLIC_URL");
 		expect(unset).toEqual({ baseUrl: "http://localhost:3030", warning: undefined });
+	});
+});
+
+describe("Better Auth session lifetime fallback", () => {
+	test("reads a valid stored lifetime in days as seconds", () => {
+		expect(readSessionLifetimeSeconds(() => ({ value: "30" }))).toBe(2_592_000);
+	});
+
+	test("warns and uses the seven-day default when the stored lifetime is invalid", () => {
+		const warnings: unknown[][] = [];
+		const warn = stubMethod(betterAuthLogger, "warn", (...args: unknown[]) => {
+			warnings.push(args);
+		});
+		try {
+			expect(readSessionLifetimeSeconds(() => ({ value: "not-a-number" }))).toBe(604_800);
+		} finally {
+			warn.restore();
+		}
+
+		expect(warnings).toEqual([
+			["Stored auth.sessionLifetimeDays is invalid; using the default session lifetime", { value: "not-a-number" }],
+		]);
+	});
+
+	test("warns and uses the seven-day default when the settings table cannot be read at boot", () => {
+		const warnings: unknown[][] = [];
+		const warn = stubMethod(betterAuthLogger, "warn", (...args: unknown[]) => {
+			warnings.push(args);
+		});
+		const failure = new Error("database is locked");
+		try {
+			expect(
+				readSessionLifetimeSeconds(() => {
+					throw failure;
+				}),
+			).toBe(604_800);
+		} finally {
+			warn.restore();
+		}
+
+		expect(warnings).toEqual([
+			["Could not read auth.sessionLifetimeDays at boot; using the default session lifetime until restart", { error: failure }],
+		]);
 	});
 });

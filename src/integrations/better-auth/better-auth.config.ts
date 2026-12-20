@@ -18,7 +18,7 @@ import { getTrustedOriginPatterns, isRequestOriginAllowed } from "@/utils/http/o
 import { createLogger } from "@/utils/logging/logger.utils";
 import { isRecord } from "@/utils/types/type.utils";
 
-const logger = createLogger("BetterAuth");
+export const betterAuthLogger = createLogger("BetterAuth");
 
 interface BetterAuthBaseUrlInput {
 	appPublicUrl: string | undefined;
@@ -51,7 +51,7 @@ const resolvedBaseUrl = resolveBetterAuthBaseUrl({
 	appPort: env.APP_PORT,
 	appSecure: env.APP_SECURE,
 });
-if (resolvedBaseUrl.warning) logger.warn(resolvedBaseUrl.warning);
+if (resolvedBaseUrl.warning) betterAuthLogger.warn(resolvedBaseUrl.warning);
 const baseUrl = resolvedBaseUrl.baseUrl;
 
 /**
@@ -60,22 +60,26 @@ const baseUrl = resolvedBaseUrl.baseUrl;
  * settings service — so a direct table read with the shared default as fallback
  * is the only way to honor the panel value. Restart applies changes to NEW sessions.
  */
-function readSessionLifetimeSeconds(): number {
+function readStoredSessionLifetimeRow(): { value: string } | undefined {
+	return databaseFactory.db
+		.select({ value: schema.systemSettings.value })
+		.from(schema.systemSettings)
+		.where(eq(schema.systemSettings.key, "auth.sessionLifetimeDays"))
+		.get();
+}
+
+export function readSessionLifetimeSeconds(readRow: () => { value: string } | undefined = readStoredSessionLifetimeRow): number {
 	try {
-		const row = databaseFactory.db
-			.select({ value: schema.systemSettings.value })
-			.from(schema.systemSettings)
-			.where(eq(schema.systemSettings.key, "auth.sessionLifetimeDays"))
-			.get();
+		const row = readRow();
 		const days = row === undefined ? Number.NaN : Number(row.value);
 		if (Number.isFinite(days) && days >= 1) return sessionLifetimeSeconds(days);
 		if (row !== undefined) {
-			logger.warn("Stored auth.sessionLifetimeDays is invalid; using the default session lifetime", { value: row.value });
+			betterAuthLogger.warn("Stored auth.sessionLifetimeDays is invalid; using the default session lifetime", { value: row.value });
 		}
 
 		return AUTH_SESSION_LIFETIME_SECONDS;
 	} catch (error) {
-		logger.warn("Could not read auth.sessionLifetimeDays at boot; using the default session lifetime until restart", { error });
+		betterAuthLogger.warn("Could not read auth.sessionLifetimeDays at boot; using the default session lifetime until restart", { error });
 
 		return AUTH_SESSION_LIFETIME_SECONDS;
 	}

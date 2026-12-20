@@ -935,3 +935,164 @@ describe("plugin host capability lifetime", () => {
 		});
 	});
 });
+
+const CAPABILITY_BY_METHOD: Readonly<Record<string, PluginCapabilityName>> = {
+	"media.get": "mediaRead",
+	"media.getRevision": "mediaRead",
+	"media.listEpisodeFilesBySeason": "mediaRead",
+	"media.listAllMediaFiles": "mediaRead",
+	"media.registerAnalyzer": "mediaAnalyzer",
+	"mediaWrite.move": "mediaWrite",
+	"mediaWrite.rename": "mediaWrite",
+	"mediaWrite.delete": "mediaWrite",
+	"metadata.get": "metadataRead",
+	"metadata.list": "metadataRead",
+	"metadata.findByExternalId": "metadataRead",
+	"metadata.findManyByExternalIds": "metadataRead",
+	"metadataWrite.update": "metadataWrite",
+	"metadataWrite.setUserRating": "metadataWrite",
+	"metadataWrite.setTags": "metadataWrite",
+	"metadataWrite.setWatched": "metadataWrite",
+	"history.read": "historyRead",
+	"history.stats": "historyRead",
+	"artifacts.list": "artifactsRead",
+	"artifacts.write": "artifactsWrite",
+	"artifacts.deleteByKind": "artifactsWrite",
+	"ffmpeg.runAnalyse": "ffmpegRun",
+	"ffmpeg.extractFrame": "ffmpegRun",
+	"ffmpeg.extractSprite": "ffmpegRun",
+	"providers.register": "metadataProvider",
+	"providers.list": "providerAccess",
+	"providers.search": "providerAccess",
+	"providers.getDetails": "providerAccess",
+	"providers.getSeasonDetails": "providerAccess",
+	"providers.resolveDetails": "providerAccess",
+	"providers.discover": "providerAccess",
+	"providers.getGenres": "providerAccess",
+	"subtitles.register": "subtitleProvider",
+	"jobs.register": "jobs",
+	"jobs.enqueue": "jobs",
+	"jobs.enqueueMany": "jobs",
+	"tasks.register": "jobs",
+	"routes.register": "httpRoute",
+	"storage.get": "storage",
+	"storage.set": "storage",
+	"storage.update": "storage",
+	"storage.delete": "storage",
+	"storage.putBlob": "storage",
+	"storage.getBlob": "storage",
+	"storage.deleteBlob": "storage",
+	"storage.list": "storage",
+	"http.fetch": "httpFetch",
+	"markers.list": "markers",
+	"markers.set": "markers",
+	"markers.clear": "markers",
+	"events.on": "eventHandler",
+	"profilePolicies.defineRule": "profilePolicy",
+	"profilePolicies.getForProfile": "profilePolicy",
+	"hooks.beforeArtifactCreate": "eventHandler",
+	"hooks.beforeMediaRecognition": "eventHandler",
+	"hooks.beforeMetadataSave": "eventHandler",
+	"hooks.beforeUserRegister": "eventHandler",
+	"hooks.beforeUserLogin": "eventHandler",
+	"hooks.beforeUserDelete": "eventHandler",
+	"hooks.beforeUserCreate": "eventHandler",
+	"hooks.beforeProfileCreate": "eventHandler",
+	"hooks.beforeStreamInit": "eventHandler",
+	"hooks.beforeSeek": "eventHandler",
+	"hooks.beforeDownloadQueue": "eventHandler",
+	"hooks.beforeNotificationCreate": "eventHandler",
+	"hooks.beforeLibraryCreate": "eventHandler",
+	"hooks.beforeSettingsUpdate": "eventHandler",
+	"operations.before": "searchHooks",
+	"operations.after": "searchHooks",
+	"operations.around": "searchHooks",
+	"access.register": "accessPolicy",
+	"authProviders.register": "authProvider",
+	"playback.authorize": "playbackAuthorize",
+	"playback.terminate": "playbackAuthorize",
+	"notifications.create": "notification",
+	"notifications.createForAdmins": "notification",
+	"notificationChannels.register": "notificationChannel",
+	"realtime.broadcast": "eventHandler",
+	"realtime.sendToUser": "eventHandler",
+	"realtime.sendToProfile": "eventHandler",
+	"realtime.sendToSession": "eventHandler",
+	"realtime.rooms.open": "realtimeRooms",
+	"realtime.rooms.get": "realtimeRooms",
+	"realtime.rooms.list": "realtimeRooms",
+	"services.provide": "pluginService",
+	"services.get": "pluginService",
+	"services.require": "pluginService",
+	"services.list": "pluginService",
+};
+
+const SKIPPED_KEYS = new Set(["logger", "config", "capabilities", "apiVersion"]);
+
+function collectMethodPaths(value: unknown, prefix = "", paths: string[] = []): string[] {
+	if (typeof value !== "object" || value === null) return paths;
+	for (const key of Object.keys(value)) {
+		if (prefix === "" && SKIPPED_KEYS.has(key)) continue;
+		const child = Reflect.get(value, key) as unknown;
+		const path = prefix === "" ? key : `${prefix}.${key}`;
+		if (typeof child === "function") paths.push(path);
+		else if (typeof child === "object" && child !== null && !Array.isArray(child)) collectMethodPaths(child, path, paths);
+	}
+
+	return paths;
+}
+
+function callMethod(root: PluginHost, path: string): unknown {
+	const parts = path.split(".");
+	let target: unknown = root;
+	for (const part of parts.slice(0, -1)) target = Reflect.get(target as object, part);
+	const method = Reflect.get(target as object, parts.at(-1) ?? "") as (...args: unknown[]) => unknown;
+	const handler = () => undefined;
+	const args = path.startsWith("operations.") ? ["search.query", handler] : [handler, handler, handler];
+
+	return method.apply(target, args);
+}
+
+describe("host surface capability coverage", () => {
+	test("every host method is registered in the capability table", async () => {
+		const realScope = new PluginScope();
+		realScope.bindPluginId("org.reelvault.coverage");
+		realScope.setDeclaredCapabilities([]);
+		const coverageHost = createPluginHost("org.reelvault.coverage", pluginLogger, {}, realScope, {
+			apiVersion: 2,
+			capabilities: [...PLUGIN_CAPABILITIES],
+		});
+		try {
+			const discovered = collectMethodPaths(coverageHost).toSorted();
+			expect(discovered).toEqual(Object.keys(CAPABILITY_BY_METHOD).toSorted());
+		} finally {
+			await realScope.cleanup();
+		}
+	});
+
+	test.each(Object.entries(CAPABILITY_BY_METHOD))("%s is gated by %s when the plugin declares nothing", async (path, capability) => {
+		const realScope = new PluginScope();
+		realScope.bindPluginId("org.reelvault.coverage");
+		realScope.setDeclaredCapabilities([]);
+		const coverageHost = createPluginHost("org.reelvault.coverage", pluginLogger, {}, realScope, {
+			apiVersion: 2,
+			capabilities: [...PLUGIN_CAPABILITIES],
+		});
+		try {
+			let caught: unknown;
+			try {
+				await callMethod(coverageHost, path);
+			} catch (error) {
+				caught = error;
+			}
+
+			expect(caught).toMatchObject({
+				category: "validation",
+				code: "plugin.capability_undeclared",
+				params: { capability },
+			});
+		} finally {
+			await realScope.cleanup();
+		}
+	});
+});
