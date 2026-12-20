@@ -5,12 +5,15 @@ import type { schema } from "@/integrations/drizzle-orm/database.schema";
 export const IMAGE_WIRE_FIELDS =
 	"id,stableKey,localPath,contentType,width,height,fileSize,optimizationVersion,createdAt,updatedAt" as const;
 
+/** The placeholder a projected-away timestamp gets; built once, the value never changes. */
+const EPOCH_ISO = new Date(0).toISOString();
+
 /** A stored timestamp fills the SDK DTO as an ISO string; projected rows that dropped the column keep the epoch placeholder the field mask then drops. */
 export function toIsoTimestamp(value: unknown): string {
 	if (value instanceof Date) return value.toISOString();
 	if (typeof value === "string") return value;
 
-	return new Date(0).toISOString();
+	return EPOCH_ISO;
 }
 
 /** Serializes a full row's timestamps for the SDK DTO. */

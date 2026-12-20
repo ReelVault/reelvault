@@ -481,6 +481,10 @@
 
 ### Performance
 
+- **Row-count filter signatures are built in one loop** — **95 → 35 ns** per signature (−64%), with the same key order and the same dropped-key collisions.
+- **Page envelopes are built as one literal** — **27 → 9 ns** per list response, with byte-identical JSON and key order.
+- **`mapConcurrent` short-circuits a single item** — **252 → 106 ns** at n=1 (n≥2 unchanged), keeping the mapper's rejection identity and the abort reason.
+- **Epoch timestamps serialize from a constant** — **47 → 4 ns** on the placeholder branch, with the same ISO output for every input.
 - **Worker claim rotation builds no intermediate arrays** — the rotated candidate order is walked directly: **222 → 115 ns** per claim pass.
 - **Episode queues count completed episodes without a filtered copy** — **363 → 172 ns** per 100 episodes.
 - **Worker pool drains select their targets without materializing arrays** — **808 → 403 ns** per drain at 32 running workers.

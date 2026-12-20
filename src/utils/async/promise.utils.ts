@@ -115,6 +115,17 @@ export async function mapConcurrent<T, R>(
 	if (items.length === 0) return [];
 
 	const results = Array.from<R>({ length: items.length });
+
+	// A single item would pay for a worker closure and a Promise.all around one call.
+	if (items.length === 1) {
+		if (signal?.aborted) throw signal.reason ?? new Error("Operation aborted");
+
+		const item = items[0];
+		if (item !== undefined) results[0] = await mapper(item, 0);
+
+		return results;
+	}
+
 	let nextIndex = 0;
 	// Boxed so concurrent workers can mutate it without a plain let narrowing to false.
 	const failureState = { failed: false };

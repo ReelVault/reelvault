@@ -55,9 +55,9 @@ export function createPageResponse<T>({
 	data?: T[] | undefined;
 }): PageResponseWithHasMore<T> | PageMetaWithHasMore {
 	const totalPages = total > 0 ? Math.ceil(total / pagination.limit) : 0;
-	const meta = { page: pagination.page, limit: pagination.limit, total, totalPages };
+	const hasMore = pagination.page < totalPages;
 
-	if (data === undefined) return { ...meta, hasMore: pagination.page < totalPages };
+	if (data === undefined) return { page: pagination.page, limit: pagination.limit, total, totalPages, hasMore };
 
-	return { ...meta, data, hasMore: pagination.page < totalPages };
+	return { page: pagination.page, limit: pagination.limit, total, totalPages, data, hasMore };
 }

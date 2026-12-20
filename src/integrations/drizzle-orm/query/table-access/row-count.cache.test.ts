@@ -19,6 +19,19 @@ describe("filterSignature", () => {
 		expect(filterSignature(undefined, filterMap)).toEqual([]);
 		expect(filterSignature("nope", filterMap)).toEqual([]);
 	});
+
+	test("keeps the query-map key order and lets undeclared keys collide", () => {
+		// The signature is the COUNT cache key: two requests that differ only in
+		// pagination must share one count, and the pairs keep filterMap's order.
+		const first = filterSignature({ page: 3, genre: "Drama", title: "x" }, filterMap);
+		const second = filterSignature({ title: "x", page: 9, genre: "Drama" }, filterMap);
+
+		expect(first).toEqual([
+			["title", "x"],
+			["genre", "Drama"],
+		]);
+		expect(second).toEqual(first);
+	});
 });
 
 describe("cachedCount", () => {

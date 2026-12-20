@@ -33,6 +33,32 @@ describe("mapConcurrent", () => {
 		});
 	});
 
+	it("keeps the mapper's rejection for a single item", async () => {
+		const failure = new Error("single item failed");
+
+		await expect(mapConcurrent([7], 4, () => Promise.reject(failure))).rejects.toBe(failure);
+	});
+
+	it("refuses a single item on an aborted signal without calling the mapper", async () => {
+		const controller = new AbortController();
+		const reason = new Error("aborted before the single item");
+		controller.abort(reason);
+		let calls = 0;
+
+		await expect(
+			mapConcurrent(
+				[7],
+				4,
+				(value) => {
+					calls++;
+					return Promise.resolve(value);
+				},
+				controller.signal,
+			),
+		).rejects.toBe(reason);
+		expect(calls).toBe(0);
+	});
+
 	it("maps every item once, in order, at exactly the allowed concurrency", async () => {
 		await checkPropertyAsync(
 			custom((random) => ({

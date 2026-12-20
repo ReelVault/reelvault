@@ -61,9 +61,14 @@ function countCacheKey(tableName: string, filters: unknown): string {
 export function filterSignature(filters: unknown, filterMap: Record<string, unknown>): Array<[string, unknown]> {
 	if (!isRecord(filters)) return [];
 
-	return Object.keys(filterMap)
-		.map((key): [string, unknown] => [key, filters[key]])
-		.filter(([, value]) => isNotNullish(value));
+	// One pass: a map+filter pair built two throwaway arrays per COUNT key.
+	const signature: Array<[string, unknown]> = [];
+	for (const key of Object.keys(filterMap)) {
+		const value = filters[key];
+		if (isNotNullish(value)) signature.push([key, value]);
+	}
+
+	return signature;
 }
 
 /**

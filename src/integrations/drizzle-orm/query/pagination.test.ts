@@ -110,4 +110,14 @@ describe("createPageResponse", () => {
 			hasMore: false,
 		});
 	});
+
+	test("keeps the wire key order of both page shapes", () => {
+		// The page object is serialized as-is: meta keys first, then data, then hasMore.
+		expect(JSON.stringify(createPageResponse({ total: 101, pagination: { page: 1, limit: 50, offset: 0 }, data: ["a"] }))).toBe(
+			'{"page":1,"limit":50,"total":101,"totalPages":3,"data":["a"],"hasMore":true}',
+		);
+		expect(JSON.stringify(createPageResponse({ total: 0, pagination: { page: 1, limit: 20, offset: 0 } }))).toBe(
+			'{"page":1,"limit":20,"total":0,"totalPages":0,"hasMore":false}',
+		);
+	});
 });

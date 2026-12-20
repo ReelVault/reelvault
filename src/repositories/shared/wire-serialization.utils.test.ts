@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { serializeFullRowDates, serializeRowDates, toIsoTimestamp, toWireImage } from "./wire-serialization.utils";
 
 describe("toIsoTimestamp", () => {
@@ -12,6 +12,21 @@ describe("toIsoTimestamp", () => {
 
 	test("fills a projected-away timestamp with the epoch placeholder", () => {
 		expect(toIsoTimestamp(undefined)).toBe("1970-01-01T00:00:00.000Z");
+	});
+
+	test("returns the epoch placeholder without rebuilding a Date per call", () => {
+		const isoSpy = spyOn(Date.prototype, "toISOString");
+		try {
+			expect(toIsoTimestamp(undefined)).toBe("1970-01-01T00:00:00.000Z");
+			expect(toIsoTimestamp(null)).toBe("1970-01-01T00:00:00.000Z");
+			expect(isoSpy).not.toHaveBeenCalled();
+
+			// The spy is live: a real Date still serializes through toISOString.
+			expect(toIsoTimestamp(new Date("2026-01-02T03:04:05.006Z"))).toBe("2026-01-02T03:04:05.006Z");
+			expect(isoSpy).toHaveBeenCalledTimes(1);
+		} finally {
+			isoSpy.mockRestore();
+		}
 	});
 });
 
