@@ -150,8 +150,11 @@ export class ImageDownloadPipeline {
 		const stablePath = createImageStoragePath({ root: this.dependencies.imagesRoot(), stableKey, imageType });
 		if (localPath === stablePath) return { localPath: stablePath, created: false };
 
-		await this.dependencies.createDirectory(dirname(stablePath));
-		if (await this.dependencies.fileExists(stablePath)) {
+		const [stableExists] = await Promise.all([
+			this.dependencies.fileExists(stablePath),
+			this.dependencies.createDirectory(dirname(stablePath)),
+		]);
+		if (stableExists) {
 			await this.dependencies.deleteFile(localPath);
 
 			return { localPath: stablePath, created: false };

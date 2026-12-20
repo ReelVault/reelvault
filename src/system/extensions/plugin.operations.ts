@@ -389,7 +389,12 @@ export class PluginOperationBus {
 		let transformed = output;
 		let frozenOutput = deepFreeze(structuredClone(output));
 
-		for (const [index, contribution] of handlers.after.toReversed().entries()) {
+		// Live array, like runBefore: a handler registered or removed mid-operation
+		// can make the loop run one handler twice or skip one - unspecified and
+		// only reachable when plugin registration mutates during an operation.
+		for (let index = handlers.after.length - 1; index >= 0; index--) {
+			const contribution = handlers.after[index];
+			if (!contribution) continue;
 			const current = frozenOutput;
 			const result = await this.invokeGuarded(id, "after", contribution.pluginId, () => contribution.run(frozenInput, current));
 			if (result === undefined) continue;
@@ -398,7 +403,7 @@ export class PluginOperationBus {
 			// Same skips as runBefore: a returned frozen input is already the
 			// frozen output for the next handler, and after the last handler
 			// the clone would only be discarded.
-			if (result !== current && index < handlers.after.length - 1) {
+			if (result !== current && index > 0) {
 				frozenOutput = deepFreeze(structuredClone(result));
 			}
 		}
@@ -417,16 +422,15 @@ export class PluginOperationBus {
 		if (handlers.around.length === 0) return await execute(input);
 
 		const frozen = deepFreeze(structuredClone(input));
-		const chain = handlers.around.toReversed();
-		const wrap = (remaining: Array<AroundContribution<TId>>): (() => Promise<PluginOperationOutput<TId>>) => {
-			const [head, ...tail] = remaining;
+		const wrap = (index: number): (() => Promise<PluginOperationOutput<TId>>) => {
+			const head = handlers.around[index];
 			if (!head) return async () => await execute(input);
 
-			const downstream = wrap(tail);
+			const downstream = wrap(index - 1);
 			return async () => await this.invokeAround(id, head, frozen, downstream);
 		};
 
-		return await wrap(chain)();
+		return await wrap(handlers.around.length - 1)();
 	}
 
 	private async invokeGuarded<TResult>(

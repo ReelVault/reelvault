@@ -10,6 +10,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { TRICKPLAY_ARTIFACT_KIND } from "@/modules/trickplay/trickplay-artifacts.utils";
 import {
 	computeTrickplayPathKey,
+	createTrickplayStorageKey,
 	parseTrickplayManifest,
 	resolveArtifactPath,
 	trickplayManifestFileName,
@@ -18,6 +19,7 @@ import { mediaArtifactsRepository } from "@/repositories/artifacts/media-artifac
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
 import { recoverLegacyTrickplayGenerations } from "@/services/trickplay/trickplay-legacy-recovery.service";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 
 const db = useTestDatabase();
@@ -380,5 +382,42 @@ test("an aborted recovery sweep drops the cached byte totals", async () => {
 
 	// The aborted sweep invalidated the totals, so the stored 10 bytes are counted again.
 	expect(await mediaArtifactsService.getStoredBytes(CORE_ARTIFACTS_OWNER)).toBe(10);
+	expect(await Bun.file(legacy.vtt).exists()).toBe(true);
+});
+
+test("a failed manifest write removes the copied files and keeps the legacy generation", async () => {
+	const libraryRoot = await mkdtemp(join(tmpdir(), "rv-trickplay-recover-failed-"));
+	cleanupPaths.push(libraryRoot);
+	const filePath = join(libraryRoot, "Movie (2020)", "movie.mkv");
+	await seedCurrentMovie(filePath, "recover-failed-movie");
+	const oldMediaFileId = "failed-old-file-id";
+	const legacy = await seedLegacyGeneration(oldMediaFileId);
+	const pathKey = computeTrickplayPathKey(filePath);
+	const destinationDirectory = join(serverConfig.paths.artifacts, "trickplay", pathKey.slice(0, 2), pathKey);
+	cleanupPaths.push(destinationDirectory);
+	const backupPath = await writeLegacyBackup(
+		[{ id: oldMediaFileId, filePath, size: 1_000, mtimeMs: 1_700_000_000_000 }],
+		legacyArtifacts(oldMediaFileId),
+	);
+	mockModuleWithRealExports("@/services/trickplay/trickplay-adoption.service", {
+		writeTrickplayManifest: () => Promise.reject(new Error("manifest write failed")),
+	});
+	let result: Awaited<ReturnType<typeof recoverLegacyTrickplayGenerations>>;
+	try {
+		result = await recoverLegacyTrickplayGenerations({ backupPath });
+	} finally {
+		restoreModuleMocks();
+	}
+
+	expect(result.items.find((item) => item.directory === legacy.directory)).toMatchObject({
+		status: "failed",
+		code: "trickplay.recovery_failed",
+	});
+	expect(await mediaArtifactsRepository.findMany()).toEqual([]);
+	// The copied artifacts are cleaned up; the untouched legacy directory is retried next run.
+	for (const id of [spriteId, vttId]) {
+		expect(await Bun.file(resolveArtifactPath(createTrickplayStorageKey("global", filePath, pathKey, id))).exists()).toBe(false);
+	}
+	expect(await Bun.file(legacy.sprite).exists()).toBe(true);
 	expect(await Bun.file(legacy.vtt).exists()).toBe(true);
 });

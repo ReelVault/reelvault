@@ -320,7 +320,10 @@ async function recoverLegacyGeneration(
 		} catch {
 			// Best effort: the copied files go next, and the next run reports a leftover row as a conflict.
 		}
-		for (const path of written.toReversed()) await deleteFile(path);
+		for (let index = written.length - 1; index >= 0; index--) {
+			const path = written[index];
+			if (path) await deleteFile(path);
+		}
 		throw error;
 	}
 

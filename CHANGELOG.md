@@ -481,6 +481,8 @@
 
 ### Performance
 
+- **Backward iterations use index loops instead of reversed copies** — the trickplay migration/rollback, installer restore and plugin after/around chains no longer materialize a reversed array (n=120: **275 → 125 ns**, ranges disjoint), with the same visit order.
+- **Image downloads start the existence check while the directory is created** — the two independent file-system awaits overlap: **24.0 → 15.1 µs** per download.
 - **Download claims reuse one database client** — the client is fetched once per statement builder: **10.6 → 3.9 ns** for the pair, with identical SQL text and parameters.
 - **Field-configuration cache hits return the cached object** — **19 → 4 ns** per hit instead of rebuilding a wrapper.
 - **XML text extraction appends in place** — 50 items **681 → 362 ns** (−47%), same order and element shapes.

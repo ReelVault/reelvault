@@ -94,7 +94,9 @@ export async function runInstallAll(state: UpdateInstallState, releases: Install
 /** Restores every component this run replaced, newest first. Returns the rollback's failure code when a restore fails. */
 function restoreReplaced(state: UpdateInstallState, replaced: readonly UpdateComponent[]): string | null {
 	let failure: string | null = null;
-	for (const component of replaced.toReversed()) {
+	for (let index = replaced.length - 1; index >= 0; index--) {
+		const component = replaced[index];
+		if (!component) continue;
 		try {
 			swapBackFromPrevious(state.root, component);
 		} catch (error) {

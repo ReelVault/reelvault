@@ -271,6 +271,20 @@ interface MoveGenerationOptions {
 	readonly mtimeMs: number | null;
 }
 
+/** Undoes the moves newest-first; every failure is collected so one bad restore never hides the rest. */
+async function restoreMovedArtifacts(moved: ReadonlyArray<{ from: string; to: string }>, failures: unknown[]): Promise<void> {
+	for (let index = moved.length - 1; index >= 0; index--) {
+		const entry = moved[index];
+		if (!entry) continue;
+		try {
+			// The same move as forward: a plain rename cannot cross devices back.
+			await moveArtifact(entry.to, entry.from);
+		} catch (rollbackError) {
+			failures.push(rollbackError);
+		}
+	}
+}
+
 async function moveGeneration(options: MoveGenerationOptions): Promise<void> {
 	const { rows, to, manifest, filePath, size, mtimeMs } = options;
 	const pathKey = computeTrickplayPathKey(filePath);
@@ -334,14 +348,7 @@ async function moveGeneration(options: MoveGenerationOptions): Promise<void> {
 				rollbackFailures.push(rollbackError);
 			}
 		}
-		for (const entry of moved.toReversed()) {
-			try {
-				// The same move as forward: a plain rename cannot cross devices back.
-				await moveArtifact(entry.to, entry.from);
-			} catch (rollbackError) {
-				rollbackFailures.push(rollbackError);
-			}
-		}
+		await restoreMovedArtifacts(moved, rollbackFailures);
 		if (rollbackFailures.length > 0) {
 			throw new DomainError("internal", "Trickplay migration failed and its rollback could not fully restore the previous storage", {
 				code: "trickplay.migration_rollback_failed",

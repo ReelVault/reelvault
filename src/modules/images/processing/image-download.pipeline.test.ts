@@ -50,6 +50,8 @@ interface PipelineConfig {
 	sourceSize?: number | undefined;
 	sourceIsFile?: boolean | undefined;
 	libraryFileConfined?: boolean | undefined;
+	/** Holds every directory creation open until the test releases it. */
+	directoryGate?: Promise<unknown> | undefined;
 }
 
 interface PipelineSpies {
@@ -57,6 +59,7 @@ interface PipelineSpies {
 	deleted: string[];
 	renamed: Array<[string, string]>;
 	createdDirectories: string[];
+	checkedPaths: string[];
 	existingPaths: Set<string>;
 	metadataPaths: string[];
 	optimizedInputs: string[];
@@ -69,6 +72,7 @@ function createPipeline(config: PipelineConfig = {}): { pipeline: ImageDownloadP
 		deleted: [],
 		renamed: [],
 		createdDirectories: [],
+		checkedPaths: [],
 		existingPaths: new Set(),
 		metadataPaths: [],
 		optimizedInputs: [],
@@ -110,7 +114,11 @@ function createPipeline(config: PipelineConfig = {}): { pipeline: ImageDownloadP
 
 			return Promise.resolve(true);
 		},
-		fileExists: async (path) => spies.existingPaths.has(path),
+		fileExists: (path) => {
+			spies.checkedPaths.push(path);
+
+			return Promise.resolve(spies.existingPaths.has(path));
+		},
 		renameFile: (from, to) => {
 			spies.renamed.push([from, to]);
 
@@ -119,7 +127,7 @@ function createPipeline(config: PipelineConfig = {}): { pipeline: ImageDownloadP
 		createDirectory: (path) => {
 			spies.createdDirectories.push(path);
 
-			return Promise.resolve(true);
+			return config.directoryGate ?? Promise.resolve(true);
 		},
 		resolveVariant: (variant) => ({ width: variant === "poster" ? 1000 : 1920, height: null, quality: 75 }),
 		imageTmpPath: () => "/images/.tmp",
@@ -173,6 +181,28 @@ describe("ImageDownloadPipeline", () => {
 		expect(spies.createdDirectories).toEqual(["/images/.tmp", "/images/posters"]);
 		expect(spies.renamed).toEqual([[expect.stringMatching(TEMP_WEBP_PATH), STABLE_PATH]]);
 		expect(spies.manifests).toEqual([{ owner: "owner-key", imageType: "poster", stableKey: STABLE_KEY }]);
+	});
+
+	test("checks the stable path without waiting for the directory creation", async () => {
+		let releaseDirectory: (() => void) | undefined;
+		const directoryGate = new Promise<void>((resolve) => {
+			releaseDirectory = resolve;
+		});
+		const { pipeline, spies } = createPipeline({ directoryGate });
+		spies.existingPaths.add(STABLE_PATH);
+
+		const pending = pipeline.placeAtStablePath("/images/.tmp/source.webp", {
+			ownerStableKey: "owner-key",
+			imageType: "poster",
+			sourceHash: SOURCE_HASH,
+		});
+
+		// Both independent operations start at once: the existence check runs
+		// although the mkdir has not resolved yet (serialised, it never starts).
+		expect(spies.checkedPaths).toEqual([STABLE_PATH]);
+		releaseDirectory?.();
+		await expect(pending).resolves.toMatchObject({ created: false });
+		expect(spies.createdDirectories).toEqual(["/images/posters"]);
 	});
 
 	test("discards the temporary file when the stable path already exists", async () => {

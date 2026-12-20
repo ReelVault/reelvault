@@ -233,6 +233,7 @@ describe("migrateTrickplayStorage rollback", () => {
 		const beforeKeys = (await mediaArtifactsRepository.findByMediaFileId(mediaFileId)).map((row) => row.storageKey).toSorted();
 		const sidecarDirectory = join(libraryRoot, ".reelvault-trickplay");
 		let crossDeviceRenames = 0;
+		const crossDeviceMoves: Array<[string, string]> = [];
 		mockModuleWithRealExports("node:fs/promises", {
 			rename: async (from: string, to: string) => {
 				const crosses =
@@ -240,6 +241,7 @@ describe("migrateTrickplayStorage rollback", () => {
 					(from.startsWith(globalDirectory) && to.startsWith(sidecarDirectory));
 				if (crosses) {
 					crossDeviceRenames++;
+					crossDeviceMoves.push([from, to]);
 					throw Object.assign(new Error("cross-device link not permitted"), { code: "EXDEV" });
 				}
 
@@ -258,6 +260,11 @@ describe("migrateTrickplayStorage rollback", () => {
 
 		// Two artifacts cross devices going forward and the same two cross back in the rollback.
 		expect(crossDeviceRenames).toBe(4);
+		// The rollback undoes the moves in reverse order: each restore is the exact
+		// inverse of a forward move, and the last moved is the first restored.
+		const forwardMoves = crossDeviceMoves.slice(0, 2);
+		const rollbackMoves = crossDeviceMoves.slice(2);
+		expect(rollbackMoves).toEqual(forwardMoves.toReversed().map(([from, to]) => [to, from]));
 		expect(result.items).toEqual([{ mediaFileId, status: "failed", from: "sidecar", to: "global", code: "trickplay.migration_failed" }]);
 		expect((await mediaArtifactsRepository.findByMediaFileId(mediaFileId)).map((row) => row.storageKey).toSorted()).toEqual(beforeKeys);
 		for (const artifact of artifacts) {
