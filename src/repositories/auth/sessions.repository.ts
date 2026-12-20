@@ -1,5 +1,5 @@
 import type { PaginationQuery } from "@reelvault/sdk/common";
-import { and, desc, eq, gt, gte, inArray, ne } from "drizzle-orm";
+import { and, desc, eq, gt, gte, inArray, ne, type SQL, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -34,12 +34,34 @@ function activeSessionWhere(userId: string, now: Date, policy?: SessionPolicyWin
 	return and(...conditions);
 }
 
-/** Whether a session row is inside the policy window; the boundary rule matches the resolver (equal is valid). */
-function isWithinPolicyWindow(session: { createdAt: Date; updatedAt: Date }, policy?: SessionPolicyWindow): boolean {
-	if (policy === undefined) return true;
-	if (session.createdAt < policy.createdAfter) return false;
+/** Whole-second bound of an inclusive millisecond comparison: stored timestamps are whole seconds. */
+function inclusiveSeconds(date: Date): number {
+	return Math.ceil(date.getTime() / 1000);
+}
 
-	return policy.updatedAfter === null || session.updatedAt >= policy.updatedAfter;
+/**
+ * The per-account policy window as a CASE over the session's user. The cutoffs are
+ * resolved by the service (the one policy source), so SQL only compares them; a user
+ * without an entry is unrestricted, matching the resolver's rule.
+ */
+function policyWindowCase(policyByUser: ReadonlyMap<string, SessionPolicyWindow>): SQL {
+	const branches = [...policyByUser].map(([userId, policy]) => {
+		const withinIdle =
+			policy.updatedAfter === null ? sql`1` : sql`${schema.sessions.updatedAt} >= ${inclusiveSeconds(policy.updatedAfter)}`;
+
+		return sql`when ${userId} then ${schema.sessions.createdAt} >= ${inclusiveSeconds(policy.createdAfter)} and ${withinIdle}`;
+	});
+
+	return sql`case ${schema.sessions.userId} ${sql.join(branches, sql` `)} else 1 end`;
+}
+
+/** Sums the sessions still usable at `now`: unexpired, and inside the account's policy window when given. */
+function activeSessionCountSum(policyByUser: ReadonlyMap<string, SessionPolicyWindow> | undefined, now: Date): SQL<number> {
+	const live = sql`${schema.sessions.expiresAt} > ${Math.floor(now.getTime() / 1000)}`;
+	const policy = policyByUser === undefined || policyByUser.size === 0 ? undefined : policyWindowCase(policyByUser);
+	const active = policy === undefined ? live : sql`${live} and ${policy}`;
+
+	return sql<number>`sum(case when ${active} then 1 else 0 end)`.mapWith(Number);
 }
 
 export const sessionsRepository = {
@@ -233,9 +255,10 @@ export const sessionsRepository = {
 	},
 
 	/**
-	 * Activity per user in one query; users without sessions are absent from the map.
-	 * With `policyByUser`, a session counts as active only while it is also inside that
-	 * account's policy window, the same rule the session resolver enforces.
+	 * Activity per user in one aggregated query (one row per user); users without
+	 * sessions are absent from the map. With `policyByUser`, a session counts as
+	 * active only while it is also inside that account's policy window, the same
+	 * rule the session resolver enforces.
 	 */
 	async findActivitySummaryByUserIds(
 		userIds: readonly string[],
@@ -249,18 +272,18 @@ export const sessionsRepository = {
 			.getClient()
 			.select({
 				userId: sessionsRepository.table.userId,
-				createdAt: sessionsRepository.table.createdAt,
-				updatedAt: sessionsRepository.table.updatedAt,
-				expiresAt: sessionsRepository.table.expiresAt,
+				lastActiveSeconds: sql<number | null>`max(${sessionsRepository.table.updatedAt})`.mapWith(Number),
+				activeSessionCount: activeSessionCountSum(policyByUser, now),
 			})
 			.from(sessionsRepository.table)
-			.where(inArray(sessionsRepository.table.userId, [...userIds]));
+			.where(inArray(sessionsRepository.table.userId, [...userIds]))
+			.groupBy(sessionsRepository.table.userId);
 
 		for (const row of rows) {
-			const activity = summary.get(row.userId) ?? { lastActiveAt: null, activeSessionCount: 0 };
-			if (activity.lastActiveAt === null || row.updatedAt > activity.lastActiveAt) activity.lastActiveAt = row.updatedAt;
-			if (row.expiresAt > now && isWithinPolicyWindow(row, policyByUser?.get(row.userId))) activity.activeSessionCount += 1;
-			summary.set(row.userId, activity);
+			summary.set(row.userId, {
+				lastActiveAt: row.lastActiveSeconds === null ? null : new Date(row.lastActiveSeconds * 1000),
+				activeSessionCount: row.activeSessionCount,
+			});
 		}
 
 		return summary;

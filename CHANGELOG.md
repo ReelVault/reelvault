@@ -478,6 +478,7 @@
 
 ### Performance
 
+- **Admin session summaries aggregate in SQL** — the activity summary drops **12.66 → 4.32 ms** for 25,000 session rows (500 rows 0.34 → 0.21 ms) by grouping per user with the policy window as a SQL CASE instead of loading every session row.
 - **Backup uploads avoid copying every chunk** — a 50 MiB restore upload drops **14.1 → 11.7 ms** because the parser hands the request-body chunks to the multipart parser as views instead of copying each one, with identical assembled bytes and error responses.
 - **Boot does less work** — the trickplay boot pass drops **48.6 → 41.1 ms** (−7.5 ms) by reading the changed-row count instead of materializing 16k returned ids, and the SDK shim leaves an unchanged file untouched.
 - **Images reuse one sharp load and one owner read** — a sharp operation drops **3.58 → 0.022 µs** and a poster/backdrop/logo batch **95 → 57 µs** (season **23.3 → 8.4 µs**, episode 22.0 → 8.2) because the module import and the owner row are resolved once, with identical metadata, targets and stored rows.
