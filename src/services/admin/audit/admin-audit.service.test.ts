@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { adminAuditRepository } from "@/repositories/admin/admin-audit.repository";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { deleteUser, insertAdminAuditLogs, insertUsers, selectAdminAuditLogs } from "../../../../tests/helpers/rows.fixture";
+import { countStatements } from "../../../../tests/helpers/statement-count.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { AUDIT_EXPORT_MAX_ENTRIES, adminAuditService } from "./admin-audit.service";
 
@@ -72,6 +73,44 @@ describe("AdminAuditService.record", () => {
 			ipAddress: "10.0.0.9",
 			userAgent: "audit-test",
 		});
+	});
+
+	test("records the session identity without reading the actor row", async () => {
+		await seedAudit();
+
+		// The context the HTTP caller builds: the session user's id, email and name travel together.
+		const { statements } = await countStatements(db.sqlite(), () =>
+			adminAuditService.record({
+				action: "update",
+				resourceType: "library",
+				resourceId: "lib-session",
+				context: { actorUserId: "admin-1", actorEmail: "admin@example.com", actorName: "Admin" },
+			}),
+		);
+
+		// One insert, no primary-key read of the actor.
+		expect(statements).toHaveLength(1);
+		const row = (await selectAdminAuditLogs(db.client())).find((entry) => entry.resourceId === "lib-session");
+		expect(row).toMatchObject({ actorUserId: "admin-1", actorEmail: "admin@example.com", actorName: "Admin" });
+	});
+
+	test("falls back to the account row when the context carries no identity", async () => {
+		await seedAudit();
+
+		const { statements } = await countStatements(db.sqlite(), () =>
+			adminAuditService.record({
+				action: "delete",
+				resourceType: "user",
+				resourceId: "user-2",
+				context: { actorUserId: "admin-1" },
+			}),
+		);
+
+		// The account read and the insert.
+		expect(statements).toHaveLength(2);
+		expect(statements.some((statement) => statement.includes('"users"'))).toBe(true);
+		const row = (await selectAdminAuditLogs(db.client())).find((entry) => entry.resourceId === "user-2");
+		expect(row).toMatchObject({ actorUserId: "admin-1", actorEmail: "admin@example.com", actorName: "Admin" });
 	});
 
 	test("snapshots the actor id, email and name so attribution survives account deletion", async () => {

@@ -1,11 +1,18 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdir, rm } from "node:fs/promises";
+import { join } from "node:path";
 import type { AddWorkerItemOptions, TaskTrigger, WorkerDefinition } from "@reelvault/sdk/common";
+import { serverConfig } from "@/config/server/server.config";
 import { MINUTE } from "@/config/server/server.constants";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { workerSchedulesRepository } from "@/repositories/workers/worker-schedules.repository";
+import { backupManifestPath, writeBackupManifest } from "@/services/admin/database/backup-manifest.utils";
+import { databaseBackupService } from "@/services/admin/database/database-backup.service";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { waitFor } from "../../../tests/helpers/wait.helper";
 import { createMockWorkerRuntime, restoreWorkerRuntime } from "../../../tests/helpers/worker-runtime.helper";
 import { getWorkerRuntime, setWorkerRuntime } from "./worker.runtime";
 import { WorkerQueueService } from "./worker-queue.service";
@@ -719,6 +726,88 @@ describe("WorkerSchedulerService.listWorkerSummaries", () => {
 		const summaries = await new WorkerSchedulerService().listWorkerSummaries();
 
 		expect(summaries[0]?.lastExecution?.error).toBe("worker.execution_failed");
+	});
+});
+
+/** Races `work` against a deadline so a blocked init fails instead of hanging the file. */
+async function withDeadline(work: Promise<void>, ms: number): Promise<"settled" | "timeout"> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const timeout = new Promise<"timeout">((resolve) => {
+		timer = setTimeout(() => resolve("timeout"), ms);
+		timer.unref();
+	});
+
+	try {
+		return await Promise.race([work.then(() => "settled" as const), timeout]);
+	} finally {
+		if (timer) clearTimeout(timer);
+	}
+}
+
+describe("WorkerSchedulerService.init backup heartbeat seed", () => {
+	test("init does not wait for the newest-backup hash", async () => {
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let seedCalled = false;
+		activeStubs.push(
+			stubMethod(databaseBackupService, "seedHeartbeatFromDisk", async () => {
+				seedCalled = true;
+				await gate;
+			}),
+		);
+		const scheduler = new WorkerSchedulerService();
+
+		try {
+			// The seed is still held: init must settle anyway (listen is not delayed by the hash).
+			expect(await withDeadline(scheduler.init(), 2_000)).toBe("settled");
+			expect(seedCalled).toBe(true);
+		} finally {
+			release();
+			scheduler.dispose();
+		}
+	});
+
+	test("the deferred seed still lands the verified backup in the heartbeat", async () => {
+		const backupsDir = serverConfig.paths.backups;
+		const backupPath = join(backupsDir, "deferred-seed-probe.sqlite");
+		const createdAt = "2026-03-04T05:06:07.000Z";
+		const realSeed = databaseBackupService.seedHeartbeatFromDisk.bind(databaseBackupService);
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+
+		try {
+			// The target folder of a VACUUM INTO must exist; nothing else in this file creates it.
+			await mkdir(backupsDir, { recursive: true });
+			await databaseMaintenanceRepository.backup(backupPath);
+			await writeBackupManifest(backupPath, { createdAt });
+			activeStubs.push(
+				stubMethod(databaseBackupService, "seedHeartbeatFromDisk", async () => {
+					await gate;
+					await realSeed();
+				}),
+			);
+			const scheduler = new WorkerSchedulerService();
+			try {
+				await scheduler.init();
+				// Held behind the gate: nothing has been seeded yet.
+				expect(databaseBackupService.getHeartbeat().lastSuccessAt).toBeNull();
+
+				release();
+				// Second argument is an attempt count (2 ms each), generous for a loaded host.
+				await waitFor(() => databaseBackupService.getHeartbeat().lastSuccessAt !== null, 2_500);
+				expect(databaseBackupService.getHeartbeat()).toEqual({ lastRunAt: createdAt, lastSuccessAt: createdAt, lastFailureAt: null });
+			} finally {
+				scheduler.dispose();
+			}
+		} finally {
+			release();
+			await rm(backupPath, { force: true });
+			await rm(backupManifestPath(backupPath), { force: true });
+		}
 	});
 });
 

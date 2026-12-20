@@ -14,7 +14,7 @@ import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-j
 import { workerSchedulesRepository } from "@/repositories/workers/worker-schedules.repository";
 import { backupAlertService } from "@/services/admin/database/backup-alert.service";
 import { databaseBackupService } from "@/services/admin/database/database-backup.service";
-import { mapConcurrent } from "@/utils/async/promise.utils";
+import { detachCatching, mapConcurrent } from "@/utils/async/promise.utils";
 import { RecurringTimer } from "@/utils/async/recurring-timer.utils";
 import { DomainError, publicStoredErrorCode } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
@@ -75,12 +75,13 @@ export class WorkerSchedulerService {
 		}
 
 		// Seed backup staleness from the newest valid copy on disk, so an alert does
-		// not stay silent until the first backup run after a restart.
-		try {
-			await databaseBackupService.seedHeartbeatFromDisk();
-		} catch (error) {
-			this.logger.warn("Could not seed backup heartbeat from disk", { error });
-		}
+		// not stay silent until the first backup run after a restart. Verifying the
+		// newest backup hashes it (hundreds of MB), so it runs detached: `listen` must
+		// not wait on it. A staleness check before it lands sees no heartbeat and
+		// stays quiet; the next minute tick checks again.
+		detachCatching(databaseBackupService.seedHeartbeatFromDisk(), (error) =>
+			this.logger.warn("Could not seed backup heartbeat from disk", { error }),
+		);
 
 		// Overdue deadlines (server was down past a persisted nextRunAt) fire once
 		// on this first pass; workers without a deadline yet get one initialized.

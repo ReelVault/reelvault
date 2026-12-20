@@ -9,6 +9,14 @@ import type { AdminAuditChange } from "@/repositories/admin/admin-audit.reposito
  */
 export interface AdminAuditContext {
 	actorUserId?: string | undefined;
+	/**
+	 * The actor's identity as the authenticated session resolved it, so the audit
+	 * snapshot needs no primary-key read of the account. The session user IS the
+	 * actor; it can trail a rename by the session cache's 5 s window. A context
+	 * without it (plugins, security events) still falls back to reading the row.
+	 */
+	actorEmail?: string | undefined;
+	actorName?: string | undefined;
 	/** The acting session, so a mutation can refuse to end the caller's own session by id. */
 	sessionId?: string | undefined;
 	/** The acting session's permissions, used for the actions on a returned DTO. */

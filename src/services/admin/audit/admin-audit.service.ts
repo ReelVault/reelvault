@@ -50,6 +50,8 @@ function toAuditInsert(record: AdminAuditRecord): AdminAuditInsert {
 		before: record.before,
 		after: record.after,
 		actorUserId: context?.actorUserId,
+		actorEmail: context?.actorEmail,
+		actorName: context?.actorName,
 		requestId: context?.requestId ?? acceptedRequestId(context?.headers?.get("x-request-id")) ?? undefined,
 		ipAddress: getStampedClientIp(context?.headers) ?? undefined,
 		userAgent: context?.headers?.get("user-agent") ?? undefined,
@@ -85,7 +87,9 @@ export const adminAuditService = {
 
 	async record(record: AdminAuditRecord): Promise<void> {
 		const insert = toAuditInsert(record);
-		if (insert.actorUserId) {
+		// The caller's session already carries the actor's email and name; only a
+		// context without them (plugins, security events) pays the primary-key read.
+		if (insert.actorUserId && (insert.actorEmail === undefined || insert.actorName === undefined)) {
 			const actor = await usersRepository.findById(insert.actorUserId);
 			if (actor) {
 				insert.actorEmail = actor.email;

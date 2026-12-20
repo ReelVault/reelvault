@@ -481,6 +481,8 @@
 
 ### Performance
 
+- **Scheduler startup no longer waits for the backup hash** - the newest backup is hashed after listen instead of blocking boot: **2,056 -> 1,228 ms** to ready on a 1.1 GB catalog, with the same heartbeat timestamps.
+- **Admin audit uses the session identity instead of re-reading the actor** - one statement per audited operation instead of two: **112.5 -> 72.1 µs** (paired median 44.1 µs, noisy; the audit ~5 µs was understated).
 - **The trickplay manifest upgrade stops rescanning once it is provably done** - the marker advances only when every remaining skip is a pre-path-keyed layout: steady boot **~174 -> ~37 ms** on a real catalog, the first boot upgrading the same 1,908 manifests, and degraded catalogs deliberately keep rescanning.
 - **The XML parse threshold scales with the boot speed factor** - a 202 KiB NFO document drops its event-loop stall from **~19-21 ms to ~1.3-1.9 ms** on a 0.35-core host (about +2 ms wall), with identical parse output.
 - **Account-password hashing shares the capped crypto slot** - scrypt queues behind the same two-slot limiter as PIN hashing: 4 concurrent hashes peak at **301 MiB instead of 533 MiB** (OWASP parameters unchanged), taking two waves (~403 ms instead of ~228 ms).
