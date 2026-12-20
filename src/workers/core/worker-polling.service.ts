@@ -401,9 +401,17 @@ export class WorkerPollingService {
 	private rotateCandidates(candidates: ClaimCandidate[]): ClaimCandidate[] {
 		const startIndex = this.claimRotation % candidates.length;
 		this.claimRotation++;
-		const rotated = [...candidates.slice(startIndex), ...candidates.slice(0, startIndex)];
+		// One pass over the rotated order partitions it: no slices, spreads or filters per claim.
+		const protectedCandidates: ClaimCandidate[] = [];
+		const regularCandidates: ClaimCandidate[] = [];
+		for (let offset = 0; offset < candidates.length; offset++) {
+			const candidate = candidates[(startIndex + offset) % candidates.length];
+			if (candidate === undefined) continue;
+			if (candidate.isProtected) protectedCandidates.push(candidate);
+			else regularCandidates.push(candidate);
+		}
 
-		return [...rotated.filter((candidate) => candidate.isProtected), ...rotated.filter((candidate) => !candidate.isProtected)];
+		return [...protectedCandidates, ...regularCandidates];
 	}
 
 	/**

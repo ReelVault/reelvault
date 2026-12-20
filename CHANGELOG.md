@@ -481,6 +481,11 @@
 
 ### Performance
 
+- **Worker claim rotation builds no intermediate arrays** — the rotated candidate order is walked directly: **222 → 115 ns** per claim pass.
+- **Episode queues count completed episodes without a filtered copy** — **363 → 172 ns** per 100 episodes.
+- **Worker pool drains select their targets without materializing arrays** — **808 → 403 ns** per drain at 32 running workers.
+- **Detail payload relation fields are assigned once instead of spread** — **533 → 116 ns** per append, full hydration 8.4 → 7.2 µs.
+- **Session validity builds its unusable set in one pass** — **130 → 90 ns** per sweep.
 - **Season progress reuses the season rows it already loaded** — the visibility check no longer selects them a second time: one statement fewer, an indicative **6–9 µs** per 24-id page, with the hidden-profile refusal unchanged and pinned.
 - **History statistics read the same rows in one statement instead of three** — totals and both top lists are identical (no measured wall change).
 - **The robots header is stamped once** — the HTTP boundary only sets it when the value differs: **39 → 26 ns** per response.

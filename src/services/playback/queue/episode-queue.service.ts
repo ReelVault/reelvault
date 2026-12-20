@@ -290,7 +290,10 @@ class EpisodeQueueService {
 		return await runSafely(this, "getProgress", async () => {
 			assertProfileId(profileId);
 			const { progressByEpisode, queue } = await this.loadSeries(metadataId, profileId);
-			const watched = queue.filter((episode) => episode.progress && isProgressCompleted(episode.progress)).length;
+			let watched = 0;
+			for (const episode of queue) {
+				if (episode.progress && isProgressCompleted(episode.progress)) watched++;
+			}
 			const total = queue.length;
 			const lastWatched = findMostRecentProgress(queue, progressByEpisode);
 			const firstUnwatched = queue.find((episode) => !(episode.progress && isProgressCompleted(episode.progress)));

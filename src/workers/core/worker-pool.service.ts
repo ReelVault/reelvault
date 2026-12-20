@@ -621,7 +621,11 @@ export class WorkerExecutionPoolService {
 		await this.terminalBatcher.flush();
 
 		const ids = workerIds ? new Set(workerIds) : null;
-		const inflight = [...this.running.values()].filter((exec) => !ids || ids.has(exec.workerId)).map((exec) => exec.promise);
+		const inflight: Array<Promise<void>> = [];
+		for (const exec of this.running.values()) {
+			if (ids && !ids.has(exec.workerId)) continue;
+			inflight.push(exec.promise);
+		}
 		if (inflight.length > 0) {
 			// Bounded: a handler that ignores the abort must not stall shutdown until the
 			// global force-exit timer.

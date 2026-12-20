@@ -694,6 +694,37 @@ describe("worker execution pool: drain", () => {
 		await pool.drain();
 		expect(await jobRow()).toMatchObject({ status: "completed" });
 	});
+
+	test("drains only the workers it was asked for, leaving another worker's execution running", async () => {
+		const otherJobId = `${JOB_ID}-other`;
+		await insertPendingJob(3, "drain-worker-other", otherJobId);
+		let releaseOther!: () => void;
+		const otherGate = new Promise<void>((resolve) => {
+			releaseOther = resolve;
+		});
+		pool.start(
+			makeDefinition(
+				async () => {
+					await otherGate;
+
+					return { ok: true };
+				},
+				60_000,
+				"drain-worker-other",
+			),
+			await claimJob("drain-worker-other"),
+		);
+
+		const started = performance.now();
+		// No execution belongs to this worker: the drain must not wait for the other one.
+		await pool.drain(5_000, ["drain-worker-none"]);
+		expect(performance.now() - started).toBeLessThan(1_000);
+		expect(pool.totalRunningCount).toBe(1);
+
+		releaseOther();
+		await pool.drain();
+		expect(await jobRow(otherJobId)).toMatchObject({ status: "completed" });
+	});
 });
 
 describe("worker execution pool: progress reporting", () => {

@@ -96,4 +96,27 @@ describe("nested relation payload timestamps", () => {
 		expect(relations.crew[2]?.data?.createdAt).toBe("2023-11-14T22:16:40.000Z");
 		expect(relations.crew[2]?.data?.updatedAt).toBe("2023-11-14T22:18:20.000Z");
 	});
+
+	test("keeps cast items and locked fields in payload order", () => {
+		const relations = emptyRelationData();
+		applyDetailRelations(relations, {
+			collections: "[]",
+			companies: "[]",
+			genres: "[]",
+			keywords: "[]",
+			cast: JSON.stringify([
+				{ role: "First", character: null, sortOrder: 0, data: null },
+				{ role: "Second", character: null, sortOrder: 1, data: null },
+				{ role: "Third", character: null, sortOrder: 2, data: null },
+			]),
+			crew: "[]",
+			images: "[]",
+			rating: "[]",
+			providers: "[]",
+			lockedFields: JSON.stringify(["title", "poster"]),
+		});
+
+		expect(relations.cast.map((item) => item.role)).toEqual(["First", "Second", "Third"]);
+		expect(relations.lockedFields).toEqual(["title", "poster"]);
+	});
 });

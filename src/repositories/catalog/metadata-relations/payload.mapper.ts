@@ -98,15 +98,20 @@ function parseNestedPayload<T extends object>(
 	});
 }
 
+/**
+ * Fills a relation payload from one detail row. Every field is replaced, not
+ * appended: callers pass a fresh `emptyRelationData()` (relations.loader), so
+ * pushing into it would only copy each parsed array a second time.
+ */
 export function applyDetailRelations(target: MetadataRelationData, row: Omit<DetailRelationsRow, "metadataId">): void {
-	target.collections.push(...parsePayload<RelationItem<"collections">>(row.collections, collectionKeys, collectionDateKeys));
-	target.companies.push(...parsePayload<RelationItem<"companies">>(row.companies, companyKeys, companyDateKeys));
-	target.genres.push(...parsePayload<RelationItem<"genres">>(row.genres, genreKeys, genreDateKeys));
-	target.keywords.push(...parsePayload<RelationItem<"keywords">>(row.keywords, keywordKeys, keywordDateKeys));
-	target.cast.push(...parseNestedPayload<RelationItem<"cast">>(row.cast, castKeys, personKeys, castDateKeys, personDateKeys));
-	target.crew.push(...parseNestedPayload<RelationItem<"crew">>(row.crew, crewKeys, personKeys, crewDateKeys, personDateKeys));
-	target.images.push(...parseNestedPayload<RelationItem<"images">>(row.images, imagePayloadKeys, imageKeys, [], imageDateKeys));
-	target.rating.scores.push(...parsePayload<MetadataRelationData["rating"]["scores"][number]>(row.rating, ratingKeys, ratingDateKeys));
-	target.providers.push(...parsePayload<RelationItem<"providers">>(row.providers, providerKeys, providerDateKeys));
-	target.lockedFields.push(...parseStringPayload(row.lockedFields));
+	target.collections = parsePayload<RelationItem<"collections">>(row.collections, collectionKeys, collectionDateKeys);
+	target.companies = parsePayload<RelationItem<"companies">>(row.companies, companyKeys, companyDateKeys);
+	target.genres = parsePayload<RelationItem<"genres">>(row.genres, genreKeys, genreDateKeys);
+	target.keywords = parsePayload<RelationItem<"keywords">>(row.keywords, keywordKeys, keywordDateKeys);
+	target.cast = parseNestedPayload<RelationItem<"cast">>(row.cast, castKeys, personKeys, castDateKeys, personDateKeys);
+	target.crew = parseNestedPayload<RelationItem<"crew">>(row.crew, crewKeys, personKeys, crewDateKeys, personDateKeys);
+	target.images = parseNestedPayload<RelationItem<"images">>(row.images, imagePayloadKeys, imageKeys, [], imageDateKeys);
+	target.rating.scores = parsePayload<MetadataRelationData["rating"]["scores"][number]>(row.rating, ratingKeys, ratingDateKeys);
+	target.providers = parsePayload<RelationItem<"providers">>(row.providers, providerKeys, providerDateKeys);
+	target.lockedFields = parseStringPayload(row.lockedFields);
 }

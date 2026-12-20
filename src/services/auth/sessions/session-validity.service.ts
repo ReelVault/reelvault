@@ -30,5 +30,10 @@ export async function findAuthSessionValidity(ids: readonly string[], now: Date 
 		if (nextCheckAt === null || expiresAt < nextCheckAt) nextCheckAt = expiresAt;
 	}
 
-	return { unusable: new Set(unique.filter((id) => !valid.has(id))), nextCheckAt };
+	const unusable = new Set<string>();
+	for (const id of unique) {
+		if (!valid.has(id)) unusable.add(id);
+	}
+
+	return { unusable, nextCheckAt };
 }
