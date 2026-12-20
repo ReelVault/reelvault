@@ -333,7 +333,13 @@ export class HeartbeatService {
 
 		const limit = activeSessionCount?.() ?? this.pending.size;
 		while (this.pending.size > limit) {
-			const oldest = [...this.pending.keys()].find((sessionId) => sessionId !== currentSessionId);
+			let oldest: string | undefined;
+			for (const sessionId of this.pending.keys()) {
+				if (sessionId !== currentSessionId) {
+					oldest = sessionId;
+					break;
+				}
+			}
 			if (!oldest) break;
 			await this.flushSession(oldest);
 			// A failed write put the entry back: retry on a later window instead of

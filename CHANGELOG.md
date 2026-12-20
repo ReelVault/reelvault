@@ -481,6 +481,10 @@
 
 ### Performance
 
+- **The robots header is stamped once** — the HTTP boundary only sets it when the value differs: **39 → 26 ns** per response.
+- **Backup target names sort newest-first in one pass** — a direct descending comparator replaces sort-then-reverse: **2.85 → 1.29 µs** per sort (−55%).
+- **Heartbeat pruning no longer materializes the pending keys** — **71.6 → 8.6 ns** per prune at 8 pending sessions.
+- **Collection, recommendation and playlist reads allocate less per call** — actions are computed once, recommendation ids are built in one array and playlist titles are iterated without a merged copy; each is sub-µs and within noise.
 - **The orphan sweep runs its listing and row read at once** — the two independent reads overlap instead of running one after the other: **388 → 356 µs** per sweep (−8%).
 - **Season and episode details with images stop re-reading their row** — the image is resolved from the row the answer already carries: seasons **51.2 → 24.9 µs** (−51%) and episodes **29.9 → 16.7 µs** (−44%), one statement fewer each.
 - **Episode pages hydrate without a per-row rest-spread** — an explicit field pick replaces the spread that stripped ordering facts from every row: **237.2 → 151.9 µs** per 480-row page (−36%), byte-identical page JSON.

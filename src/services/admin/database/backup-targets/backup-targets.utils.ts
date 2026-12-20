@@ -39,11 +39,22 @@ export function newestVerifiedHint(candidates: readonly string[], verifiedFileNa
 }
 
 /**
+ * Newest first for timestamped backup names. A direct comparator sorts in one
+ * pass without the default sort's per-comparison string conversion, and
+ * `toSorted` already copies, so no second reversed copy is built.
+ */
+export function compareBackupNamesDescending(left: string, right: string) {
+	if (left === right) return 0;
+
+	return left < right ? 1 : -1;
+}
+
+/**
  * Keeps the newest `keepCount` copies and the newest verified copy whatever the
  * count says. A verified copy is never eligible for deletion.
  */
 export function selectBackupsToDelete(names: readonly string[], keepCount: number, newestVerified: string | null): string[] {
-	const newestFirst = [...names].toSorted().toReversed();
+	const newestFirst = names.toSorted(compareBackupNamesDescending);
 	const keep = new Set(newestFirst.slice(0, Math.max(1, keepCount)));
 	if (newestVerified !== null && newestFirst.includes(newestVerified)) keep.add(newestVerified);
 

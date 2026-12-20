@@ -62,7 +62,8 @@ function installFetchBoundary(app: FetchHost): void {
 
 	const wrapped: FetchHandler = async (request) => {
 		const response = await runWithLogContext({ requestId: resolveRequestId(request.headers.get("x-request-id")) }, () => current(request));
-		response.headers.set(ROBOTS_TAG_HEADER, ROBOTS_TAG_VALUE);
+		// Routed responses already carry it from the security middleware; only a response that skipped that hook (a preflight) needs the stamp.
+		if (response.headers.get(ROBOTS_TAG_HEADER) !== ROBOTS_TAG_VALUE) response.headers.set(ROBOTS_TAG_HEADER, ROBOTS_TAG_VALUE);
 
 		return response;
 	};

@@ -16,6 +16,7 @@ import type { BackupReplication, S3BackupTarget } from "./backup-targets.types";
 import {
 	BACKUP_FILE_PATTERN,
 	backupManifestName,
+	compareBackupNamesDescending,
 	joinRemoteDir,
 	newestVerifiedHint,
 	selectBackupsToDelete,
@@ -401,7 +402,7 @@ export async function applyS3Retention(
 		if (!isBackupManifest(manifest) || manifest.instanceId !== instanceId) continue;
 		owned.set(name, manifest);
 	}
-	const names = [...owned.keys()].toSorted().toReversed();
+	const names = [...owned.keys()].toSorted(compareBackupNamesDescending);
 	let newestVerified = newestVerifiedHint(names, verifiedFileName);
 	if (newestVerified === null) {
 		for (const name of names) {

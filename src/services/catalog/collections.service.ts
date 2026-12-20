@@ -5,6 +5,7 @@ import type {
 	CreateCollection,
 	FieldsQuery,
 	Image,
+	ResourceActions,
 	SelectFields,
 	UpdateCollection,
 } from "@reelvault/sdk/common";
@@ -41,9 +42,10 @@ class CollectionsService extends DictionaryCrudService<
 	/**
 	 * The detail read attaches server-owned actions; list rows keep the projected
 	 * collection shape. The route passes its include set: providers and the
-	 * member count are always pruned there, so they are not loaded, and the
-	 * poster previews load only for `include=images` (its augment reuses them).
-	 * Internal callers pass no set and keep the full fields-driven read.
+	 * member count are always pruned there, so they are not loaded, poster
+	 * previews load only for `include=images` (its augment reuses them) and the
+	 * action block is computed only when `include=actions` keeps it. Internal
+	 * callers pass no set and keep the full fields-driven read.
 	 */
 	override async getById<F extends string>(
 		collectionId: string,
@@ -63,7 +65,10 @@ class CollectionsService extends DictionaryCrudService<
 			const collection = await collectionRepository.findByIdForRead(collectionId, query, relations);
 			assertFound(collection, "Collection", collectionId);
 
-			return withActions(collection, actionContext && collectionActions(actionContext));
+			let actions: ResourceActions | undefined;
+			if (actionContext !== undefined && (included === undefined || included.has("actions"))) actions = collectionActions(actionContext);
+
+			return withActions(collection, actions);
 		});
 	}
 

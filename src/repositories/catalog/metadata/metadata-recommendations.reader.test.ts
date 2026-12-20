@@ -4,7 +4,7 @@ import { MIB } from "@/utils/bytes/bytes.utils";
 import { assertFound } from "@/utils/errors/domain.errors";
 import { budgetsFromMemory } from "../../../../tests/helpers/budgets.helper";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
-import { insertMetadataCrew, insertPeople } from "../../../../tests/helpers/rows.fixture";
+import { insertMetadata, insertMetadataCrew, insertPeople } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { metadataRepository } from "./metadata.repository";
 import {
@@ -66,6 +66,29 @@ describe("similar titles cache", () => {
 		const card = await metadataRepository.findByIdForRead("meta-a");
 		assertFound(card, "Metadata", "meta-a");
 		expect(idsOf(await metadataRepository.findSimilarPage("meta-a", { limit: 2 }, card))).toEqual(["meta-b"]);
+	});
+
+	test("a page past the similar window answers exactly its limit of ids", async () => {
+		// Offset + limit above the ranked window (512) takes the direct read; the
+		// repository fetches one lookahead row per read to know a next page exists.
+		const rows = Array.from({ length: 515 }, (_, index) => ({
+			id: `meta-w-${String(index).padStart(3, "0")}`,
+			stableKey: `meta-w-${index}`,
+			title: `Window ${index}`,
+			type: "movie" as const,
+			releaseDate: "2020-01-01",
+		}));
+		await insertMetadata(db.client(), [
+			...rows,
+			{ id: "meta-source", stableKey: "meta-source", title: "Source", type: "movie", releaseDate: "2020-01-01" },
+		]);
+
+		const page = await metadataRepository.findSimilarPage("meta-source", { limit: 257, page: 2 });
+
+		// The fallback ranking orders by id DESC; offset 257 of 515 leaves ids 257..1.
+		const expectedIds = Array.from({ length: 257 }, (_, index) => `meta-w-${String(257 - index).padStart(3, "0")}`);
+		expect(page.data.map((row) => row.id)).toEqual(expectedIds);
+		expect(page.total).toBe(515);
 	});
 
 	test("a projection change does not change the cached ranking", async () => {

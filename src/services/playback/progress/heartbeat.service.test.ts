@@ -340,6 +340,27 @@ describe("heartbeat progress persistence throttle", () => {
 	});
 });
 
+describe("heartbeat pending pruning", () => {
+	test("evicts the oldest pending session first, skipping the current one", async () => {
+		const { service, calls, advanceTo } = createService({ activeSessionCount: () => 1, isSessionActive: () => true });
+
+		advanceTo(0);
+		// The current session is the OLDEST pending entry, so an eviction that ignored the
+		// current-session guard would flush it first and the expected order below would change.
+		await service.execute("s-new", { position: 30 });
+		await service.execute("s-old", { position: 10 });
+		await service.execute("s-mid", { position: 20 });
+
+		advanceTo(40_000);
+		await service.execute("s-new", { position: 40 });
+
+		const positions = calls.progressUpdates.map((update) => (update.progress as { position?: number }).position);
+		// The first three writes are the sessions' own heartbeats; the prune then flushes
+		// the two non-current sessions in insertion order before the current one writes.
+		expect(positions.slice(3)).toEqual([10, 20, 40]);
+	});
+});
+
 async function seedFile(): Promise<string> {
 	await insertUsers(db.client(), { id: "user-1", name: "Alice", email: "alice@example.test", emailVerified: true });
 	await insertProfiles(db.client(), { id: "profile-1", userId: "user-1", name: "Main" });

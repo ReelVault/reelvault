@@ -33,6 +33,19 @@ describe("collectionsService.create", () => {
 	});
 });
 
+describe("collectionsService detail actions", () => {
+	test("a route include set keeps the action block only when it names actions", async () => {
+		await insertCollections(db.client(), { id: "c-include", stableKey: "collection:include", name: "Include" });
+		const context = toResourceActionContext({ role: "admin" }, null, { trickplay: false, downloads: true, cast: false, discovery: false });
+
+		const kept = await collectionsService.getById("c-include", undefined, context, new Set(["actions"]));
+		const pruned = await collectionsService.getById("c-include", undefined, context, new Set(["images"]));
+
+		expect(kept.actions).toEqual({ manage: { allowed: true } });
+		expect(pruned.actions).toBeUndefined();
+	});
+});
+
 describe("collectionsService detail relations and images", () => {
 	async function seedImageShelf() {
 		await insertCollections(db.client(), { id: "c-images", stableKey: "collection:images", name: "Images Shelf" });

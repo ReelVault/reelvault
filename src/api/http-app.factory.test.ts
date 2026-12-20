@@ -313,6 +313,41 @@ describe("search engine indexing", () => {
 		expect(response.headers.get("X-Robots-Tag")).toBe(NO_INDEX);
 	});
 
+	/**
+	 * Counts writes of the anti-indexing header while one real request runs: the
+	 * fetch boundary is the only writer that can rewrite a header the security
+	 * middleware already stamped on the response.
+	 */
+	async function countRobotsTagWrites(path: string, init?: RequestInit): Promise<number> {
+		const app = createHttpApp();
+		const originalSet = Headers.prototype.set;
+		let writes = 0;
+		Headers.prototype.set = function (this: Headers, name: string, value: string) {
+			if (name === "X-Robots-Tag") writes++;
+			return originalSet.call(this, name, value);
+		};
+		try {
+			await app.handle(new Request(`http://localhost:3030${path}`, init));
+		} finally {
+			Headers.prototype.set = originalSet;
+		}
+
+		return writes;
+	}
+
+	test("leaves the anti-indexing header a routed response already carries untouched", async () => {
+		expect(await countRobotsTagWrites("/v1/server")).toBe(0);
+	});
+
+	test("stamps the anti-indexing header on a preflight the security middleware does not reach", async () => {
+		const writes = await countRobotsTagWrites("/v1/auth/register", {
+			method: "OPTIONS",
+			headers: { origin: "http://localhost:5173", "access-control-request-method": "POST" },
+		});
+
+		expect(writes).toBe(1);
+	});
+
 	test("serves the robots directive at the root before the web wildcard", async () => {
 		const response = await createHttpApp().handle(new Request("http://localhost:3030/robots.txt"));
 

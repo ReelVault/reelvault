@@ -67,8 +67,11 @@ export const playlistTitlesReader = {
 		]);
 
 		const titles = new Map<string, PlaylistTitle>();
-		for (const row of [...movieRows, ...episodeRows]) {
-			titles.set(row.id, { id: row.id, contentRating: row.contentRating, playable: playable.has(row.id) });
+		// Two row groups, one pass each: merging them into a third array only to iterate it copies every row.
+		for (const rows of [movieRows, episodeRows]) {
+			for (const row of rows) {
+				titles.set(row.id, { id: row.id, contentRating: row.contentRating, playable: playable.has(row.id) });
+			}
 		}
 
 		return titles;

@@ -15,7 +15,6 @@ import { createCatalogResourceRoutes } from "@/api/routes/v1/shared/create-catal
 import { FieldsSchema, projectedResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { CollectionIdParams } from "@/api/schemas/common/route-params.schema";
 import { actorContext } from "@/api/utils/audit-context.utils";
-import { collectionActions } from "@/services/auth/permissions/resource-actions.service";
 import { collectionsService } from "@/services/catalog/collections.service";
 import { isRecord } from "@/utils/types/type.utils";
 
@@ -68,12 +67,11 @@ export const collectionRoutes = createCatalogResourceRoutes({
 		names: COLLECTION_INCLUDES,
 		prune: ["providers", "metadataCount", "posterImages", "actions"],
 		response: CollectionByIdResponseSchema,
-		augment: async (entity, included, context) => {
+		augment: async (entity, included) => {
 			const fragment: Record<string, unknown> = {};
 
-			if (included.has("actions")) {
-				fragment.actions = collectionActions(context.actionContext);
-			}
+			// `actions` is not rebuilt here: the detail read attached it and the prune
+			// step keeps it exactly when `include=actions` named it.
 			if (included.has("images")) {
 				const collectionId = stringField(entity, "id");
 

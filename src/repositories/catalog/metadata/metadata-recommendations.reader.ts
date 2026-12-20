@@ -336,7 +336,12 @@ function readScoredTotal({ client, metadataId, typeFilter, ratingFilter }: Simil
 }
 
 function pageIds(rows: RankedRow[], limit: number): string[] {
-	return (rows.length > limit ? rows.slice(0, limit) : rows).map((row) => row.id);
+	// The read fetches one lookahead row to learn whether a next page exists; truncating the
+	// mapped ids keeps a single array instead of the slice-then-map pair, for a validated limit.
+	const ids = rows.map((row) => row.id);
+	if (ids.length > limit) ids.length = limit;
+
+	return ids;
 }
 
 function sliceSimilarWindow(ranked: { ids: string[]; total: number }, limit: number, offset: number): { ids: string[]; total: number } {
