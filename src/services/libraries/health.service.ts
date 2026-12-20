@@ -53,7 +53,10 @@ function toPathHealth(
 /** Every library's paths as they are now: whether each exists, whether the watcher covers it, and when the library was last scanned. */
 export async function getLibraryHealth(): Promise<LibraryHealthResponse> {
 	return await runSafely(librariesLog, "getHealth", async () => {
-		const { data: libraries } = await librariesRepository.findPage({ limit: MAX_HEALTH_LIBRARIES });
+		// Only the paths are read below (each one is stat-ed here); the stats aggregate would be
+		// another full media-file scan (cold, or a per-path prefix scan per library path) whose
+		// result no health entry carries. Keep the paths, skip the stats.
+		const { data: libraries } = await librariesRepository.findPage({ limit: MAX_HEALTH_LIBRARIES }, { skipStats: true });
 		const unwatchable = toMap(libraryWatcherService.getUnwatchablePaths(), (failure) => failure.pathId);
 		const lastScans = await workerOperationRepository.findLatestLibraryScanTimes(libraries.map((library) => library.id));
 

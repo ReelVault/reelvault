@@ -144,3 +144,33 @@ describe("library health", () => {
 		expect(requestedScanIds).toEqual([["lib-1"]]);
 	});
 });
+
+describe("library health page read", () => {
+	test("the health report reads the library page without stats (the call is the invariant: health stats each path itself)", async () => {
+		const root = mkdtempSync(join(tmpdir(), "reelvault-health-skipstats-"));
+		tempDirs.push(root);
+		await insertLibraries(client(), { id: "lib-skipstats", name: "Skip stats", type: "movies" });
+		await insertLibraryPaths(client(), [{ id: "p-skipstats", libraryId: "lib-skipstats", stableKey: "lib-skipstats:root", path: root }]);
+
+		const realFindPage = librariesRepository.findPage.bind(librariesRepository);
+		const readOptions: unknown[] = [];
+		stubs.push(
+			stubMethod(librariesRepository, "findPage", (...args) => {
+				readOptions.push(args[1]);
+
+				return realFindPage(...args);
+			}),
+		);
+
+		const health = await librariesService.getHealth();
+
+		// Dropping { skipStats: true } makes the page read run the COUNT+SUM over media files the health
+		// fragment never returns; the paths must still be loaded, since each one is stat-ed below.
+		expect(readOptions).toEqual([{ skipStats: true }]);
+		expect(health.data).toContainEqual({
+			libraryId: "lib-skipstats",
+			lastScanAt: null,
+			paths: [{ pathId: "p-skipstats", path: root, exists: true, isDirectory: true, watchStatus: "watching" }],
+		});
+	});
+});
