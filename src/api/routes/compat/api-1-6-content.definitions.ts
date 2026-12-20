@@ -101,7 +101,7 @@ export const CONTENT_REWRITES: readonly Rewrite[] = [
 	{
 		method: "PUT",
 		from: "/me/media-files/:mediaFileId/playback-progress",
-		to: (p) => ({ method: "PUT", path: `/me/playback-progress/${enc(param(p, "mediaFileId"))}`, body: p.body }),
+		to: (p) => ({ method: "PUT", path: `/me/playback-progress/${enc(param(p, "mediaFileId"))}`, passthrough: true }),
 		reply: successReply,
 	},
 	{
@@ -123,7 +123,7 @@ export const CONTENT_REWRITES: readonly Rewrite[] = [
 	{ method: "GET", from: "/discover/upcoming", to: (p) => ({ method: "GET", path: "/calendar", rawQuery: p.rawQuery }) },
 	// Downloads are caller-owned.
 	{ method: "GET", from: "/downloads", to: (p) => ({ method: "GET", path: "/me/downloads", rawQuery: p.rawQuery }) },
-	{ method: "POST", from: "/downloads/prepare", to: (p) => ({ method: "POST", path: "/me/downloads", body: p.body }) },
+	{ method: "POST", from: "/downloads/prepare", to: () => ({ method: "POST", path: "/me/downloads", passthrough: true }) },
 	// Title state of the caller.
 	{
 		method: "GET",
@@ -159,11 +159,11 @@ export const CONTENT_REWRITES: readonly Rewrite[] = [
 	},
 	// Playlists are caller-owned, so they live under /me; the deletes and the reorder answered `{ success }`.
 	{ method: "GET", from: "/playlists", to: (p) => ({ method: "GET", path: "/me/playlists", rawQuery: p.rawQuery }) },
-	{ method: "POST", from: "/playlists", to: (p) => ({ method: "POST", path: "/me/playlists", body: p.body }) },
+	{ method: "POST", from: "/playlists", to: () => ({ method: "POST", path: "/me/playlists", passthrough: true }) },
 	{
 		method: "PATCH",
 		from: "/playlists/:playlistId",
-		to: (p) => ({ method: "PATCH", path: `/me/playlists/${enc(param(p, "playlistId"))}`, body: p.body }),
+		to: (p) => ({ method: "PATCH", path: `/me/playlists/${enc(param(p, "playlistId"))}`, passthrough: true }),
 	},
 	{
 		method: "DELETE",
@@ -179,7 +179,7 @@ export const CONTENT_REWRITES: readonly Rewrite[] = [
 	{
 		method: "POST",
 		from: "/playlists/:playlistId/items",
-		to: (p) => ({ method: "POST", path: `/me/playlists/${enc(param(p, "playlistId"))}/items`, body: p.body }),
+		to: (p) => ({ method: "POST", path: `/me/playlists/${enc(param(p, "playlistId"))}/items`, passthrough: true }),
 	},
 	{
 		method: "DELETE",
@@ -190,14 +190,14 @@ export const CONTENT_REWRITES: readonly Rewrite[] = [
 	{
 		method: "PUT",
 		from: "/playlists/:playlistId/items/order",
-		to: (p) => ({ method: "PUT", path: `/me/playlists/${enc(param(p, "playlistId"))}/items/order`, body: p.body }),
+		to: (p) => ({ method: "PUT", path: `/me/playlists/${enc(param(p, "playlistId"))}/items/order`, passthrough: true }),
 		reply: successReply,
 	},
 	// Downloads are caller-owned.
 	{
 		method: "PUT",
 		from: "/downloads/:jobId/pin",
-		to: (p) => ({ method: "PUT", path: `/me/downloads/${enc(param(p, "jobId"))}/pin`, body: p.body }),
+		to: (p) => ({ method: "PUT", path: `/me/downloads/${enc(param(p, "jobId"))}/pin`, passthrough: true }),
 	},
 	{
 		method: "GET",
@@ -249,7 +249,7 @@ export const CONTENT_REWRITES: readonly Rewrite[] = [
 	{
 		method: "PATCH",
 		from: "/subtitles/providers/:providerId",
-		to: (p) => ({ method: "PATCH", path: `/subtitle-providers/${enc(param(p, "providerId"))}`, body: p.body }),
+		to: (p) => ({ method: "PATCH", path: `/subtitle-providers/${enc(param(p, "providerId"))}`, passthrough: true }),
 	},
 	// Series and title state of the caller.
 	{
@@ -270,7 +270,7 @@ export const CONTENT_REWRITES: readonly Rewrite[] = [
 	{
 		method: "POST",
 		from: "/metadata/:metadataId/history",
-		to: (p) => ({ method: "POST", path: `/me/title-history/${enc(param(p, "metadataId"))}`, body: p.body }),
+		to: (p) => ({ method: "POST", path: `/me/title-history/${enc(param(p, "metadataId"))}`, passthrough: true }),
 		reply: successReply,
 	},
 	{

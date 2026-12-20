@@ -2,7 +2,13 @@ import { getSearchParams } from "@/utils/http/http.utils";
 import { logger } from "@/utils/logging/logger.utils";
 import { isRecord } from "@/utils/types/type.utils";
 import { OuterBodyRequiredError } from "./api-1-6.errors";
-import { type BodyTransform, canForwardHeadersDirectly, forwardedBodyLength, type UploadBody } from "./api-1-6-body.utils";
+import {
+	type BodyTransform,
+	canForwardHeadersDirectly,
+	forwardedBodyLength,
+	resolveTargetBody,
+	type UploadBody,
+} from "./api-1-6-body.utils";
 import type { LegacyResponseSet, LegacyRouteOptions } from "./api-1-6-route.types";
 
 /**
@@ -33,6 +39,12 @@ export interface Target {
 	 * `body` when both are set, exactly as `rawQuery` wins over `query`.
 	 */
 	bodyText?: string | undefined;
+	/**
+	 * The body is the caller's own: `targetRequest` hands the caller's bytes to the inner dispatch as sent
+	 * instead of re-encoding `body`, so the wrapper never parses it. A `body`/`bodyText` on the same target
+	 * still wins (a real rewrite), and a `raw` target already forwards its upload.
+	 */
+	passthrough?: boolean | undefined;
 	/** Forward the caller's bytes and content type untouched (an upload), instead of re-encoding `body` as JSON. */
 	raw?: boolean | undefined;
 }
@@ -368,7 +380,7 @@ export function verifyTotpTarget(p: RequestParts): Target {
 		return { method: "POST", path: "/auth/two-factor/verify", body: { method: "totp", code: bodyField(p.body, "code") } };
 	}
 
-	return { method: "POST", path: "/me/two-factor/confirm", body: p.body };
+	return { method: "POST", path: "/me/two-factor/confirm", passthrough: true };
 }
 
 /** One 1.6 route took the action in the body; 1.7 has one route per action. */
@@ -576,14 +588,7 @@ function targetUrl(sourceUrl: string, target: Target): string {
 
 export function targetRequest(source: Request, target: Target, upload: UploadBody, options: TargetRequestOptions = {}): Request {
 	const url = targetUrl(source.url, target);
-	const hasBody = target.body !== undefined || target.bodyText !== undefined;
-	const unchanged = hasBody && options.callerBody !== undefined && target.body === options.callerBody;
-	let payload: string | UploadBody | null = null;
-	if (!target.raw) {
-		if (target.bodyText !== undefined) payload = target.bodyText;
-		else if (unchanged) payload = upload;
-		else if (hasBody) payload = JSON.stringify(target.body);
-	}
+	const { hasBody, payload } = resolveTargetBody(target, upload, options.callerBody);
 	// A raw target forwards `upload` untouched.
 	const forwarded = target.raw ? upload : payload;
 	const init: RequestInit & { duplex?: "half" } = { method: target.method, body: forwarded };
@@ -691,15 +696,15 @@ export function moved(method: LegacyMethod, from: string, to: string, options: M
 			const targetMethod = options.as ?? method;
 			let body: unknown;
 			let bodyText: string | undefined;
+			let passthrough = false;
 			if (typeof options.body === "function") {
 				body = options.body(parts);
 			} else if (options.body) {
 				bodyText = options.body.bodyText(parts);
 				if (bodyText === undefined) body = options.body.body(parts);
 			} else if (BODY_METHODS.has(targetMethod) && options.raw !== true) {
-				// The caller's own body, forwarded untouched by `targetRequest`; a raw upload never
-				// reads it, so it never decodes it either.
-				body = parts.body;
+				// The caller's own body, forwarded as sent by `targetRequest`: never parse it here.
+				passthrough = true;
 			}
 
 			return {
@@ -708,6 +713,7 @@ export function moved(method: LegacyMethod, from: string, to: string, options: M
 				...(options.query ? { query: options.query(parts) } : { rawQuery: parts.rawQuery }),
 				body,
 				bodyText,
+				passthrough,
 				raw: options.raw,
 			};
 		},

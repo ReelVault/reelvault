@@ -50,10 +50,11 @@ interface RewriteTarget {
 
 /**
  * The target of one rewrite, built from byte-less parts first so a target that never reads the caller's
- * body — a raw upload above all — never pays to buffer it; a target that does read it rebuilds once with
- * the bytes loaded (a `to` is pure target construction, so building it twice changes nothing). A raw
- * target then forwards the caller's body stream itself, unless the bytes were already loaded to build
- * it or a reply mapper could still read them after the inner dispatch consumed the stream.
+ * body — a raw upload above all — never pays to buffer it; a target that does read it (a transform, or a
+ * passthrough target that forwards the caller's bytes as sent) rebuilds once with the bytes loaded (a
+ * `to` is pure target construction, so building it twice changes nothing). A raw target then forwards
+ * the caller's body stream itself, unless the bytes were already loaded to build it or a reply mapper
+ * could still read them after the inner dispatch consumed the stream.
  */
 async function rewriteTarget(rewrite: Rewrite, request: Request, params: Record<string, string>): Promise<RewriteTarget> {
 	const cookie = () => request.headers.get("cookie") ?? "";
@@ -66,6 +67,10 @@ async function rewriteTarget(rewrite: Rewrite, request: Request, params: Record<
 		const bytes = await request.arrayBuffer();
 		outer = { source: lazyRequestParts(params, request.url, cookie, bytes), bytes };
 		target = rewrite.to(outer.source.parts);
+	}
+	if (target.passthrough === true && outer.bytes === NO_BYTES) {
+		const bytes = await request.arrayBuffer();
+		outer = { source: lazyRequestParts(params, request.url, cookie, bytes), bytes };
 	}
 	let upload: ArrayBuffer | ReadableStream<Uint8Array> = outer.bytes;
 	if (target.raw === true && outer.bytes === NO_BYTES && rewrite.reply === undefined) {

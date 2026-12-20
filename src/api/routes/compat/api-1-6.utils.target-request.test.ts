@@ -259,6 +259,46 @@ test("a target body identical to the caller's parsed body forwards the caller's 
 	expect(await result.text()).toBe('{ "token": "t" }');
 });
 
+test("a passthrough target forwards the caller's bytes untouched, whitespace included", async () => {
+	const sent = '{ "type" : "web-push",  "token": "t" }';
+	const bytes = new TextEncoder().encode(sent).buffer;
+	const source = new Request("http://localhost/v1/x", { method: "POST", headers: { "content-type": "application/json" } });
+	const result = targetRequest(source, { method: "POST", path: "/me/x", passthrough: true }, bytes);
+
+	expect(result.headers.get("content-type")).toBe("application/json");
+	expect(result.headers.get("content-length")).toBe(String(bytes.byteLength));
+	expect(await result.text()).toBe(sent);
+});
+
+test("a passthrough target with an empty body sends no body, as an empty JSON text did before", async () => {
+	const source = new Request("http://localhost/v1/x", { method: "POST", headers: { "content-type": "application/json" } });
+	const result = targetRequest(source, { method: "POST", path: "/me/x", passthrough: true }, new ArrayBuffer(0));
+
+	expect(result.headers.get("content-type")).toBeNull();
+	expect(result.headers.get("content-length")).toBeNull();
+	expect(await result.text()).toBe("");
+});
+
+test("a passthrough target with a whitespace-only body sends no body, as it parsed to nothing before", async () => {
+	const source = new Request("http://localhost/v1/x", { method: "POST", headers: { "content-type": "application/json" } });
+	const result = targetRequest(source, { method: "POST", path: "/me/x", passthrough: true }, new TextEncoder().encode(" \n\t ").buffer);
+
+	expect(result.headers.get("content-type")).toBeNull();
+	expect(await result.text()).toBe("");
+});
+
+// Parity fact from the 1.6 contract, not from today's code: v1.6.1 answered malformed JSON with a 400
+// `validation.invalid_request` carrying no details, so the bytes are forwarded as sent, not dropped.
+test("a malformed JSON body is forwarded as sent instead of being dropped", async () => {
+	const sent = '{"truncated":';
+	const bytes = new TextEncoder().encode(sent).buffer;
+	const source = new Request("http://localhost/v1/x", { method: "POST", headers: { "content-type": "application/json" } });
+	const result = targetRequest(source, { method: "POST", path: "/me/x", passthrough: true }, bytes);
+
+	expect(result.headers.get("content-type")).toBe("application/json");
+	expect(await result.text()).toBe(sent);
+});
+
 test("a raw upload reaches its 1.7 route byte for byte with its content type", async () => {
 	const source = new Request("http://localhost/v1/profiles/p1/avatar", {
 		method: "POST",

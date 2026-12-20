@@ -62,9 +62,13 @@ export const ACCOUNT_REWRITES: readonly Rewrite[] = [
 		to: (p) => ({ method: "DELETE", path: `/me/notifications/${enc(param(p, "notificationId"))}` }),
 		reply: deletedOneReply,
 	},
-	{ method: "POST", from: "/notifications/delete", to: (p) => ({ method: "POST", path: "/me/notifications/bulk-delete", body: p.body }) },
+	{
+		method: "POST",
+		from: "/notifications/delete",
+		to: () => ({ method: "POST", path: "/me/notifications/bulk-delete", passthrough: true }),
+	},
 	// Push devices are a /me collection.
-	{ method: "POST", from: "/notifications/devices", to: (p) => ({ method: "POST", path: "/me/push-devices", body: p.body }) },
+	{ method: "POST", from: "/notifications/devices", to: () => ({ method: "POST", path: "/me/push-devices", passthrough: true }) },
 	{
 		method: "DELETE",
 		from: "/notifications/devices/:deviceId",
@@ -81,12 +85,12 @@ export const ACCOUNT_REWRITES: readonly Rewrite[] = [
 	{
 		method: "POST",
 		from: "/profiles",
-		to: (p) => ({ method: "POST", path: "/me/profiles", rawQuery: p.rawQuery, body: p.body }),
+		to: (p) => ({ method: "POST", path: "/me/profiles", rawQuery: p.rawQuery, passthrough: true }),
 	},
 	{
 		method: "PATCH",
 		from: "/profiles/:profileId",
-		to: (p) => ({ method: "PATCH", path: `/me/profiles/${enc(param(p, "profileId"))}`, rawQuery: p.rawQuery, body: p.body }),
+		to: (p) => ({ method: "PATCH", path: `/me/profiles/${enc(param(p, "profileId"))}`, rawQuery: p.rawQuery, passthrough: true }),
 	},
 	{
 		method: "GET",
@@ -102,7 +106,7 @@ export const ACCOUNT_REWRITES: readonly Rewrite[] = [
 	{
 		method: "POST",
 		from: "/profiles/switch",
-		to: (p) => ({ method: "PATCH", path: "/me/sessions/current", body: p.body }),
+		to: () => ({ method: "PATCH", path: "/me/sessions/current", passthrough: true }),
 	},
 	{
 		method: "GET",
@@ -112,7 +116,7 @@ export const ACCOUNT_REWRITES: readonly Rewrite[] = [
 	{
 		method: "PATCH",
 		from: "/profiles/:profileId/preferences",
-		to: (p) => ({ method: "PATCH", path: `/me/profiles/${enc(param(p, "profileId"))}/preferences`, body: p.body }),
+		to: (p) => ({ method: "PATCH", path: `/me/profiles/${enc(param(p, "profileId"))}/preferences`, passthrough: true }),
 	},
 	{
 		method: "POST",
@@ -120,13 +124,13 @@ export const ACCOUNT_REWRITES: readonly Rewrite[] = [
 		to: (p) => ({ method: "PUT", path: `/me/profiles/${enc(param(p, "profileId"))}/avatar`, raw: true }),
 	},
 	// Account security moved under /me; the password and two-factor answers keep their shapes.
-	{ method: "POST", from: "/auth/change-password", to: (p) => ({ method: "PUT", path: "/me/password", body: p.body }) },
-	{ method: "POST", from: "/auth/two-factor/enable", to: (p) => ({ method: "POST", path: "/me/two-factor", body: p.body }) },
-	{ method: "POST", from: "/auth/two-factor/disable", to: (p) => ({ method: "POST", path: "/me/two-factor/disable", body: p.body }) },
+	{ method: "POST", from: "/auth/change-password", to: () => ({ method: "PUT", path: "/me/password", passthrough: true }) },
+	{ method: "POST", from: "/auth/two-factor/enable", to: () => ({ method: "POST", path: "/me/two-factor", passthrough: true }) },
+	{ method: "POST", from: "/auth/two-factor/disable", to: () => ({ method: "POST", path: "/me/two-factor/disable", passthrough: true }) },
 	{
 		method: "POST",
 		from: "/auth/two-factor/generate-backup-codes",
-		to: (p) => ({ method: "POST", path: "/me/two-factor/backup-codes", body: p.body }),
+		to: () => ({ method: "POST", path: "/me/two-factor/backup-codes", passthrough: true }),
 	},
 	{ method: "POST", from: "/auth/two-factor/verify-totp", to: verifyTotpTarget },
 	// Profile preference resets and copies.
@@ -138,7 +142,7 @@ export const ACCOUNT_REWRITES: readonly Rewrite[] = [
 	{
 		method: "POST",
 		from: "/profiles/:profileId/preferences/copy",
-		to: (p) => ({ method: "POST", path: `/me/profiles/${enc(param(p, "profileId"))}/preferences/copy`, body: p.body }),
+		to: (p) => ({ method: "POST", path: `/me/profiles/${enc(param(p, "profileId"))}/preferences/copy`, passthrough: true }),
 	},
 	// Account security.
 	{

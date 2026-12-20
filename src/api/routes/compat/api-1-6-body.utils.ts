@@ -14,6 +14,39 @@ export function forwardedBodyLength(forwarded: ForwardedBody, source: Request): 
 	return null;
 }
 
+/** The bytes JSON allows around a value: space, tab, line feed, carriage return. */
+function isJsonWhitespace(code: number): boolean {
+	return code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d;
+}
+
+/**
+ * Whether a forwarded body carries a JSON value at all: an empty or all-whitespace buffered body is no body,
+ * exactly as parsing it yielded nothing before. Any other text counts as a body (only a full parse could
+ * tell an invalid one apart), so the scan stops at the first non-whitespace byte of a real body.
+ */
+function hasForwardedBytes(upload: UploadBody): boolean {
+	if (!(upload instanceof ArrayBuffer)) return true;
+	const bytes = new Uint8Array(upload);
+	for (const byte of bytes) {
+		if (!isJsonWhitespace(byte)) return true;
+	}
+
+	return false;
+}
+
+/** The body one target forwards (and whether it carries one), resolved without parsing a passthrough target's caller body. */
+export function resolveTargetBody(target: Target, upload: UploadBody, callerBody: unknown): { hasBody: boolean; payload: ForwardedBody } {
+	if (target.raw === true) return { hasBody: false, payload: null };
+	if (target.bodyText !== undefined) return { hasBody: true, payload: target.bodyText };
+	if (target.passthrough === true && target.body === undefined) {
+		return hasForwardedBytes(upload) ? { hasBody: true, payload: upload } : { hasBody: false, payload: null };
+	}
+	if (callerBody !== undefined && target.body === callerBody) return { hasBody: true, payload: upload };
+	if (target.body !== undefined) return { hasBody: true, payload: JSON.stringify(target.body) };
+
+	return { hasBody: false, payload: null };
+}
+
 /** Whether every header adjustment below would be a no-op, so the caller's headers can pass straight through. */
 export function canForwardHeadersDirectly(
 	source: Request,
@@ -42,11 +75,7 @@ export function canForwardHeadersDirectly(
 /** The index just after the next non-whitespace character at or after `start`. */
 function skipJsonWs(text: string, start: number): number {
 	let i = start;
-	while (i < text.length) {
-		const code = text.charCodeAt(i);
-		if (code !== 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) break;
-		i++;
-	}
+	while (i < text.length && isJsonWhitespace(text.charCodeAt(i))) i++;
 
 	return i;
 }

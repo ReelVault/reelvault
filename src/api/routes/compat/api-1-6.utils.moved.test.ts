@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { moved, type RequestParts } from "./api-1-6.utils";
+import { lazyRequestParts, moved, type RequestParts } from "./api-1-6.utils";
+import { withBody } from "./api-1-6-body.utils";
 
 interface MovedPathCase {
 	title: string;
@@ -93,3 +94,27 @@ for (const row of CASES) {
 		expect(result.path).toBe(row.expected);
 	});
 }
+
+test("a moved identity route declares the caller's body as passthrough and never parses it", () => {
+	const source = lazyRequestParts({}, "http://localhost/v1/x", "", new TextEncoder().encode('{"level":1}').buffer);
+	const target = moved("POST", "/x", "/y").to(source.parts);
+
+	expect(target.passthrough).toBe(true);
+	expect(source.parsedBody).toBeUndefined();
+});
+
+test("a moved raw route forwards its upload instead of declaring a passthrough body", () => {
+	const source = lazyRequestParts({}, "http://localhost/v1/x", "", new TextEncoder().encode("bytes").buffer);
+	const target = moved("POST", "/x", "/y", { raw: true }).to(source.parts);
+
+	expect(target.raw).toBe(true);
+	expect(target.passthrough).toBe(false);
+});
+
+test("a moved transform route still parses the caller's body", () => {
+	const source = lazyRequestParts({}, "http://localhost/v1/x", "", new TextEncoder().encode('{"dryRun":true,"a":1}').buffer);
+	const target = moved("POST", "/x/preview", "/x", { body: withBody({ dryRun: true }) }).to(source.parts);
+
+	expect(source.parsedBody).toEqual({ dryRun: true, a: 1 });
+	expect(target.body).toEqual({ dryRun: true, a: 1 });
+});

@@ -283,7 +283,7 @@ export const TITLE_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 			method: "POST",
 			path: `/metadata/${enc(param(p, "metadataId"))}/provider-links`,
 			rawQuery: p.rawQuery,
-			body: p.body,
+			passthrough: true,
 		}),
 	},
 	// Track selection is a read-only field of the media-file preferences.
