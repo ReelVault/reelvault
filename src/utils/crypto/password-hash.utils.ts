@@ -1,4 +1,5 @@
 import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
+import { withCryptoSlot } from "./crypto.utils";
 
 const HASH_ALGORITHM = "scrypt";
 const HASH_FORMAT_VERSION = 1;
@@ -97,7 +98,12 @@ function parsePasswordHash(storedHash: string): ParsedPasswordHash | undefined {
 	return { version: "legacy", params, salt, keyHex };
 }
 
+/** scrypt at N=2^17 allocates ~128 MiB, so derivation waits for a shared crypto slot like PIN hashing. */
 function deriveKey(password: string, salt: string, params: PasswordHashParams): Promise<Buffer> {
+	return withCryptoSlot(() => scryptKey(password, salt, params));
+}
+
+function scryptKey(password: string, salt: string, params: PasswordHashParams): Promise<Buffer> {
 	return new Promise<Buffer>((resolve, reject) => {
 		scrypt(
 			password.normalize("NFKC"),

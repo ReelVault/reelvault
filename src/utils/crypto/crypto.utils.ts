@@ -117,25 +117,31 @@ export function secureRandomInt(min: number, max: number): number {
 /** Modular-crypt prefixes Bun.password emits and verifies: argon2id (the default), bcrypt and scrypt. */
 const HASH_PREFIX_REGEX = /^\$(?:argon2id|scrypt|2[ab])\$/;
 
-/** Argon2id PIN hashing allocates ~64 MiB per call; cap concurrent calls so request floods cannot exhaust RAM. */
-const PIN_CRYPTO_MAX_CONCURRENCY = 2;
-let activePinCrypto = 0;
-const pinCryptoWaiters: Array<() => void> = [];
+/**
+ * Native password hashing allocates per call: argon2id PINs ~64 MiB, account
+ * passwords (scrypt N=2^17, r=8) ~128 MiB. The thread pool would run 4 at
+ * once, so a request flood can exhaust a small host; cap concurrent hashes at
+ * 2 and queue the rest. One cap shared by PIN and account-password hashing
+ * bounds the worst case to 2 × 128 MiB whichever path fills the slots.
+ */
+const CRYPTO_MAX_CONCURRENCY = 2;
+let activeCrypto = 0;
+const cryptoWaiters: Array<() => void> = [];
 
-async function withPinCryptoSlot<T>(work: () => Promise<T>): Promise<T> {
-	if (activePinCrypto < PIN_CRYPTO_MAX_CONCURRENCY) {
-		activePinCrypto++;
+export async function withCryptoSlot<T>(work: () => Promise<T>): Promise<T> {
+	if (activeCrypto < CRYPTO_MAX_CONCURRENCY) {
+		activeCrypto++;
 	} else {
 		await new Promise<void>((resolve) => {
-			pinCryptoWaiters.push(resolve);
+			cryptoWaiters.push(resolve);
 		});
 	}
 	try {
 		return await work();
 	} finally {
-		const next = pinCryptoWaiters.shift();
+		const next = cryptoWaiters.shift();
 		if (next) next();
-		else activePinCrypto--;
+		else activeCrypto--;
 	}
 }
 
@@ -152,7 +158,7 @@ export function isProfilePinHashed(storedPin: string): boolean {
 export async function hashProfilePin(pin: string | undefined | null): Promise<string | undefined> {
 	if (!pin) return undefined;
 
-	return await withPinCryptoSlot(() => password.hash(pin));
+	return await withCryptoSlot(() => password.hash(pin));
 }
 
 /**
@@ -164,7 +170,7 @@ export async function hashProfilePin(pin: string | undefined | null): Promise<st
 export async function verifyProfilePin(storedPin: string, providedPin: string): Promise<boolean> {
 	if (isProfilePinHashed(storedPin)) {
 		try {
-			return await withPinCryptoSlot(() => password.verify(providedPin, storedPin));
+			return await withCryptoSlot(() => password.verify(providedPin, storedPin));
 		} catch (error) {
 			throw new DomainError("internal", "Profile PIN verification failed", { code: "internal", cause: error });
 		}

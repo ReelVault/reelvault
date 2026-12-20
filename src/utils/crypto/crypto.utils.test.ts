@@ -1,7 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { password } from "bun";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
-import { assertChecksumMatches, hashProfilePin, secretFingerprint, secureRandomInt, verifyProfilePin } from "./crypto.utils";
+import {
+	assertChecksumMatches,
+	hashProfilePin,
+	secretFingerprint,
+	secureRandomInt,
+	verifyProfilePin,
+	withCryptoSlot,
+} from "./crypto.utils";
 
 describe("profile pin utils", () => {
 	test("hashes a pin with argon2id and verifies it", async () => {
@@ -53,6 +60,14 @@ describe("profile pin utils", () => {
 		} finally {
 			verify.restore();
 		}
+	});
+
+	test("releases a crypto slot when the work rejects", async () => {
+		await expect(withCryptoSlot(() => Promise.reject(new Error("first")))).rejects.toThrow("first");
+		await expect(withCryptoSlot(() => Promise.reject(new Error("second")))).rejects.toThrow("second");
+
+		// Both slots must be free again, or this third job never settles.
+		await expect(withCryptoSlot(() => Promise.resolve("ran"))).resolves.toBe("ran");
 	});
 
 	test("reports a malformed stored hash as an internal failure instead of a wrong PIN", async () => {

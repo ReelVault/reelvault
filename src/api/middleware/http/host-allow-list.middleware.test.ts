@@ -1,7 +1,8 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { env } from "@/config/env.config";
+import { serverConfig } from "@/config/server/server.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { currentLogLevel, setLogLevel } from "@/utils/logging/logger.utils";
 import { hostAllowListMiddleware } from "./host-allow-list.middleware";
@@ -20,6 +21,13 @@ afterEach(() => {
 
 function probe(host: string): Promise<Response> {
 	return app.handle(new Request("http://localhost:3030/probe", { headers: { host } }));
+}
+
+function refusalLines(chunks: string[]): string[] {
+	return chunks
+		.join("")
+		.split("\n")
+		.filter((candidate) => candidate.includes('"msg":"Request host is not allowed"'));
 }
 
 describe("host allow-list", () => {
@@ -49,10 +57,14 @@ describe("host allow-list", () => {
 		expect(await response.json()).toMatchObject({ statusCode: 421, code: "network.host_not_allowed" });
 	});
 
-	test("logs a refused host with a redacted cast-link path", async () => {
+	test("warns once per window for refused hosts and keeps the cast-link path redacted", async () => {
 		systemSettingsStore.setRuntimeValue("network.allowedHosts", ["nas.lan"]);
 		const previousLevel = currentLogLevel();
 		setLogLevel("info");
+		// One window after any refusal an earlier test logged at the real time.
+		const windowMs = serverConfig.api.rateLimit.cleanupWindowMs;
+		const refusedAt = Date.now() + windowMs;
+		setSystemTime(new Date(refusedAt));
 		const chunks: string[] = [];
 		const stdout = spyOn(process.stdout, "write").mockImplementation((chunk: string | Uint8Array) => {
 			chunks.push(chunk.toString());
@@ -67,17 +79,22 @@ describe("host allow-list", () => {
 			);
 
 			expect(response.status).toBe(421);
+			for (let index = 0; index < 999; index++) {
+				await probe("evil.example.org:3030");
+			}
+			expect(refusalLines(chunks)).toHaveLength(1);
+
+			setSystemTime(new Date(refusedAt + windowMs + 1));
+			await probe("evil.example.org:3030");
 		} finally {
 			stdout.mockRestore();
 			setLogLevel(previousLevel);
+			setSystemTime();
 		}
 
-		const line = chunks
-			.join("")
-			.split("\n")
-			.find((candidate) => candidate.includes('"msg":"Request host is not allowed"'));
-		expect(line).toBeDefined();
-		expect(JSON.parse(line ?? "{}")).toMatchObject({
+		const lines = refusalLines(chunks);
+		expect(lines).toHaveLength(2);
+		expect(JSON.parse(lines[0] ?? "{}")).toMatchObject({
 			msg: "Request host is not allowed",
 			host: "evil.example.org:3030",
 			path: "/v1/playback-sessions/session-1/cast/:link/playlist",

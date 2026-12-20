@@ -3,6 +3,7 @@ import { Elysia } from "elysia";
 import { applySecurityHeaders } from "@/api/middleware/security/security-headers.utils";
 import { problemDetails } from "@/api/utils/problem-details.utils";
 import { env } from "@/config/env.config";
+import { serverConfig } from "@/config/server/server.config";
 import { redactCastLinkPath } from "@/modules/streaming/cast/cast-token.utils";
 import { getNormalizedPathname, normalizeHttpUrl } from "@/utils/http/http.utils";
 import { getNormalizedAllowedHosts, hasAllowedHosts, isRequestOriginAllowed } from "@/utils/http/origin-trust.utils";
@@ -160,18 +161,35 @@ function isRequestHostAccepted(request: Request): boolean {
 	return hostName !== undefined && isHostListed(hostName);
 }
 
+/**
+ * At most one refusal warning per window. The refusal runs at onRequest, before
+ * the rate limiter, so an unauthenticated client replaying a refused Host could
+ * otherwise force unbounded log records and disk writes. Same window as the
+ * rate-limit denial audit.
+ */
+let lastHostRefusalWarnAt = Number.NEGATIVE_INFINITY;
+
+function shouldWarnHostRefusal(now: number): boolean {
+	if (now - lastHostRefusalWarnAt < serverConfig.api.rateLimit.cleanupWindowMs) return false;
+	lastHostRefusalWarnAt = now;
+
+	return true;
+}
+
 export const hostAllowListMiddleware = new Elysia({ name: "HostAllowList" }).onRequest(({ request }) => {
 	if (isRequestHostAccepted(request)) return;
 
 	// The request stops at onRequest, before the request logger middleware can
 	// derive its access line, so the refusal is logged here with the Host value.
-	logger.warn("Request host is not allowed", {
-		host: request.headers.get("host")?.slice(0, 255),
-		path: redactCastLinkPath(getNormalizedPathname(request)),
-		method: request.method,
-		status: MISDIRECTED_STATUS,
-		code: HOST_NOT_ALLOWED_CODE,
-	});
+	if (shouldWarnHostRefusal(Date.now())) {
+		logger.warn("Request host is not allowed", {
+			host: request.headers.get("host")?.slice(0, 255),
+			path: redactCastLinkPath(getNormalizedPathname(request)),
+			method: request.method,
+			status: MISDIRECTED_STATUS,
+			code: HOST_NOT_ALLOWED_CODE,
+		});
+	}
 
 	return misdirectedResponse(request);
 });

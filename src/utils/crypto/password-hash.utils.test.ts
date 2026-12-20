@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { password } from "bun";
+import { stubMethod } from "../../../tests/helpers/method-stub.helper";
+import { verifyProfilePin } from "./crypto.utils";
 import { ACCOUNT_PASSWORD_HASH_PARAMS, hashAccountPassword, passwordHashNeedsRehash, verifyAccountPassword } from "./password-hash.utils";
 
 /** Better Auth's previous scrypt output for "legacy-password" with a fixed 16-byte salt, computed outside the module. */
@@ -30,6 +33,31 @@ describe("account password hashing", () => {
 
 		const current = await hashAccountPassword("current-password");
 		expect(passwordHashNeedsRehash(current)).toBe(false);
+	});
+
+	test("queues a PIN verification behind two in-flight account password hashes", async () => {
+		let pinRan = false;
+		const verify = stubMethod(password, "verify", () => {
+			pinRan = true;
+
+			return Promise.resolve(true);
+		});
+		try {
+			const first = hashAccountPassword("shared-slot-password");
+			const second = hashAccountPassword("shared-slot-password");
+			const pin = verifyProfilePin("$argon2id$stored-hash", "1234");
+
+			// Both crypto slots are held by the hashes, so the PIN cannot start yet.
+			expect(pinRan).toBe(false);
+
+			const [firstHash, secondHash] = await Promise.all([first, second]);
+			expect(firstHash.startsWith("$scrypt$v=1$")).toBe(true);
+			expect(secondHash.startsWith("$scrypt$v=1$")).toBe(true);
+			await pin;
+			expect(pinRan).toBe(true);
+		} finally {
+			verify.restore();
+		}
 	});
 
 	test("refuses a malformed hash instead of accepting it", async () => {
