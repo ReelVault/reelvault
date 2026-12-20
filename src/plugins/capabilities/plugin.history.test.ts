@@ -405,6 +405,39 @@ describe("pluginHistoryService.stats", () => {
 	});
 });
 
+describe("pluginHistoryService.stats top-list caps", () => {
+	test("caps each top list at the host limit, keeping the tie order at the boundary", async () => {
+		const files: string[] = [];
+		for (let index = 0; index < 6; index++) files.push(await seedTitle(`meta-${index}`));
+		await insertGenres(
+			db.client(),
+			Array.from({ length: 6 }, (_, index) => ({ id: `genre-${index}`, stableKey: `genre-${index}`, name: `G${index}` })),
+		);
+		await db
+			.client()
+			.insert(schema.metadataGenres)
+			.values(Array.from({ length: 6 }, (_, index) => ({ metadataId: `meta-${index}`, genreId: `genre-${index}` })));
+		const now = new Date();
+		for (const [index, mediaFileId] of files.entries()) {
+			await insertWatchedHistory(db.client(), {
+				id: `play-${index}`,
+				mediaFileId,
+				profileId: "profile-1",
+				durationWatched: 60,
+				isFullWatch: false,
+				watchedAt: now,
+				createdAt: now,
+				updatedAt: now,
+			});
+		}
+
+		const stats = await withRequestContext(() => pluginHistoryService.stats(HISTORY_PLUGIN_ID));
+
+		expect(stats.topMetadataIds).toEqual(Array.from({ length: 5 }, (_, index) => ({ metadataId: `meta-${index}`, count: 1 })));
+		expect(stats.topGenres).toEqual(Array.from({ length: 5 }, (_, index) => ({ genre: `G${index}`, count: 1 })));
+	});
+});
+
 describe("pluginHistoryService plugin binding", () => {
 	test("refuses history when the request context belongs to another plugin", async () => {
 		await seedWatches();
