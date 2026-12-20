@@ -13,7 +13,7 @@ import { providersRepository } from "@/repositories/catalog/providers.repository
 import { hasEntry } from "@/utils/array/array.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { applyMetadataStatsChange, applyMissingTranslationDelta, readMetadataStatsRow } from "./metadata-stats.repository";
-import { findMetadataProvider, logger, metadataProviders, metadataTable, normalizeProviderLinks } from "./metadata-tables.utils";
+import { findMetadataProvider, metadataProviders, metadataTable, normalizeProviderLinks } from "./metadata-tables.utils";
 import { findById, getLockedFields } from "./queries.reader";
 import { changedRefreshColumns, type MetadataRefreshValues, type StoredRefreshValues } from "./refresh-values.utils";
 import { refreshSortKeys } from "./sort-key.writer";
@@ -312,7 +312,7 @@ export async function findOrCreateMetadata({
 	if (existingLink?.metadata) {
 		await linkProviders(existingLink.metadata.id, type, links, tx);
 
-		return { metadata: existingLink.metadata, created: false };
+		return { metadata: existingLink.metadata, created: false, linkedProviders: [] };
 	}
 
 	const stableKey = createProviderStableKey({ providerName, entityType: type, externalId: results.externalId });
@@ -350,12 +350,9 @@ export async function findOrCreateMetadata({
 
 	await linkProviders(metadata.id, type, links, tx);
 
-	logger.info("Metadata linked to providers", {
-		metadataId: metadata.id,
-		providers: links.map((link) => link.name),
-	});
-
-	return { metadata: metadataWithStableKey, created };
+	// Reported, not logged here: this runs inside the caller's write transaction,
+	// and a log record would extend the BEGIN IMMEDIATE lock hold.
+	return { metadata: metadataWithStableKey, created, linkedProviders: links.map((link) => link.name) };
 }
 
 export async function linkProviders(

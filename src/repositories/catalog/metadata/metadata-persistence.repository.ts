@@ -23,6 +23,7 @@ import { metadataRepository } from "./metadata.repository";
 import { metadataExternalIdsRepository } from "./metadata-external-ids.repository";
 import { metadataMergeRepository } from "./metadata-merge.repository";
 import { applyMetadataStatsChange, readMetadataStatsRow } from "./metadata-stats.repository";
+import { logger } from "./metadata-tables.utils";
 import { refreshRatingValue } from "./rating-value.writer";
 import { findUnchangedRelations, isRelationLocked, type LockedRelation } from "./unchanged-relations.reader";
 
@@ -59,9 +60,9 @@ class MetadataPersistenceRepository {
 		metadata: ProviderMetadataResult;
 		matchScore?: number | undefined;
 	}) {
-		return await databaseFactory.transaction(
+		const { linkedProviders, ...metadataResult } = await databaseFactory.transaction(
 			async (tx) => {
-				const metadataResult = await metadataRepository.findOrCreateMetadata({
+				const result = await metadataRepository.findOrCreateMetadata({
 					type,
 					results: metadata,
 					providerName,
@@ -71,14 +72,22 @@ class MetadataPersistenceRepository {
 					mergeConflict: async (targetId, sourceId) => await metadataMergeRepository.merge(targetId, sourceId, type),
 				});
 				let personImages: MetadataPersonImages = [];
-				if (metadataResult.created) {
-					personImages = await this.createMetadataRelations(metadataResult.metadata.id, providerName, metadata, tx);
+				if (result.created) {
+					personImages = await this.createMetadataRelations(result.metadata.id, providerName, metadata, tx);
 				}
 
-				return { ...metadataResult, personImages };
+				return { ...result, personImages };
 			},
 			{ immediate: true },
 		);
+		// After the commit: a log record inside the transaction would extend the
+		// BEGIN IMMEDIATE write-lock hold, and a rolled-back write must not report
+		// a provider link that was never stored.
+		if (linkedProviders.length > 0) {
+			logger.info("Metadata linked to providers", { metadataId: metadataResult.metadata.id, providers: linkedProviders });
+		}
+
+		return metadataResult;
 	}
 
 	async rematchProviderMetadata({

@@ -2,18 +2,22 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { LogMeta } from "@reelvault/sdk/common";
 import { eq, inArray } from "drizzle-orm";
 import { DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { insertEpisodes, insertMetadata } from "../../../../tests/helpers/rows.fixture";
 import { metadataPersistenceRepository } from "./metadata-persistence.repository";
+import { logger } from "./metadata-tables.utils";
 
 /** Test database with statement counting enabled, for the write-batching assertions. */
 function useCountedTestDatabase() {
 	let factory: DatabaseFactory | undefined;
 	let tempDir = "";
 	let spies: Array<{ mockRestore(): void }> = [];
+	/** Write-transaction boundaries plus anything a test records between them, in order. */
+	let events: string[] = [];
 	const current = (): DatabaseFactory => {
 		if (!factory) throw new Error("The test database is only available inside a test");
 
@@ -22,11 +26,18 @@ function useCountedTestDatabase() {
 
 	beforeEach(() => {
 		tempDir = mkdtempSync(join(tmpdir(), "rv-test-db-"));
+		events = [];
 		factory = new DatabaseFactory(join(tempDir, "test.sqlite"), { queryStats: true });
 		factory.migrate();
 		spies = [
 			spyOn(databaseFactory, "getClient").mockImplementation((options) => current().getClient(options)),
-			spyOn(databaseFactory, "transaction").mockImplementation((callback, options) => current().transaction(callback, options)),
+			spyOn(databaseFactory, "transaction").mockImplementation(async (callback, options) => {
+				events.push("begin");
+				const result = await current().transaction(callback, options);
+				events.push("commit");
+
+				return result;
+			}),
 		];
 	});
 
@@ -40,6 +51,7 @@ function useCountedTestDatabase() {
 		client: () => current().getClient(),
 		statements: () => current().getQueryStats().queryCount,
 		reset: () => current().resetQueryStats(),
+		events: () => events,
 	};
 }
 
@@ -597,4 +609,31 @@ test("a rematch with an empty cast resets the stored cast order to the no-cast s
 
 	expect(await storedCastOrder(metadataId)).toBe(2);
 	expect(await storedCastRows(metadataId)).toEqual([{ name: "First Actor", role: "Actor", character: "Hero", sortOrder: 2 }]);
+});
+
+test("reports the provider link after the write transaction commits", async () => {
+	const logged: Array<{ message: string; meta: LogMeta | undefined }> = [];
+	const logSpy = spyOn(logger, "info").mockImplementation((message, meta) => {
+		db.events().push(`log:${message}`);
+		logged.push({ message, meta });
+	});
+	try {
+		const result = await metadataPersistenceRepository.createProviderMetadata({
+			type: "movie",
+			providerName: "tmdb",
+			metadata: { externalId: "603", title: "Heat post-commit probe", releaseDate: "1995-12-15" },
+		});
+		const [stored] = await db
+			.client()
+			.select({ id: schema.metadata.id })
+			.from(schema.metadata)
+			.where(eq(schema.metadata.title, "Heat post-commit probe"));
+		if (!stored) throw new Error("metadata row for the post-commit probe is missing");
+
+		expect(db.events()).toEqual(["begin", "commit", "log:Metadata linked to providers"]);
+		expect(stored.id).toBe(result.metadata.id);
+		expect(logged).toEqual([{ message: "Metadata linked to providers", meta: { metadataId: stored.id, providers: ["tmdb"] } }]);
+	} finally {
+		logSpy.mockRestore();
+	}
 });
