@@ -136,12 +136,36 @@ function loggerLevelGate(logger: object): ((level: LogLevel) => boolean) | undef
 	};
 }
 
-/** The real host method behind a dotted path, bound to the object that owns it. */
-function resolveHostMethod(host: PluginHost, path: string, pluginId: string): { receiver: object; call: (args: unknown[]) => unknown } {
+interface HostMethodPath {
+	readonly parents: readonly string[];
+	readonly name: string;
+}
+
+/**
+ * Split host method paths, cached: the bridge calls each surface path on every
+ * invocation, and a path is a stable dotted string. The map is capped because
+ * a worker message names the path and must not grow it without bound.
+ */
+const HOST_METHOD_PATH_CACHE_LIMIT = 256;
+const hostMethodPaths = new Map<string, HostMethodPath>();
+
+function hostMethodPath(path: string): HostMethodPath {
+	const cached = hostMethodPaths.get(path);
+	if (cached) return cached;
+
 	const segments = path.split(".");
 	const name = segments.pop() ?? path;
+	const resolved: HostMethodPath = { parents: segments, name };
+	if (hostMethodPaths.size < HOST_METHOD_PATH_CACHE_LIMIT) hostMethodPaths.set(path, resolved);
+
+	return resolved;
+}
+
+/** The real host method behind a dotted path, bound to the object that owns it. */
+function resolveHostMethod(host: PluginHost, path: string, pluginId: string): { receiver: object; call: (args: unknown[]) => unknown } {
+	const { parents, name } = hostMethodPath(path);
 	let receiver: unknown = host;
-	for (const segment of segments) {
+	for (const segment of parents) {
 		if (!isObjectLike(receiver)) throw pluginWorkerUnsupportedError(pluginId, path);
 		receiver = Reflect.get(receiver, segment);
 	}
@@ -182,6 +206,11 @@ export class PluginWorkerAdapter {
 	private readonly pending = new Map<number, PendingCall>();
 	private readonly abortedCallbacks = new Set<number>();
 	private readonly queuedInvokes: PluginWorkerInvokeMessage[] = [];
+	/** The stream half of a transfer: it captures the adapter, never one call, so it is built once. */
+	private readonly sendStream: (stream: AsyncIterable<Uint8Array>) => number;
+	private readonly receiveStream: (id: number) => AsyncIterable<Uint8Array> | undefined;
+	/** A transfer for calls without a request context; shared because it holds no per-call state. */
+	private transferWithoutContext: PluginWorkerValueTransfer | undefined;
 	/** Functions the worker may call back by id (an operation's `next`, an analyzer context's logger methods). */
 	private readonly hostCallbacks = new Map<number, (...args: unknown[]) => unknown>();
 	/** Callback ids each pending main->worker call handed out, released when that call settles. */
@@ -212,6 +241,8 @@ export class PluginWorkerAdapter {
 		});
 		this.sendToWorker = this.worker.postMessage.bind(this.worker);
 		this.streams = new PluginWorkerStreamChannel((message) => this.post(message));
+		this.sendStream = (stream) => this.streams.sendStream(stream);
+		this.receiveStream = (id) => this.streams.receiveStream(id);
 		this.worker.addEventListener("message", (event: MessageEvent<PluginWorkerEvent>) => this.handleMessage(event.data));
 		this.worker.addEventListener("error", (event: ErrorEvent) => this.onWorkerError(event));
 		this.worker.addEventListener("close", () => this.onWorkerClose());
@@ -397,17 +428,31 @@ export class PluginWorkerAdapter {
 	/**
 	 * The transfer for one direction of values: peer callbacks and streams
 	 * resolve, but this side hands out no callback of its own - only a callback
-	 * argument does (see {@link callbackArgumentTransfer}).
+	 * argument does (see {@link callbackArgumentTransfer}). Only the callback
+	 * resolver captures the call's context, so the rest is shared.
 	 */
 	private transferFor(contextId?: number): PluginWorkerValueTransfer {
-		return {
+		if (contextId !== undefined) {
+			return {
+				registerStream: this.sendStream,
+				resolveStream: this.receiveStream,
+				resolveCallback:
+					(id) =>
+					(...args: unknown[]) =>
+						this.invokeWorkerCallback(id, args, contextId),
+			};
+		}
+
+		this.transferWithoutContext ??= {
+			registerStream: this.sendStream,
+			resolveStream: this.receiveStream,
 			resolveCallback:
 				(id) =>
 				(...args: unknown[]) =>
-					this.invokeWorkerCallback(id, args, contextId),
-			registerStream: (stream) => this.streams.sendStream(stream),
-			resolveStream: (id) => this.streams.receiveStream(id),
+					this.invokeWorkerCallback(id, args),
 		};
+
+		return this.transferWithoutContext;
 	}
 
 	/** The transfer for encoding one callback's arguments: the functions inside them are registered for the worker to call. */
@@ -416,7 +461,7 @@ export class PluginWorkerAdapter {
 	}
 
 	/** Calls a plugin function from host code (e.g. a storage updater) and waits for its result. */
-	private async invokeWorkerCallback(handlerId: number, args: unknown[], contextId: number | undefined): Promise<unknown> {
+	private async invokeWorkerCallback(handlerId: number, args: unknown[], contextId?: number): Promise<unknown> {
 		const { outcome } = this.startCallback(handlerId, args, contextId);
 
 		return await outcome;

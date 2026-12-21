@@ -109,16 +109,34 @@ function isCallback(value: unknown): value is (...args: unknown[]) => unknown {
 	return typeof value === "function";
 }
 
+/**
+ * Copies the entries a walk already visited, for a container that turned out
+ * to change later. Only a changed container pays for the copy; an unchanged
+ * one keeps its identity and allocates nothing.
+ */
+function copyRecordPrefix(entries: Array<[string, unknown]>, end: number): Record<string, unknown> {
+	const copy: Record<string, unknown> = {};
+	for (const [key, item] of entries.slice(0, end)) copy[key] = item;
+
+	return copy;
+}
+
 function encodeArray(items: unknown[], transfer: PluginWorkerValueTransfer, ancestors: WeakSet<object>): unknown[] {
-	let changed = false;
-	const encoded: unknown[] = [];
-	for (const item of items) {
+	let encoded: unknown[] | undefined;
+	for (let index = 0; index < items.length; index += 1) {
+		const item = items[index];
 		const next = encodeValue(item, transfer, ancestors);
-		if (next !== item) changed = true;
+		if (!encoded) {
+			if (next === item) continue;
+			// First changed child: copy the prefix and keep filling. The prefix is
+			// pushed item by item so a hole reads as undefined, like the iteration.
+			encoded = [];
+			for (let prior = 0; prior < index; prior += 1) encoded.push(items[prior]);
+		}
 		encoded.push(next);
 	}
 
-	return changed ? encoded : items;
+	return encoded ?? items;
 }
 
 function encodeRecord(
@@ -126,15 +144,18 @@ function encodeRecord(
 	transfer: PluginWorkerValueTransfer,
 	ancestors: WeakSet<object>,
 ): Record<string, unknown> {
-	let changed = false;
-	const encoded: Record<string, unknown> = {};
-	for (const [key, item] of Object.entries(record)) {
+	const entries = Object.entries(record);
+	let encoded: Record<string, unknown> | undefined;
+	for (const [index, [key, item]] of entries.entries()) {
 		const next = encodeValue(item, transfer, ancestors);
-		if (next !== item) changed = true;
+		if (!encoded) {
+			if (next === item) continue;
+			encoded = copyRecordPrefix(entries, index);
+		}
 		encoded[key] = next;
 	}
 
-	return changed ? encoded : record;
+	return encoded ?? record;
 }
 
 /**
@@ -216,20 +237,44 @@ function encodeValue(value: unknown, transfer: PluginWorkerValueTransfer, ancest
 }
 
 function decodeRecord(record: Record<string, unknown>, transfer: PluginWorkerValueTransfer): Record<string, unknown> {
-	let changed = false;
-	const decoded: Record<string, unknown> = {};
-	for (const [key, item] of Object.entries(record)) {
+	const entries = Object.entries(record);
+	let decoded: Record<string, unknown> | undefined;
+	for (const [index, [key, item]] of entries.entries()) {
 		const next = decodePluginWorkerValue(item, transfer);
-		if (next !== item) changed = true;
+		if (!decoded) {
+			if (next === item) continue;
+			decoded = copyRecordPrefix(entries, index);
+		}
 		decoded[key] = next;
 	}
 
-	return changed ? decoded : record;
+	return decoded ?? record;
+}
+
+function decodeArray(items: unknown[], transfer: PluginWorkerValueTransfer): unknown[] {
+	let decoded: unknown[] | undefined;
+	for (let index = 0; index < items.length; index += 1) {
+		// Array.prototype.map skips holes; a hole carries nothing to decode and stays one.
+		if (!(index in items)) continue;
+		const item = items[index];
+		const next = decodePluginWorkerValue(item, transfer);
+		if (!decoded) {
+			if (next === item) continue;
+			decoded = [];
+			decoded.length = items.length;
+			for (let prior = 0; prior < index; prior += 1) {
+				if (prior in items) decoded[prior] = items[prior];
+			}
+		}
+		decoded[index] = next;
+	}
+
+	return decoded ?? items;
 }
 
 /** Resolves references back into callable functions and pullable byte streams. */
 export function decodePluginWorkerValue(value: unknown, transfer: PluginWorkerValueTransfer): unknown {
-	if (Array.isArray(value)) return value.map((item) => decodePluginWorkerValue(item, transfer));
+	if (Array.isArray(value)) return decodeArray(value, transfer);
 
 	if (isPlainRecord(value)) {
 		const callbackId = value[PLUGIN_WORKER_CALLBACK_KEY];
