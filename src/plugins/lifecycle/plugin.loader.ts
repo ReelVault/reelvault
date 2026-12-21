@@ -28,7 +28,7 @@ import { pluginPlaybackBus } from "@/system/extensions/plugin.playback";
 import { pluginServicesBus } from "@/system/extensions/plugin.services";
 import { pluginWriteBus } from "@/system/extensions/plugin.write";
 import { hasEntry } from "@/utils/array/array.utils";
-import { detachCatching, mapConcurrent, withTimeout } from "@/utils/async/promise.utils";
+import { detachCatching, mapConcurrent, PromiseTimeoutError, withTimeout } from "@/utils/async/promise.utils";
 import { DomainError, errorMessage } from "@/utils/errors/domain.errors";
 import { directoryExists } from "@/utils/filesystem/directory.utils";
 import { readJsonFile } from "@/utils/filesystem/file.utils";
@@ -56,14 +56,14 @@ import { clearPluginRuntimes, materializePluginRuntime, pluginRuntimeRoot } from
 import { ensurePluginSdkShim } from "./plugin-sdk-alias.utils";
 import type { PluginConfig } from "./plugin.config";
 import { loadPluginManifest, resolvePluginEntry, resolvePluginUiSchemas, validatePluginConfig } from "./plugin.manifest";
-import type { PluginRegistry } from "./plugin.registry";
+import type { PluginRegistry, PluginRuntimeMode } from "./plugin.registry";
 import { applySeasonalEventOverrides, filterDecorationsBySettings } from "./registry/ui-manifest.utils";
 
 /** UI contributions are a small descriptor, not a place to stream a huge JSON document. */
 const MAX_UI_MANIFEST_BYTES = 256 * 1024;
 
 /** How a plugin's code runs: in this process, or in a killable Worker of its own. */
-export type PluginIsolationMode = "in-process" | "worker";
+export type PluginIsolationMode = PluginRuntimeMode;
 
 /** Per-plugin isolation choice. The default keeps every plugin in process. */
 export type PluginIsolationSelector = (manifest: PluginManifest) => PluginIsolationMode;
@@ -427,6 +427,7 @@ export class PluginLoader {
 			// isolate has a fresh module registry, so the UUID mirror (and the ESM
 			// cache growth it exists to defeat) is only needed in process.
 			const workerIsolated = this.isolationFor(manifest) === "worker";
+			this.registry.setRuntimeMode(manifest.id, workerIsolated ? "worker" : "in-process");
 			if (workerIsolated) assertWorkerCapabilities(manifest);
 			let runtimeDirectory: string | undefined;
 			if (!workerIsolated) runtimeDirectory = await materializePluginRuntime(pluginDir, this.runtimeRoot);
@@ -523,6 +524,7 @@ export class PluginLoader {
 		realtimeService.broadcast("plugin:enabled", { pluginId: manifest.id });
 		this.logger.info(`Plugin [${manifest.id}@${manifest.version}] loaded successfully`, {
 			hasConfig: hasEntry(config),
+			isolation: this.registry.getRuntimeMode(manifest.id),
 			providers: runtime.providerIds.length,
 			subtitleProviders: runtime.subtitleProviderIds.length,
 			jobs: runtime.jobNames.length,
@@ -541,6 +543,10 @@ export class PluginLoader {
 		error: unknown;
 	}): Promise<void> {
 		const { scope, plugin, trackedPluginId, manifest, pluginName, configDefinition, error } = params;
+
+		// A step that missed its deadline may still be running plugin code. The cleanup steps below
+		// each get their own timeout, so kill the worker first instead of letting it run through them.
+		if (trackedPluginId && error instanceof PromiseTimeoutError) this.terminateWorker(trackedPluginId);
 
 		// A cleanup failure must not replace the load failure or skip its registry record.
 		try {
@@ -583,6 +589,13 @@ export class PluginLoader {
 	): PluginLoadPhase | undefined {
 		const { trackedPluginId, manifest, pluginName, configDefinition } = attempt;
 		if (trackedPluginId) {
+			// A worker crash during the load already failed and unloaded the record: keep that
+			// error (the real cause) instead of replacing it with a not-registered one.
+			if (!this.registry.get(trackedPluginId)) {
+				this.releasePluginScope(trackedPluginId);
+
+				return undefined;
+			}
 			// fail() records the failure on the plugin's own record and detaches its
 			// contributions; only the scope and index are released here.
 			const phase = this.registry.fail(trackedPluginId, err, configDefinition);
@@ -613,10 +626,15 @@ export class PluginLoader {
 		pluginAuthProviderBus.offPlugin(pluginId);
 		pluginServicesBus.offPlugin(pluginId);
 		// Worker-hosted code dies with its scope: terminate before anything else can call into it.
-		this.pluginAdapters.get(pluginId)?.terminate();
-		this.pluginAdapters.delete(pluginId);
+		this.terminateWorker(pluginId);
 		this.directoryIndex.delete(pluginId);
 		this.pluginScopes.delete(pluginId);
+	}
+
+	/** Kills one plugin's Worker and forgets it; idempotent and immediate, so no plugin code outlives its record. */
+	private terminateWorker(pluginId: string): void {
+		this.pluginAdapters.get(pluginId)?.terminate();
+		this.pluginAdapters.delete(pluginId);
 	}
 
 	/**
@@ -724,6 +742,9 @@ export class PluginLoader {
 			try {
 				await withTimeout(this.unloadPlugin(pluginId), serverConfig.plugins.lifecycle.unloadTimeoutMs, `Unload of ${pluginId}`);
 			} catch (error) {
+				// The unload was abandoned at its deadline but may still hold the worker: kill it now,
+				// which also settles its pending calls so the abandoned unload can finish.
+				this.terminateWorker(pluginId);
 				this.logger.error("Plugin failed to unload cleanly during shutdown", error, { pluginId });
 			}
 		});

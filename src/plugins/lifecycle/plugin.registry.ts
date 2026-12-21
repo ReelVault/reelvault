@@ -43,6 +43,14 @@ function alreadyRegistered(pluginId: string): DomainError {
 	});
 }
 
+/**
+ * How a plugin's code is hosted. A runtime fact recorded by the loader, not a
+ * preference: `worker` means the plugin's module graph lives in a killable
+ * Worker. The SDK status shows it from the rollout on; the registry keeps it
+ * server-side until then.
+ */
+export type PluginRuntimeMode = "in-process" | "worker";
+
 export class PluginRegistry {
 	readonly logger: Logger = createLogger("PluginRegistry");
 	private readonly plugins = new Map<string, PluginRuntime>();
@@ -50,6 +58,8 @@ export class PluginRegistry {
 	private readonly providers = new PluginEntityTable<MetadataProvider>("Provider", { sortById: true });
 	private readonly mediaAnalysis = new MediaAnalysisFanout();
 	private readonly uiManifests = new Map<string, PluginUiManifest>();
+	/** Hosting mode of each plugin's last runtime, set by the loader; dropped with the record. */
+	private readonly runtimeModes = new Map<string, PluginRuntimeMode>();
 	/** Admin choice per plugin id: its declared CSP sources are not applied. Survives reloads; uninstall clears it. */
 	private readonly cspDisabledPlugins = new Set<string>();
 	/**
@@ -225,6 +235,7 @@ export class PluginRegistry {
 		runtime.state = "unloaded";
 		if (wasLive) this.generation += 1;
 		this.plugins.delete(pluginId);
+		this.runtimeModes.delete(pluginId);
 		this.detachContributions(pluginId);
 		this.logger.info("Plugin unregistered", { pluginId });
 
@@ -273,6 +284,16 @@ export class PluginRegistry {
 	 */
 	getReloadTotal(): number {
 		return this.reloadTotal;
+	}
+
+	/** Records how the plugin's code is hosted (the loader decides; this is the admin-visible fact). */
+	setRuntimeMode(pluginId: string, mode: PluginRuntimeMode): void {
+		this.runtimeModes.set(pluginId, mode);
+	}
+
+	/** Hosting mode of the plugin's last runtime; undefined once its record is gone. */
+	getRuntimeMode(pluginId: string): PluginRuntimeMode | undefined {
+		return this.runtimeModes.get(pluginId);
 	}
 
 	/**
@@ -384,6 +405,7 @@ export class PluginRegistry {
 
 	clear(): void {
 		this.plugins.clear();
+		this.runtimeModes.clear();
 		this.subtitleProviders.clear();
 		this.providers.clear();
 		this.mediaAnalysis.clear();

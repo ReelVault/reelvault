@@ -52,6 +52,15 @@ describe("plugin registry", () => {
 		expect(registry.get("metadata-tmdb")?.state).toBe("enabled");
 	});
 
+	it("records the runtime mode per plugin and drops it with the record", () => {
+		registry.register(createRuntime("worker-hosted"), []);
+		registry.setRuntimeMode("worker-hosted", "worker");
+
+		expect(registry.getRuntimeMode("worker-hosted")).toBe("worker");
+		registry.unregister("worker-hosted");
+		expect(registry.getRuntimeMode("worker-hosted")).toBeUndefined();
+	});
+
 	it("registers and removes subtitle providers independently from metadata providers", () => {
 		const provider = createSubtitleProvider("opensubtitles");
 		registry.register(createRuntime("subtitles", [], [provider]), [], [], [provider]);

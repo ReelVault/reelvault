@@ -603,7 +603,7 @@ const shutdownSteps: ShutdownStep[] = [
 		run: () => ffMpegService.killAll(),
 		timeoutMs: SHUTDOWN_FAST_STEP_MS,
 	},
-	// Plugins get their onDisable/onUnload/dispose while the database is still open.
+	// Plugins get their onDisable/onUnload/dispose (and their Workers terminated) while the database is still open.
 	{
 		name: "plugins",
 		message: "Unloading plugins...",
