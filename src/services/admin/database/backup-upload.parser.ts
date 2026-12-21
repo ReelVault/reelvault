@@ -32,6 +32,22 @@ function tooLarge(limitBytes: number, receivedBytes: number): DomainError {
 	});
 }
 
+/**
+ * Longest suffix of `buffer` that is a prefix of `delimiter`: the only bytes a later
+ * chunk can complete into a delimiter. Everything before it is safe to emit now.
+ */
+function delimiterPrefixLength(buffer: Buffer, delimiter: Buffer): number {
+	const limit = Math.min(buffer.length, delimiter.length - 1);
+	for (let start = buffer.length - limit; start < buffer.length; start++) {
+		if (buffer[start] !== delimiter[0]) continue;
+		const length = buffer.length - start;
+		if (length > 1 && buffer[start + 1] !== delimiter[1]) continue;
+		if (buffer.compare(delimiter, 0, length, start, buffer.length) === 0) return length;
+	}
+
+	return 0;
+}
+
 function hasControlCharacter(value: string): boolean {
 	for (let index = 0; index < value.length; index++) {
 		const code = value.charCodeAt(index);
@@ -166,7 +182,7 @@ class MultipartFileParser {
 	async #advancePart(): Promise<boolean> {
 		const index = this.#buffer.indexOf(this.#bodyDelimiter);
 		if (index === -1) {
-			const keep = Math.min(this.#buffer.length, this.#bodyDelimiter.length - 1);
+			const keep = delimiterPrefixLength(this.#buffer, this.#bodyDelimiter);
 			const emitLength = this.#buffer.length - keep;
 			if (this.#state === "file") await this.#writePart(this.#buffer.subarray(0, emitLength));
 			this.#buffer = this.#buffer.subarray(emitLength);

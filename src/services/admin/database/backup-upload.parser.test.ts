@@ -91,33 +91,29 @@ describe("streamMultipartFileToPath", () => {
 		});
 	});
 
-	it("passes the uploaded chunk to Buffer.concat as a view of the source bytes instead of copying it", async () => {
-		const filePart = payload(2048);
-		const chunk1 = Buffer.concat([head(), filePart.subarray(0, 1000)]);
-		// A view with a non-zero byteOffset: a copy would lose the backing buffer and the offset.
-		const backing = new Uint8Array(4096);
-		const chunk2 = backing.subarray(64, 64 + (filePart.length - 1000) + tail().length);
-		chunk2.set(filePart.subarray(1000));
-		chunk2.set(tail(), filePart.length - 1000);
+	it("writes large upload chunks without copying them through Buffer.concat", async () => {
+		const chunkSize = 64 * 1024;
+		// 0x41 ('A') can never start the delimiter, so no upload chunk needs to be retained and re-copied.
+		const filePart = Buffer.alloc(chunkSize * 4, 0x41);
+		const body = multipartBody(filePart);
+		const chunks: Uint8Array[] = [];
+		for (let offset = 0; offset < body.length; offset += chunkSize) chunks.push(body.subarray(offset, offset + chunkSize));
+
 		const originalConcat = Buffer.concat;
-		const concatInputs: Uint8Array[][] = [];
+		let copiedBytes = 0;
 		Buffer.concat = (list: readonly Uint8Array[], totalLength?: number) => {
-			concatInputs.push([...list]);
+			copiedBytes += totalLength ?? list.reduce((sum, item) => sum + item.length, 0);
 
 			return originalConcat(list, totalLength);
 		};
 		try {
-			await streamMultipartFileToPath(requestFor([chunk1, chunk2]), destination, CAP);
+			const result = await streamMultipartFileToPath(requestFor(chunks), destination, CAP);
+			expect(result.bytes).toBe(filePart.length);
 		} finally {
 			Buffer.concat = originalConcat;
 		}
-		const forwarded = concatInputs.find(
-			(list) => list.length === 2 && list[1]?.byteLength === chunk2.byteLength && list[1].every((byte, index) => byte === chunk2[index]),
-		);
-		const forwardedChunk = forwarded?.[1];
-		if (!forwardedChunk) throw new Error("the second chunk never reached Buffer.concat");
 
-		expect(forwardedChunk.buffer).toBe(backing.buffer);
-		expect(forwardedChunk.byteOffset).toBe(64);
+		expect(await readFile(destination)).toEqual(filePart);
+		expect(copiedBytes).toBe(0);
 	});
 });
