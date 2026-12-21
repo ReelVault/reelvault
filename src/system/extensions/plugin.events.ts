@@ -1,9 +1,16 @@
-import { createPluginEventPayload, type PluginEventHandler, type PluginEventInput, type PluginEventName } from "@reelvault/sdk/plugin";
+import {
+	createPluginEventPayload,
+	type PluginEventHandler,
+	type PluginEventInput,
+	type PluginEventName,
+	type PluginEventPayload,
+} from "@reelvault/sdk/plugin";
 
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
+import { pluginHandlerLimiter } from "@/plugins/lifecycle/host/plugin-handler.limiter";
 import { runWithoutPluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context.store";
-import { detach, mapConcurrent, withTimeoutIfThenable } from "@/utils/async/promise.utils";
+import { detach, withTimeoutIfThenable } from "@/utils/async/promise.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 
 import { PluginHandlerTable } from "./plugin-handler.registry";
@@ -85,46 +92,99 @@ export class PluginEventBus {
 		if (!table || table.size === 0) return;
 
 		const payload = createPluginEventPayload(input);
-		const handlers = table.all();
-		const [soleHandler] = handlers;
-		if (handlers.length === 1 && soleHandler !== undefined) {
-			try {
-				// Same erased dispatch and time-box as the pool path below. Handlers run
-				// without the publisher's plugin request context: an event handler is
-				// not the publishing plugin's route, and its detached continuations
-				// must not keep reading that route's request-bound capabilities.
-				const run: unknown = runWithoutPluginRequestContext(() => {
-					const applied: unknown = Reflect.apply(soleHandler, undefined, [payload]);
+		await this.dispatch(event, table.all(), payload);
+	}
 
-					return applied;
-				});
-				await withTimeoutIfThenable(run, this.timeoutMs, `Plugin event ${event}`);
-			} catch (error) {
-				this.logger.error(`Plugin event handler failed: ${event}`, error);
+	/**
+	 * Runs the handlers in registration order. A synchronous handler runs
+	 * inline: no pool worker and no promise. A handler that returns a thenable
+	 * joins the per-dispatch pool (the previous io bound) and the process-wide
+	 * handler budget, which caps in-flight bodies across detached dispatches.
+	 */
+	private async dispatch<TEvent extends PluginEventName>(
+		event: TEvent,
+		handlers: ErasedPluginHandler[],
+		payload: PluginEventPayload<TEvent>,
+	): Promise<void> {
+		const concurrency = systemResourcesService.getIoConcurrency();
+		const inFlight = new Set<Promise<void>>();
+
+		for (const handler of handlers) {
+			const waiting = pluginHandlerLimiter.acquire(concurrency);
+			const outcome = waiting ? this.runHandlerAfterSlot(waiting, event, handler, payload) : this.invokeHandler(event, handler, payload);
+			if (outcome) {
+				inFlight.add(outcome);
+				detach(this.releaseWhenSettled(outcome, inFlight));
 			}
-			return;
+			if (inFlight.size >= concurrency) await Promise.race(inFlight);
 		}
-		// Time-box each handler: a hung plugin must not stall core event emission.
-		const results = await mapConcurrent(handlers, systemResourcesService.getIoConcurrency(), async (handler) => {
-			try {
-				// ErasedPluginHandler accepts `never`, so dispatch goes through the
-				// untyped apply channel and is re-boxed as unknown before awaiting.
-				// Like the sole-handler path: no plugin request context inside handlers.
-				const run: unknown = runWithoutPluginRequestContext(() => {
-					const applied: unknown = Reflect.apply(handler, undefined, [payload]);
 
-					return applied;
-				});
-				await withTimeoutIfThenable(run, this.timeoutMs, `Plugin event ${event}`);
+		await Promise.all(inFlight);
+	}
 
-				return { status: "fulfilled" as const, value: undefined };
-			} catch (error) {
-				return { status: "rejected" as const, reason: error };
+	/** Drops a settled handler from the set; the handler's own failure was already logged. */
+	private async releaseWhenSettled(outcome: Promise<void>, inFlight: Set<Promise<void>>): Promise<void> {
+		try {
+			await outcome;
+		} finally {
+			inFlight.delete(outcome);
+		}
+	}
+
+	private async runHandlerAfterSlot<TEvent extends PluginEventName>(
+		waiting: Promise<void>,
+		event: TEvent,
+		handler: ErasedPluginHandler,
+		payload: PluginEventPayload<TEvent>,
+	): Promise<void> {
+		// awaits: sequential -- the handler may not enter before it holds a budget slot.
+		await waiting;
+		await this.invokeHandler(event, handler, payload);
+	}
+
+	private invokeHandler<TEvent extends PluginEventName>(
+		event: TEvent,
+		handler: ErasedPluginHandler,
+		payload: PluginEventPayload<TEvent>,
+	): Promise<void> | undefined {
+		try {
+			// ErasedPluginHandler accepts `never`, so dispatch goes through the
+			// untyped apply channel and is re-boxed as unknown before awaiting.
+			// Handlers run without the publisher's plugin request context: an event
+			// handler is not the publishing plugin's route, and its detached
+			// continuations must not keep reading that route's request-bound
+			// capabilities.
+			const applied: unknown = runWithoutPluginRequestContext(() => {
+				const returned: unknown = Reflect.apply(handler, undefined, [payload]);
+
+				return returned;
+			});
+			const outcome = withTimeoutIfThenable(applied, this.timeoutMs, `Plugin event ${event}`);
+			// A synchronous handler is already done: no promise was created, so
+			// the slot goes back immediately and the caller stays on the direct path.
+			if (!(outcome instanceof Promise)) {
+				pluginHandlerLimiter.release();
+
+				return undefined;
 			}
-		});
 
-		for (const result of results) {
-			if (result.status === "rejected") this.logger.error(`Plugin event handler failed: ${event}`, result.reason);
+			return this.settleHandler(event, outcome);
+		} catch (error) {
+			pluginHandlerLimiter.release();
+			this.logger.error(`Plugin event handler failed: ${event}`, error);
+
+			return undefined;
+		}
+	}
+
+	/** Waits out one thenable handler, then frees its budget slot; failures stay isolated to it. */
+	private async settleHandler(event: PluginEventName, outcome: Promise<unknown>): Promise<void> {
+		try {
+			await outcome;
+		} catch (error) {
+			this.logger.error(`Plugin event handler failed: ${event}`, error);
+		} finally {
+			pluginHandlerLimiter.release();
 		}
 	}
 }

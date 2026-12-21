@@ -1,5 +1,6 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
 
+import { systemResourcesService } from "@/config/system-resources.service";
 import {
 	currentPluginRequestContext,
 	type PluginRequestContext,
@@ -406,5 +407,59 @@ describe("plugin event bus request context", () => {
 		await flushPublish();
 
 		expect(contextsSeen).toEqual([undefined]);
+	});
+});
+
+describe("plugin event bus handler budget", () => {
+	const activeStubs: Array<{ restore(): void }> = [];
+	afterEach(() => {
+		for (const stub of activeStubs.splice(0).toReversed()) stub.restore();
+	});
+
+	it("bounds in-flight handler bodies across concurrent dispatches to the shared budget", async () => {
+		const bus = new PluginEventBus();
+		const budget = 4;
+		activeStubs.push(stubMethod(systemResourcesService, "getIoConcurrency", () => budget));
+		let active = 0;
+		let maxActive = 0;
+		let releaseGate: () => void = () => undefined;
+		const gate = new Promise<void>((resolve) => {
+			releaseGate = () => resolve();
+		});
+		const holdGate = async (): Promise<void> => {
+			active++;
+			maxActive = Math.max(maxActive, active);
+			await gate;
+			active--;
+		};
+		for (let index = 0; index < 8; index++) {
+			bus.on(`plugin-${index}`, "media.file.ready", holdGate);
+		}
+
+		const emissions = Array.from({ length: 8 }, () =>
+			bus.emit("media.file.ready", { libraryId: "library", mediaFileId: "file", metadataId: "metadata" }),
+		);
+		try {
+			// Eight dispatches × four pooled handlers would be 32 bodies in flight
+			// without the shared budget; with it the count never passes the budget.
+			expect(maxActive).toBe(budget);
+		} finally {
+			releaseGate();
+			await Promise.all(emissions);
+		}
+	});
+
+	it("runs every synchronous handler before the emission yields instead of pooling them", async () => {
+		const bus = new PluginEventBus();
+		const started: number[] = [];
+		for (let index = 0; index < 100; index++) {
+			bus.on(`plugin-${index}`, "media.file.ready", () => {
+				started.push(index);
+			});
+		}
+
+		const emission = bus.emit("media.file.ready", { libraryId: "library", mediaFileId: "file", metadataId: "metadata" });
+		expect(started).toHaveLength(100);
+		await emission;
 	});
 });

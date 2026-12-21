@@ -2,6 +2,7 @@ import type { PluginMediaFile } from "@reelvault/sdk/common";
 import type { MediaAnalysis, MediaAnalyzer } from "@reelvault/sdk/plugin";
 
 import { systemResourcesService } from "@/config/system-resources.service";
+import { pluginHandlerLimiter } from "@/plugins/lifecycle/host/plugin-handler.limiter";
 import { mapConcurrent } from "@/utils/async/promise.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { isNullish } from "@/utils/types/type.utils";
@@ -39,13 +40,18 @@ export class MediaAnalysisFanout {
 		// them one after another made the analysis as slow as the sum of its
 		// parts. The results are merged in registration order, so a later
 		// analyzer still wins.
-		const analyses = await mapConcurrent(this.table.getAll(), systemResourcesService.getIoConcurrency(), async (analyzer) => {
+		const concurrency = systemResourcesService.getIoConcurrency();
+		const analyses = await mapConcurrent(this.table.getAll(), concurrency, async (analyzer) => {
+			const waiting = pluginHandlerLimiter.acquire(concurrency);
+			if (waiting) await waiting;
 			try {
 				return normalizeMediaAnalysis(await analyzer.analyze({ media, logger: createLogger(`MediaAnalyzer:${analyzer.id}`) }));
 			} catch (error) {
 				this.logger.error(`Media analyzer ${analyzer.id} failed`, error);
 
 				return {};
+			} finally {
+				pluginHandlerLimiter.release();
 			}
 		});
 

@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 
-import type { MediaAnalyzer } from "@reelvault/sdk/plugin";
+import type { MediaAnalysis, MediaAnalyzer } from "@reelvault/sdk/plugin";
 
+import { systemResourcesService } from "@/config/system-resources.service";
+
+import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { MediaAnalysisFanout } from "./media-analysis.fanout";
 
 function createAnalyzer(id: string, analyze: MediaAnalyzer["analyze"]): MediaAnalyzer {
@@ -12,12 +15,16 @@ const media = { id: "file-1", metadataId: "metadata-1", fileName: "movie.mkv", a
 
 describe("MediaAnalysisFanout", () => {
 	let fanout: MediaAnalysisFanout;
+	const activeStubs: Array<{ restore(): void }> = [];
 
 	beforeEach(() => {
 		fanout = new MediaAnalysisFanout();
 	});
 
-	afterEach(() => fanout.clear());
+	afterEach(() => {
+		fanout.clear();
+		for (const stub of activeStubs.splice(0).toReversed()) stub.restore();
+	});
 
 	test("assertRegisterable names the plugin that owns a duplicate analyzer", () => {
 		fanout.register("owner", [createAnalyzer("dup", () => ({}))]);
@@ -83,5 +90,38 @@ describe("MediaAnalysisFanout", () => {
 		]);
 
 		await expect(fanout.analyze(media)).resolves.toEqual({ qualityTag: "2160p", source: "BluRay" });
+	});
+
+	test("bounds in-flight analyzers across concurrent analyses to the shared budget", async () => {
+		const budget = 4;
+		activeStubs.push(stubMethod(systemResourcesService, "getIoConcurrency", () => budget));
+		let active = 0;
+		let maxActive = 0;
+		let releaseGate: () => void = () => undefined;
+		const gate = new Promise<void>((resolve) => {
+			releaseGate = () => resolve();
+		});
+		const holdGate = async (): Promise<MediaAnalysis> => {
+			active++;
+			maxActive = Math.max(maxActive, active);
+			await gate;
+			active--;
+
+			return {};
+		};
+		fanout.register(
+			"p",
+			Array.from({ length: 8 }, (_, index) => createAnalyzer(`gated-${index}`, holdGate)),
+		);
+
+		const analyses = Array.from({ length: 8 }, () => fanout.analyze(media));
+		try {
+			// Eight analyses × four pooled analyzers would be 32 bodies in flight
+			// without the shared budget; with it the count never passes the budget.
+			expect(maxActive).toBe(budget);
+		} finally {
+			releaseGate();
+			await Promise.all(analyses);
+		}
 	});
 });
