@@ -205,6 +205,11 @@ async function prepareRuntimeStorage(): Promise<void> {
 
 /** Seeds the state the first request reads, once the schema and settings are ready. */
 async function prepareDatabaseState(restoreMarker: RestoreMarkerNotice | null): Promise<void> {
+	// The snapshot parse runs in a worker and overlaps the data migrations and
+	// seeds below instead of blocking them; a failed worker falls back to the
+	// synchronous read on first use, so a warm failure is never a boot failure.
+	detach(recommendationCensusStore.warm());
+
 	// A detached helper swaps the database after the old process exits, so the audit
 	// entry for the marker read before migrations can only be written here, now that
 	// the restored schema is ready.
@@ -223,16 +228,6 @@ async function prepareDatabaseState(restoreMarker: RestoreMarkerNotice | null): 
 	await backfillDerivedColumns();
 	await buildMediaStatsIfMissing();
 	await buildMetadataStatsIfMissing();
-
-	// Parse the persisted census snapshot now, before the listener accepts
-	// requests, so the first Discover read hits the memo instead of paying
-	// the cold parse. A failure is logged and boot continues, exactly like
-	// the other best-effort seeds above.
-	try {
-		recommendationCensusStore.warm();
-	} catch (error) {
-		logger.warn("Recommendation census warm-up failed", { error });
-	}
 
 	// Better Auth's own user writes create the first profile; registered before any user can be created.
 	registerAuthListeners();

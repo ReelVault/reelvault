@@ -2,6 +2,13 @@ import type { RecommendationKeywordConcentrationView } from "./recommendation-fe
 
 const KEYWORD_KEY_PREFIX = "keyword\u0000";
 
+/** The interned parallel arrays behind a keyword-concentration value; the constructor's inverse. */
+export interface RecommendationKeywordConcentrationParts {
+	ids: readonly string[];
+	concentrations: Float64Array;
+	sortedIndex: Uint32Array;
+}
+
 /**
  * Keyword genre concentrations interned as parallel arrays: one retained bare
  * keyword id per entry, the concentration in a `Float64Array` and a sorted
@@ -74,6 +81,11 @@ export class RecommendationKeywordConcentration implements RecommendationKeyword
 
 	[Symbol.iterator](): IterableIterator<[string, number]> {
 		return this.entries();
+	}
+
+	/** The interned arrays, for a consumer that rebuilds the value elsewhere (a worker reply). */
+	toParts(): RecommendationKeywordConcentrationParts {
+		return { ids: this.ids, concentrations: this.concentrations, sortedIndex: this.sortedIndex };
 	}
 }
 

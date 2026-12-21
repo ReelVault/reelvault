@@ -41,6 +41,13 @@ function pairAtOrBefore(kindCode: number, id: string, otherKindCode: number, oth
 	return id <= otherId;
 }
 
+/** The interned parallel arrays behind a document-frequency value; the constructor's inverse. */
+export interface RecommendationDocumentFrequencyParts {
+	ids: readonly string[];
+	kindCodes: Uint8Array;
+	counts: Uint32Array;
+}
+
 /**
  * Document frequencies interned as parallel arrays sorted by (kind, id): one
  * retained bare id string per feature, a kind code per entry and the count in
@@ -124,6 +131,11 @@ export class RecommendationDocumentFrequency implements RecommendationDocumentFr
 
 	[Symbol.iterator](): IterableIterator<[string, number]> {
 		return this.entries();
+	}
+
+	/** The interned arrays, for a consumer that rebuilds the value elsewhere (a worker reply). */
+	toParts(): RecommendationDocumentFrequencyParts {
+		return { ids: this.ids, kindCodes: this.kindCodes, counts: this.counts };
 	}
 }
 

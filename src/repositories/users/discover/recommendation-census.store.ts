@@ -1,30 +1,25 @@
-// blocks: ok-file — the snapshot is capped by MAX_SNAPSHOT_BYTES before it is read, and the dirty marker is an empty file
-import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+// blocks: ok-file — the snapshot is capped by MAX_CENSUS_SNAPSHOT_BYTES before it is read, and the dirty marker is an empty file
+import { existsSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { HOUR } from "@/config/server/server.constants";
 import { createLoopYielder } from "@/utils/async/event-loop.utils";
-import { MIB } from "@/utils/bytes/bytes.utils";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
 import { writeFileAtomic } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
-import {
-	type RecommendationDocumentFrequency,
-	RecommendationDocumentFrequencyBuilder,
-} from "@/utils/recommendation/recommendation-document-frequency.utils";
+import { RecommendationDocumentFrequency } from "@/utils/recommendation/recommendation-document-frequency.utils";
 import type { RecommendationFeatureStats } from "@/utils/recommendation/recommendation-feature.utils";
+import { RecommendationKeywordConcentration } from "@/utils/recommendation/recommendation-keyword-concentration.utils";
 import {
-	type RecommendationKeywordConcentration,
-	RecommendationKeywordConcentrationBuilder,
-} from "@/utils/recommendation/recommendation-keyword-concentration.utils";
-import { safeParseJson } from "@/utils/text/json.utils";
-import { isRecord } from "@/utils/types/type.utils";
+	CENSUS_SNAPSHOT_VERSION,
+	type CensusSnapshotPayload,
+	type CensusSnapshotRequest,
+	type CensusSnapshotResponse,
+	readCensusSnapshot,
+} from "./recommendation-census.snapshot.utils";
 
 const FILE_NAME = "recommendation-census.v1.json";
 const DIRTY_FILE_NAME = `${FILE_NAME}.dirty`;
-const STORE_VERSION = 1;
-/** Well above any plausible feature census, but small enough to bound a hostile or torn file. */
-const MAX_SNAPSHOT_BYTES = 32 * MIB;
 /** Entries per stringify chunk when encoding a snapshot section: bounds one synchronous stringify segment. */
 const ENCODE_CHUNK_ENTRIES = 1024;
 /** Work between event-loop hand-backs while encoding, so a large census cannot hold the loop (the census readers' slice). */
@@ -37,11 +32,22 @@ export interface PersistedRecommendationCensus {
 	stale: boolean;
 }
 
+/** The slice of `Worker` the warm drives, so a test can drive the reply and failure paths. */
+export interface CensusWarmWorker {
+	postMessage(message: CensusSnapshotRequest): void;
+	terminate(): void;
+	unref?(): void;
+	addEventListener(type: "message", listener: (event: MessageEvent<CensusSnapshotResponse>) => void): void;
+	addEventListener(type: "error", listener: (event: ErrorEvent) => void): void;
+}
+
 export interface RecommendationCensusStoreDependencies {
 	/** Directory provider, so tests can point the singleton at an isolated folder. */
 	directory?: (() => string) | undefined;
 	/** Clock used to decide staleness. */
 	clock?: (() => number) | undefined;
+	/** Worker factory, so tests can drive the warm reply and its failure path; the default spawns the real warm worker. */
+	createWorker?: (() => CensusWarmWorker) | undefined;
 }
 
 interface PendingSave {
@@ -57,84 +63,40 @@ interface MemoizedSnapshot {
 	snapshot: PersistedRecommendationCensus;
 }
 
-function isNumber(value: unknown): value is number {
-	return typeof value === "number" && Number.isFinite(value);
-}
-
-function parsePairs(value: unknown): Map<string, number> | null {
-	if (!Array.isArray(value)) return null;
-
-	const pairs = new Map<string, number>();
-	for (const entry of value) {
-		if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== "string" || !isNumber(entry[1])) return null;
-
-		pairs.set(entry[0], entry[1]);
-	}
-
-	return pairs;
-}
-
-/**
- * Parses the persisted document frequencies into the interned arrays the
- * census keeps in memory. Pairs arrive in the order they were written (the
- * builder sorts when they do not), and a key without a known feature kind
- * makes the whole snapshot a miss, exactly like a malformed pair.
- */
-function parseDocumentFrequency(value: unknown): RecommendationDocumentFrequency | null {
-	if (!Array.isArray(value)) return null;
-
-	const builder = new RecommendationDocumentFrequencyBuilder();
-	for (const entry of value) {
-		if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== "string" || !isNumber(entry[1])) return null;
-		if (!builder.addKeyed(entry[0], entry[1])) return null;
-	}
-
-	return builder.build();
-}
-
-/**
- * Parses the persisted keyword concentrations into the interned arrays the
- * census keeps in memory. Pairs arrive in the order they were written, and a
- * key that is not a keyword key makes the whole snapshot a miss, exactly like
- * a malformed pair.
- */
-function parseKeywordConcentration(value: unknown): RecommendationKeywordConcentration | null {
-	if (!Array.isArray(value)) return null;
-
-	const builder = new RecommendationKeywordConcentrationBuilder();
-	for (const entry of value) {
-		if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== "string" || !isNumber(entry[1])) return null;
-		if (!builder.addKeyed(entry[0], entry[1])) return null;
-	}
-
-	return builder.build();
-}
-
 function isSnapshotStale(generatedAt: number, now: number, dirty: boolean): boolean {
 	return now - generatedAt >= HOUR || dirty;
 }
 
-function parseSnapshot(raw: string, now: number, dirty: boolean): PersistedRecommendationCensus | null {
-	const parsed = safeParseJson(raw);
-	if (!isRecord(parsed) || parsed.version !== STORE_VERSION) return null;
-	if (!(isNumber(parsed.generatedAt) && isNumber(parsed.totalTitles) && isNumber(parsed.globalMeanRating))) return null;
+function createCensusWarmWorker(): CensusWarmWorker {
+	return new Worker(new URL("./recommendation-census.worker.ts", import.meta.url).href, { name: "recommendation-census-warm" });
+}
 
-	const documentFrequency = parseDocumentFrequency(parsed.documentFrequency);
-	const keywordConcentration = parseKeywordConcentration(parsed.keywordConcentration);
-	const roleWeights = parsePairs(parsed.roleWeights);
-	if (!(documentFrequency && keywordConcentration && roleWeights)) return null;
+/** Posts one snapshot read to a fresh worker and settles with its reply; rejects when the worker itself fails. */
+function readSnapshotInWorker(path: string, createWorker: () => CensusWarmWorker): Promise<CensusSnapshotResponse> {
+	const worker = createWorker();
+	// A best-effort warm must never hold the process open while it runs.
+	worker.unref?.();
 
-	return {
-		stats: {
-			totalTitles: parsed.totalTitles,
-			documentFrequency,
-			globalMeanRating: parsed.globalMeanRating,
-			keywordConcentration,
-			roleWeights,
-		},
-		generatedAt: parsed.generatedAt,
-		stale: isSnapshotStale(parsed.generatedAt, now, dirty),
-	};
+	return new Promise<CensusSnapshotResponse>((resolve, reject) => {
+		let settled = false;
+		const settle = (complete: () => void): void => {
+			if (settled) return;
+
+			settled = true;
+			worker.terminate();
+			complete();
+		};
+		worker.addEventListener("message", (event) => settle(() => resolve(event.data)));
+		worker.addEventListener("error", (event) =>
+			settle(() => reject(new Error(event.message || "Recommendation census warm worker failed"))),
+		);
+		try {
+			const post = worker.postMessage.bind(worker);
+			post({ path });
+		} catch (error) {
+			settle(() => reject(error instanceof Error ? error : new Error(String(error))));
+		}
+	});
 }
 
 /**
@@ -169,25 +131,49 @@ async function appendEncodedPairs(
 	parts.push("]");
 }
 
+/** Rebuilds the memoized value from a worker payload; the view classes wrap the transferred arrays as-is. */
+function snapshotFromPayload(payload: CensusSnapshotPayload, now: number, dirty: boolean): PersistedRecommendationCensus {
+	const { documentFrequency, keywordConcentration } = payload;
+
+	return {
+		stats: {
+			totalTitles: payload.totalTitles,
+			documentFrequency: new RecommendationDocumentFrequency(documentFrequency.ids, documentFrequency.kindCodes, documentFrequency.counts),
+			globalMeanRating: payload.globalMeanRating,
+			keywordConcentration: new RecommendationKeywordConcentration(
+				keywordConcentration.ids,
+				keywordConcentration.concentrations,
+				keywordConcentration.sortedIndex,
+			),
+			roleWeights: new Map(payload.roleWeights),
+		},
+		generatedAt: payload.generatedAt,
+		stale: isSnapshotStale(payload.generatedAt, now, dirty),
+	};
+}
+
 /**
  * Bounded disk cache of the feature census. A restart reads the last good snapshot
- * synchronously instead of paying for the full catalog census on the first Discover
- * build. Writes are atomic and single-flight; any read failure is a miss.
+ * instead of paying for the full catalog census on the first Discover build. Writes
+ * are atomic and single-flight; any read failure is a miss.
  */
 export class RecommendationCensusStore {
 	private readonly logger = createLogger("RecommendationCensusStore");
 	private directoryProvider: () => string;
 	private clock: () => number;
+	private readonly createWorker: () => CensusWarmWorker;
 	private saving: Promise<void> | null = null;
 	private pending: PendingSave | null = null;
 	private memoized: MemoizedSnapshot | null = null;
+	private warming: Promise<PersistedRecommendationCensus | null> | null = null;
 	private dirtyRevision = 0;
 	/** One marker write per dirty cycle: a scan calls markDirty() for every file. */
 	private dirtyMarkerPresent = false;
 
-	constructor({ directory, clock }: RecommendationCensusStoreDependencies = {}) {
+	constructor({ directory, clock, createWorker }: RecommendationCensusStoreDependencies = {}) {
 		this.directoryProvider = directory ?? (() => serverConfig.paths.cache);
 		this.clock = clock ?? Date.now;
+		this.createWorker = createWorker ?? createCensusWarmWorker;
 	}
 
 	/** Test seam: point the singleton at an isolated directory without touching global settings. */
@@ -214,12 +200,21 @@ export class RecommendationCensusStore {
 	}
 
 	/**
-	 * Parses the persisted snapshot once, at boot, so the first request-path
-	 * load hits the memo instead of paying the cold parse. A miss stays a
-	 * miss: `load` already turns every read failure into one.
+	 * Parses the persisted snapshot in a worker so boot pays nothing for it on
+	 * the main thread, and installs the result into the memo. A worker that
+	 * cannot start or fails falls back to the synchronous read, which is exactly
+	 * `load()`. Single-flight: a second call joins the running warm instead of
+	 * spawning another worker.
 	 */
-	warm(): PersistedRecommendationCensus | null {
-		return this.load();
+	async warm(): Promise<PersistedRecommendationCensus | null> {
+		this.warming ??= this.warmInWorker();
+		const running = this.warming;
+		try {
+			return await running;
+		} finally {
+			// A joined caller must not clear a newer warm it did not start.
+			if (this.warming === running) this.warming = null;
+		}
 	}
 
 	/** Synchronous read so `findRecommendationCensus` can stay synchronous on the request path. */
@@ -227,9 +222,6 @@ export class RecommendationCensusStore {
 		try {
 			const path = this.path();
 			const stat = statSync(path);
-			// Cap the file before parsing it: a truncated or hostile file must not
-			// turn a cache read into a large allocation.
-			if (stat.size > MAX_SNAPSHOT_BYTES) return null;
 
 			const dirty = existsSync(this.dirtyPath());
 			if (dirty) this.dirtyMarkerPresent = true;
@@ -243,13 +235,14 @@ export class RecommendationCensusStore {
 				};
 			}
 
-			const parsed = parseSnapshot(readFileSync(path, "utf8"), this.clock(), dirty);
+			const payload = readCensusSnapshot(path);
 			this.memoized = null;
-			if (parsed) {
-				this.memoized = { path, mtimeMs: stat.mtimeMs, size: stat.size, snapshot: parsed };
-			}
+			if (!payload) return null;
 
-			return parsed;
+			const snapshot = snapshotFromPayload(payload, this.clock(), dirty);
+			this.memoized = { path, mtimeMs: payload.mtimeMs, size: payload.size, snapshot };
+
+			return snapshot;
 		} catch {
 			this.memoized = null;
 
@@ -307,6 +300,42 @@ export class RecommendationCensusStore {
 		}
 	}
 
+	private async warmInWorker(): Promise<PersistedRecommendationCensus | null> {
+		try {
+			const path = this.path();
+			const payload = await readSnapshotInWorker(path, this.createWorker);
+			if (!payload) return null;
+
+			const dirty = existsSync(this.dirtyPath());
+			if (dirty) this.dirtyMarkerPresent = true;
+			const snapshot = snapshotFromPayload(payload, this.clock(), dirty);
+			this.installWarmSnapshot(path, payload, snapshot);
+
+			return snapshot;
+		} catch (error) {
+			// A worker that cannot start (unsupported runtime, spawn failure) must
+			// not cost the warm: the synchronous read is the exact fallback.
+			this.logger.warn("Recommendation census warm worker failed; falling back to the synchronous read", { err: error });
+
+			return this.load();
+		}
+	}
+
+	/** Installs the worker result only while the file still is the state the worker read; a save or clear since then owns the memo. */
+	private installWarmSnapshot(path: string, payload: CensusSnapshotPayload, snapshot: PersistedRecommendationCensus): void {
+		try {
+			const stat = statSync(path);
+			if (stat.mtimeMs !== payload.mtimeMs || stat.size !== payload.size) return;
+		} catch {
+			return;
+		}
+
+		const memoized = this.memoized;
+		if (memoized?.path === path && memoized.mtimeMs === payload.mtimeMs && memoized.size === payload.size) return;
+
+		this.memoized = { path, mtimeMs: payload.mtimeMs, size: payload.size, snapshot };
+	}
+
 	private removeDirtyMarker(): void {
 		this.dirtyMarkerPresent = false;
 		try {
@@ -325,7 +354,7 @@ export class RecommendationCensusStore {
 		const yieldLoop = createLoopYielder(SNAPSHOT_ENCODE_SLICE_MS, { checkEvery: 100, primitive: "turn" });
 		const parts = [
 			JSON.stringify({
-				version: STORE_VERSION,
+				version: CENSUS_SNAPSHOT_VERSION,
 				generatedAt: entry.generatedAt,
 				totalTitles: entry.stats.totalTitles,
 				globalMeanRating: entry.stats.globalMeanRating,

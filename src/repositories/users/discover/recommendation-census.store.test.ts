@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HOUR } from "@/config/server/server.constants";
@@ -7,7 +7,8 @@ import { MIB } from "@/utils/bytes/bytes.utils";
 import { RecommendationDocumentFrequencyBuilder } from "@/utils/recommendation/recommendation-document-frequency.utils";
 import type { RecommendationFeatureStats } from "@/utils/recommendation/recommendation-feature.utils";
 import { RecommendationKeywordConcentrationBuilder } from "@/utils/recommendation/recommendation-keyword-concentration.utils";
-import { RecommendationCensusStore } from "./recommendation-census.store";
+import type { CensusSnapshotRequest, CensusSnapshotResponse } from "./recommendation-census.snapshot.utils";
+import { type CensusWarmWorker, RecommendationCensusStore } from "./recommendation-census.store";
 
 const FILE_NAME = "recommendation-census.v1.json";
 const NOW = 1_767_225_600_000;
@@ -32,6 +33,49 @@ function censusStats(): RecommendationFeatureStats {
 			["Writer", 0.31],
 		]),
 	};
+}
+
+class FakeCensusWarmWorker implements CensusWarmWorker {
+	readonly requests: CensusSnapshotRequest[] = [];
+	terminated = false;
+	private readonly messageListeners: Array<(event: MessageEvent<CensusSnapshotResponse>) => void> = [];
+	private readonly errorListeners: Array<(event: ErrorEvent) => void> = [];
+
+	postMessage(message: CensusSnapshotRequest): void {
+		this.requests.push(message);
+	}
+
+	terminate(): void {
+		this.terminated = true;
+	}
+
+	addEventListener(type: "message", listener: (event: MessageEvent<CensusSnapshotResponse>) => void): void;
+	addEventListener(type: "error", listener: (event: ErrorEvent) => void): void;
+	addEventListener(
+		type: "message" | "error",
+		listener: ((event: MessageEvent<CensusSnapshotResponse>) => void) | ((event: ErrorEvent) => void),
+	): void {
+		if (type === "message") {
+			this.messageListeners.push((event) => {
+				Reflect.apply(listener, undefined, [event]);
+			});
+
+			return;
+		}
+		this.errorListeners.push((event) => {
+			Reflect.apply(listener, undefined, [event]);
+		});
+	}
+
+	reply(response: CensusSnapshotResponse): void {
+		const event = new MessageEvent("message", { data: response });
+		for (const listener of this.messageListeners) listener(event);
+	}
+
+	failWorker(message: string): void {
+		const event = new ErrorEvent("error", { message });
+		for (const listener of this.errorListeners) listener(event);
+	}
 }
 
 beforeEach(() => {
@@ -155,17 +199,116 @@ describe("recommendation census disk store", () => {
 });
 
 describe("recommendation census snapshot warm-up", () => {
-	test("warming a fresh store loads the persisted snapshot", async () => {
+	test("warming a fresh store loads the persisted snapshot through the worker", async () => {
 		const stats = censusStats();
 		await new RecommendationCensusStore({ directory: () => directory, clock: () => NOW }).save(stats, NOW);
+		const workerEvents: string[] = [];
 
-		const warmed = new RecommendationCensusStore({ directory: () => directory, clock: () => NOW }).warm();
+		const warmed = await new RecommendationCensusStore({
+			directory: () => directory,
+			clock: () => NOW,
+			createWorker: () => {
+				const worker = new Worker(new URL("./recommendation-census.worker.ts", import.meta.url).href, { name: "census-warm-test" });
+				worker.addEventListener("message", () => workerEvents.push("message"));
+				worker.addEventListener("error", () => workerEvents.push("error"));
+
+				return worker;
+			},
+		}).warm();
 
 		expect(warmed).toEqual({ stats, generatedAt: NOW, stale: false });
+		// A broken worker would fall back silently; only the reply proves the worker path served this.
+		expect(workerEvents).toEqual(["message"]);
 	});
 
-	test("treats warming with no persisted snapshot as a miss", () => {
-		expect(new RecommendationCensusStore({ directory: () => directory, clock: () => NOW }).warm()).toBeNull();
+	test("treats warming with no persisted snapshot as a miss", async () => {
+		expect(await new RecommendationCensusStore({ directory: () => directory, clock: () => NOW }).warm()).toBeNull();
+	});
+
+	test("installs the warm worker's reply instead of parsing again on the main thread", async () => {
+		await new RecommendationCensusStore({ directory: () => directory, clock: () => NOW }).save(censusStats(), NOW);
+		const stat = statSync(join(directory, FILE_NAME));
+		const workers: FakeCensusWarmWorker[] = [];
+		const store = new RecommendationCensusStore({
+			directory: () => directory,
+			clock: () => NOW,
+			createWorker: () => {
+				const worker = new FakeCensusWarmWorker();
+				workers.push(worker);
+
+				return worker;
+			},
+		});
+
+		const warmed = store.warm();
+		const worker = workers[0];
+		if (!worker) throw new Error("warm spawned no worker");
+		worker.reply({
+			mtimeMs: stat.mtimeMs,
+			size: stat.size,
+			generatedAt: NOW + 5,
+			totalTitles: 7,
+			globalMeanRating: 6.75,
+			documentFrequency: { ids: ["drama"], kindCodes: new Uint8Array([0]), counts: new Uint32Array([4]) },
+			keywordConcentration: { ids: ["neo-noir"], concentrations: new Float64Array([0.5]), sortedIndex: new Uint32Array([0]) },
+			roleWeights: [["Director", 0.92]],
+		});
+
+		const result = await warmed;
+		expect(result?.generatedAt).toBe(NOW + 5);
+		expect(result?.stats.totalTitles).toBe(7);
+		expect(result?.stats.documentFrequency.get("genre\u0000drama")).toBe(4);
+		expect(result?.stats.keywordConcentration?.get("keyword\u0000neo-noir")).toBe(0.5);
+		expect(result?.stats.roleWeights?.get("Director")).toBe(0.92);
+		expect(store.load()?.generatedAt).toBe(NOW + 5);
+		expect(worker.requests).toEqual([{ path: join(directory, FILE_NAME) }]);
+		expect(worker.terminated).toBeTrue();
+	});
+
+	test("joins a running warm instead of spawning a second worker", async () => {
+		const workers: FakeCensusWarmWorker[] = [];
+		const store = new RecommendationCensusStore({
+			directory: () => directory,
+			clock: () => NOW,
+			createWorker: () => {
+				const worker = new FakeCensusWarmWorker();
+				workers.push(worker);
+
+				return worker;
+			},
+		});
+
+		const first = store.warm();
+		const second = store.warm();
+		expect(workers).toHaveLength(1);
+		workers[0]?.reply(null);
+
+		expect(await first).toBeNull();
+		expect(await second).toBeNull();
+	});
+
+	test("falls back to the synchronous read when the warm worker fails", async () => {
+		const stats = censusStats();
+		await new RecommendationCensusStore({ directory: () => directory, clock: () => NOW }).save(stats, NOW);
+		const workers: FakeCensusWarmWorker[] = [];
+		const store = new RecommendationCensusStore({
+			directory: () => directory,
+			clock: () => NOW,
+			createWorker: () => {
+				const worker = new FakeCensusWarmWorker();
+				workers.push(worker);
+
+				return worker;
+			},
+		});
+
+		const warmed = store.warm();
+		const worker = workers[0];
+		if (!worker) throw new Error("warm spawned no worker");
+		worker.failWorker("worker exploded");
+
+		expect(await warmed).toEqual({ stats, generatedAt: NOW, stale: false });
+		expect(store.load()).toEqual({ stats, generatedAt: NOW, stale: false });
 	});
 });
 
