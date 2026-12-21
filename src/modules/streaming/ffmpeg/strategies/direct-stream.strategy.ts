@@ -35,6 +35,7 @@ export class DirectStreamStrategy extends BaseStreamingStrategy {
 			...this.buildProbeInputArgs(decision.formatName, probeBudget),
 			"-fflags",
 			"+genpts",
+			...this.inputPacingArgs(),
 			...this.inputSeekArgs(startTime, ["-noaccurate_seek"]),
 		];
 

@@ -86,6 +86,7 @@ export class TranscodeStrategy extends BaseStreamingStrategy {
 				...this.buildProbeInputArgs(decision.formatName, probeBudget),
 				...buildHwaccelInputArgs(decision, hw, toneMap),
 				...threadArgs,
+				...this.inputPacingArgs(),
 				...this.inputSeekArgs(startTime),
 			];
 

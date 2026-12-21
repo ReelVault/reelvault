@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
@@ -11,8 +11,23 @@ import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import type { ProbeBudget } from "@/integrations/ffprobe/ffprobe.types";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../../tests/helpers/module-mock.helper";
 import { createMockPlaybackDecision } from "../../../../../tests/helpers/streaming.helper";
 import { DirectStreamStrategy } from "./direct-stream.strategy";
+
+// What the probed FFmpeg build supports is decided by the test, not the host binary.
+let initialBurstSupported = true;
+mockModuleWithRealExports("@/integrations/ffmpeg/capabilities/ffmpeg.capabilities", {
+	supportsReadrateInitialBurst: () => initialBurstSupported,
+});
+
+afterEach(() => {
+	initialBurstSupported = true;
+});
+
+afterAll(() => {
+	restoreModuleMocks();
+});
 
 const config: TranscodeConfig = {
 	maxSessions: 2,
@@ -223,6 +238,16 @@ describe("direct-stream strategy input args", () => {
 
 		expect(args[seekIndex + 1]).toBe("30");
 		expect(args[seekIndex + 2]).toBe("-noaccurate_seek");
+	});
+
+	// A `-c copy` remux of a 21-minute episode finishes in under a second, so
+	// without pacing the whole file lands in the temp dir before playback starts.
+	test("paces the remux to realtime after a bounded initial burst, before the seek", async () => {
+		const args = await captureInputArgs({ startTime: 30 });
+		const pacingIndex = args.indexOf("-readrate");
+
+		expect(args.slice(pacingIndex, pacingIndex + 4)).toEqual(["-readrate", "1", "-readrate_initial_burst", "30"]);
+		expect(pacingIndex).toBeLessThan(args.indexOf("-ss"));
 	});
 
 	test("uses FULL probe budgets when a retry supplies them instead of the container tier", async () => {

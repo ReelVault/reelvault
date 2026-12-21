@@ -140,6 +140,24 @@ export function getFfmpegCapabilities(): FfmpegCapabilities {
 	return capabilities;
 }
 
+/** Matches the leading major.minor of FFmpeg versions like `7.0.2`, `6.1.1-3ubuntu5` or `n7.0`. */
+const FFMPEG_VERSION_REGEX = /^n?(\d+)\.(\d+)/;
+
+/**
+ * `-readrate_initial_burst` exists since FFmpeg 6.1. An older build rejects the
+ * option and the input never opens, so streaming falls back to unpaced reads
+ * there instead of passing it.
+ */
+export function supportsReadrateInitialBurst(): boolean {
+	const match = FFMPEG_VERSION_REGEX.exec(capabilities.version);
+	if (!match) return false;
+
+	const major = Number(match[1]);
+	const minor = Number(match[2]);
+
+	return major > 6 || (major === 6 && minor >= 1);
+}
+
 function logCapabilities(probeSource: "cache" | "binary"): void {
 	const hwaccel = capabilities.detectedHwaccel;
 	logger.info("FFmpeg capabilities initialized", {

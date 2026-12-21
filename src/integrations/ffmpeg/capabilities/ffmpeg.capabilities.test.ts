@@ -14,6 +14,7 @@ import {
 	getEffectiveHwaccel,
 	getFfmpegCapabilities,
 	initializeFfmpegCapabilities,
+	supportsReadrateInitialBurst,
 } from "./ffmpeg.capabilities";
 import { parseEncoderNames } from "./probe.utils";
 
@@ -151,6 +152,31 @@ describe("FFmpeg Capabilities & HW Transcoding Abstraction", () => {
 			"version=7.1|encoders=h264_nvenc,libx264|hwaccels=cuda,vaapi|filters=scale,zscale|detected=none:-:libx264:libx265|toneMap=zscale",
 		);
 		expect(capabilityFingerprint({ ...capabilities, toneMappingMethod: "none" })).not.toBe(capabilityFingerprint(capabilities));
+	});
+
+	it("gates the initial read burst on FFmpeg 6.1, the version that added it", async () => {
+		// `-readrate_initial_burst` is rejected by older builds, so the streaming
+		// args may carry it only when the probed version is at least 6.1.
+		const cases: Array<[version: string, supported: boolean]> = [
+			["5.1", false],
+			["6.0", false],
+			["6.1", true],
+			["n7.0", true],
+			// A banner the probe could not parse (git builds, "unknown") must not enable the option.
+			["unknown", false],
+		];
+		try {
+			for (const [version, supported] of cases) {
+				PROBE_OUTPUTS["-version"] = `ffmpeg version ${version} Copyright (c) 2000-2024 the FFmpeg developers`;
+				// force: the persisted probe of the previous case must not answer for this one.
+				await initializeFfmpegCapabilities({ force: true });
+
+				expect(supportsReadrateInitialBurst()).toBe(supported);
+			}
+		} finally {
+			PROBE_OUTPUTS["-version"] = VERSION_OUTPUT;
+			await initializeFfmpegCapabilities({ force: true });
+		}
 	});
 
 	it("rejects with ffmpeg.version_probe_failed when the version probe fails", async () => {

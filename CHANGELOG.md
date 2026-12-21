@@ -496,6 +496,7 @@
 
 ### Performance
 
+- **Streaming ffmpeg reads are paced to realtime with an initial burst** - a 21-minute remux no longer copies the whole file in half a second: temp disk at 60 s drops from 402 to 16 MiB (remux) and 113 to 4 MiB (transcode) with byte-identical output; transcode CPU +12.9%, and FFmpeg older than 6.1 keeps the unpaced behavior.
 - **Sidecar XML parsing uses Bun's native parser** - a 512 KiB NFO parses in 2.3 ms instead of 24.5 ms (10x) and the sidecar parse pool turnaround drops from 61.7 to 14.1 ms.
 - **Log lines are gated and batched before crossing the plugin worker bridge** - a disabled line costs 10 ns instead of 409 ns, a batch is 115.7 ns/line, health-request logging 49.6 -> 0.8 ns (the quiet check runs first), the per-record context meta is cached (74.3 -> 13.8 ns), and a cast-link prefilter skips the regex on non-cast paths.
 - **The live-session log summary yields between files** - the admin archive build no longer decodes, splits and regex-scans 64 MiB in one block: max event-loop gap 24.3 -> 4.6 ms (newline-heavy) and 5.7 -> 3.5 ms (CR-heavy), with identical archive bytes.
