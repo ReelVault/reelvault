@@ -29,6 +29,15 @@ describe("array.utils", () => {
 			const items = [{ id: "c" }, { id: "a" }, { id: "b" }, { id: "a" }];
 			expect(unique(items, (i) => i.id)).toEqual(["c", "a", "b"]);
 		});
+
+		it("keeps the first occurrence of NaN, undefined and sparse holes", () => {
+			expect(unique([Number.NaN, 1, Number.NaN, 2])).toEqual([Number.NaN, 1, 2]);
+			const withHole: Array<number | undefined> = [];
+			withHole.length = 2;
+			withHole[1] = 1;
+			expect(unique(withHole)).toEqual([undefined, 1]);
+			expect(Object.is(unique([-0, 0])[0], 0)).toBe(true);
+		});
 	});
 
 	describe("toMap", () => {

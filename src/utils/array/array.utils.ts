@@ -88,7 +88,22 @@ export function unique<T, K>(items: readonly T[], keySelector?: (item: T) => K):
 		return [...set];
 	}
 
-	return [...new Set(items)];
+	// add() grows the set only on a first occurrence (SameValueZero), so the
+	// output is pushed while filling instead of building the Set and spreading it.
+	const set = new Set<T>();
+	const result: T[] = [];
+	let sawNegativeZero = false;
+	for (const item of items) {
+		const sizeBefore = set.size;
+		set.add(item);
+		if (set.size > sizeBefore) {
+			result.push(item);
+			if (Object.is(item, -0)) sawNegativeZero = true;
+		}
+	}
+
+	// The set stores -0 as +0; fall back to its values for exact parity.
+	return sawNegativeZero ? [...set] : result;
 }
 
 /**

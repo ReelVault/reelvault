@@ -39,6 +39,7 @@ import { HISTORY_EXPORT_CSV_HEADER } from "@/services/users/history/history-expo
 import type { RecommendationScore } from "@/services/users/recommendations/recommendation-score.utils";
 import { buildRecommendationSlate } from "@/services/users/recommendations/recommendation-slate.builder";
 import { deepFreeze } from "@/system/extensions/plugin.object.utils";
+import { unique } from "@/utils/array/array.utils";
 import { EventLoopMonitor } from "@/utils/async/event-loop-monitor.utils";
 import { createHash } from "@/utils/crypto/crypto.utils";
 import { deriveSecretKey } from "@/utils/crypto/secret-crypto.utils";
@@ -615,6 +616,17 @@ compare("parseColonSeparatedSeconds: split+parseFloat vs charCode parser (H:MM:S
 	],
 	batch: 64,
 	equal: (a, b) => a === b,
+});
+
+// `unique` dedupes id lists on request paths (pages, bulk ids, field lists).
+const uniqueIds = Array.from({ length: 10_000 }, (_, index) => `id-${index % 9_000}`);
+compare("unique: spread of a Set vs one-pass Set loop (10k ids, 10% dups)", {
+	variants: [
+		{ name: "spread (before)", fn: () => [...new Set(uniqueIds)] },
+		{ name: "one-pass loop (shipped)", fn: () => unique(uniqueIds) },
+	],
+	batch: 4,
+	equal: (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((value, index) => value === b[index]),
 });
 
 compare(String.raw`stripDiacritics: NFD + /\p{M}/gu vs single-pass accent map (search path)`, {
