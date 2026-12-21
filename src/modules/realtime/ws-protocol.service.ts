@@ -36,6 +36,14 @@ interface WebSocketClientState {
  */
 const clientStates = new WeakMap<object, WebSocketClientState>();
 
+/**
+ * Open handlers run without Elysia awaiting them, so a frame can arrive while
+ * the handshake (profile policy read) is still resolving. Frames wait on the
+ * pending open instead of being dropped: clients send their first
+ * subscribe_session right after the transport opens and never retry it.
+ */
+const pendingOpens = new WeakMap<object, Promise<void>>();
+
 /** Inbound frames are tiny control messages (ping/subscribe/command); anything
  * bigger is hostile or broken — drop before parsing. */
 const WS_MAX_INBOUND_CHARS = 16_384;
@@ -143,7 +151,21 @@ export const wsProtocol = {
 		if (!registered) clientStates.delete(ws.raw);
 	},
 
+	/**
+	 * Marks a socket whose async open handler is still running. `onMessage`
+	 * waits for it, so a frame sent during the handshake is handled once the
+	 * connection is registered rather than silently discarded.
+	 */
+	trackPendingOpen(ws: ProtocolSocket, pending: Promise<void>): void {
+		pendingOpens.set(ws.raw, pending);
+	},
+
 	async onMessage(ws: ProtocolSocket, message: unknown, userId: string | undefined): Promise<void> {
+		const pending = pendingOpens.get(ws.raw);
+		if (pending) {
+			await pending;
+			pendingOpens.delete(ws.raw);
+		}
 		const wsState = clientStates.get(ws.raw);
 		// Any inbound frame proves the peer is alive. Refresh liveness before
 		// handling so idle-but-healthy sockets are not reaped as stale.
@@ -187,6 +209,7 @@ export const wsProtocol = {
 	},
 
 	onClose(ws: ProtocolSocket): void {
+		pendingOpens.delete(ws.raw);
 		const wsState = clientStates.get(ws.raw);
 		if (wsState) {
 			// Free the rate-limit bucket with the connection: connection churn

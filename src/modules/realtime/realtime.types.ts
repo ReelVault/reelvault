@@ -1,5 +1,5 @@
 export interface RealtimeSocket {
-	/** Bun returns `-1` when the message is dropped because the socket buffer is full. */
+	/** Bun status: bytes written when positive, `-1` for backpressure (queued), `0` when dropped. */
 	send(data: string): number | undefined;
 	close?(code?: number, reason?: string): void;
 	readonly readyState?: number;

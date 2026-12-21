@@ -160,6 +160,7 @@
 
 ### Fixes
 
+- **A dropped realtime frame no longer skips an event forever** - Bun's send status 0 (dropped) is now counted and the socket closed after five instead of being reported as delivered, so the replay cursor never advances past a lost event; frames sent while the socket was still opening wait instead of being silently discarded.
 - **A failed restore keeps its rollback markers and an empty staged release can no longer report success** - markers are removed only when the restore fully succeeded, and moving a release that yields nothing fails the install instead of silently clearing the swap.
 - **Migration retries no longer pile up full database snapshots** - a matching pre-migration snapshot is reused (same version, tags and bytes) and old ones pruned to the retention setting, a legacy v0 journal is upgraded instead of bricking boot, the free-space guard reserves the migration WAL on the database volume, and a corrupt pre-restore copy is refused instead of installed.
 - **Update recovery no longer throws away the only backup** - an interrupted swap with an unreadable or mismatched version marker restores the live tree instead of discarding it, Windows starts complete a half-moved pending release, and a configured ffmpeg path in settings.env is exported to the server process.

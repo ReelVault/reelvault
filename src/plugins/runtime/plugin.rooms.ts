@@ -11,6 +11,8 @@ import { realtimeService } from "@/modules/realtime/realtime.service";
 import { DomainError } from "@/utils/errors/domain.errors";
 
 const RATE_WINDOW_MS = 60 * 1000;
+/** Structural separator JSON.stringify writes between the room header fields and `data`. */
+const DATA_SEPARATOR = ',"data":';
 
 /** The one realtime event type a plugin room may use. */
 type RoomEventType = `plugin:${string}:room`;
@@ -116,6 +118,11 @@ export function closePluginRooms(pluginId: string): number {
 
 function createRoomApi(pluginId: string, id: string, state: RoomState, maxMembers: number, deps: Required<PluginRoomDeps>): PluginRoom {
 	const type: RoomEventType = `plugin:${pluginId}:room`;
+	// The header prefix depends only on the room id and the message type, and a
+	// room repeats its type: memoize its byte weight instead of re-serializing
+	// and re-measuring it on every send. One entry is the whole cache.
+	let lastPrefixType: string | null = null;
+	let lastPrefixBytes = 0;
 	const assertOpen = (): void => {
 		if (findRoom(pluginId, id, deps.now())) return;
 
@@ -175,28 +182,32 @@ function createRoomApi(pluginId: string, id: string, state: RoomState, maxMember
 			assertOpen();
 			const now = deps.now();
 			state.lastActiveAt = now;
-			// Serialize the whole room message once. The prefix built from the
-			// fixed fields bounds the `data` slice inside it, so the size check
-			// reuses this one serialization instead of stringifying data again.
+			// Serialize the whole room message once. The header prefix bounds the
+			// `data` slice inside it, so the size check reuses this one
+			// serialization instead of stringifying data again.
 			let payloadJson: string;
-			let dataPrefix: string;
 			try {
 				payloadJson = JSON.stringify({ roomId: id, type: messageType, data });
-				dataPrefix = `${JSON.stringify({ roomId: id, type: messageType }).slice(0, -1)},"data":`;
 			} catch (error) {
 				throw new DomainError("validation", "Plugin room message must be JSON-serializable", {
 					cause: error,
 					code: "plugin.room.invalid_message",
 				});
 			}
-			if (!payloadJson.startsWith(dataPrefix)) {
-				// `data` was omitted by JSON.stringify (undefined/function/symbol,
-				// or a toJSON returning one): not a serializable room message.
+			// `data` omitted by JSON.stringify (undefined/function/symbol, or a
+			// toJSON returning one) leaves no separator. A JSON string value
+			// escapes its quotes, so an unescaped `,"data":` is always structural.
+			const separatorAt = payloadJson.indexOf(DATA_SEPARATOR);
+			if (separatorAt === -1) {
 				throw new DomainError("validation", "Plugin room message must be JSON-serializable", {
 					code: "plugin.room.invalid_message",
 				});
 			}
-			const dataBytes = Buffer.byteLength(payloadJson, "utf8") - Buffer.byteLength(dataPrefix, "utf8") - 1;
+			if (messageType !== lastPrefixType) {
+				lastPrefixType = messageType;
+				lastPrefixBytes = Buffer.byteLength(payloadJson.slice(0, separatorAt + DATA_SEPARATOR.length), "utf8");
+			}
+			const dataBytes = Buffer.byteLength(payloadJson, "utf8") - lastPrefixBytes - 1;
 			if (dataBytes > PLUGIN_ROOM_MAX_MESSAGE_BYTES) {
 				throw new DomainError("validation", "Plugin room message exceeds the size limit", {
 					code: "plugin.room.message_too_large",

@@ -9,7 +9,8 @@ import { RealtimeService } from "./realtime.service";
 
 /**
  * A socket that records what the server wrote and closed. `sendResult` scripts the
- * return value of each `send`: -1 means Bun dropped the message (buffer full).
+ * return value of each `send`: 0 means Bun dropped the message, -1 is
+ * backpressure (the message is queued), anything positive is bytes written.
  */
 function recordingSocket(sendResult: () => number | undefined = () => 1) {
 	const messages: string[] = [];
@@ -17,7 +18,7 @@ function recordingSocket(sendResult: () => number | undefined = () => 1) {
 	const socket = {
 		send: (message: string) => {
 			const result = sendResult();
-			if (result !== -1) messages.push(message);
+			if (result !== 0) messages.push(message);
 
 			return result;
 		},
@@ -252,7 +253,7 @@ describe("RealtimeService delivery sockets", () => {
 
 describe("RealtimeService backpressure", () => {
 	test("closes a client after five consecutive dropped sends, not before", () => {
-		const slow = recordingSocket(() => -1);
+		const slow = recordingSocket(() => 0);
 		service.register({ connectionId: "conn-slow", userId: "user-slow", profileId: "profile-slow", socket: slow.socket });
 
 		for (let attempt = 0; attempt < 4; attempt++) service.broadcast("plugin:enabled", {});
@@ -266,14 +267,14 @@ describe("RealtimeService backpressure", () => {
 	});
 
 	test("a delivered message resets the drop streak", () => {
-		let sendResult = -1;
+		let sendResult = 0;
 		const flaky = recordingSocket(() => sendResult);
 		service.register({ connectionId: "conn-flaky", userId: "user-flaky", socket: flaky.socket });
 
 		for (let attempt = 0; attempt < 4; attempt++) service.broadcast("plugin:enabled", {});
 		sendResult = 1;
 		service.broadcast("plugin:enabled", {});
-		sendResult = -1;
+		sendResult = 0;
 		for (let attempt = 0; attempt < 4; attempt++) service.broadcast("plugin:enabled", {});
 
 		expect(flaky.closes).toEqual([]);
@@ -304,7 +305,7 @@ describe("RealtimeService backpressure", () => {
 	});
 
 	test("reports an undelivered playback command when the subscriber's socket drops it", () => {
-		const dropped = recordingSocket(() => -1);
+		const dropped = recordingSocket(() => 0);
 		service.register({ connectionId: "conn-dropped", userId: "user-dropped", socket: dropped.socket });
 		service.subscribeToPlaybackSession("conn-dropped", "play-sess");
 
@@ -500,9 +501,9 @@ describe("RealtimeService resync replay drops", () => {
 		service = new RealtimeService(() => FIXED_NOW);
 		service.sendToProfile("profile-1", "notification:created", { id: "n1" });
 		service.sendToProfile("profile-1", "notification:created", { id: "n2" });
-		// The first replay frame meets a full socket buffer; everything after drains.
+		// The first replay frame is dropped by the transport; everything after drains.
 		let sends = 0;
-		const slow = recordingSocket(() => (++sends === 1 ? -1 : 1));
+		const slow = recordingSocket(() => (++sends === 1 ? 0 : 1));
 
 		service.register({
 			connectionId: "conn-slow-replay",
@@ -518,6 +519,8 @@ describe("RealtimeService resync replay drops", () => {
 		expect(slow.messages.map((message) => JSON.parse(message))).toEqual([
 			{ type: "resync.reset", version: 1, seq: 0, reason: "gap", occurredAt: FIXED_TIMESTAMP },
 		]);
+		// The dropped replay frame never counted as sent; only the reset did.
+		expect(service.getStats().totalMessagesSent).toBe(1);
 
 		service.resync("conn-slow-replay", { since: 0, scope: "profile:profile-1" });
 
@@ -1455,6 +1458,33 @@ describe("RealtimeService stale liveness", () => {
 			service.runStaleSweep();
 			expect(client.closes).toEqual([{ code: 1000, reason: "Stale heartbeat" }]);
 			expect(service.getConnectedCount()).toBe(0);
+		} finally {
+			Date.now = originalNow;
+		}
+	});
+
+	test("reaps every stale connection in one sweep while removing them mid-iteration", () => {
+		let now = FIXED_NOW;
+		const originalNow = Date.now;
+		Date.now = () => now;
+		try {
+			const first = recordingSocket();
+			const fresh = recordingSocket();
+			const last = recordingSocket();
+			service.register({ connectionId: "conn-first", userId: "user-1", socket: first.socket });
+			service.register({ connectionId: "conn-fresh", userId: "user-2", socket: fresh.socket });
+			service.register({ connectionId: "conn-last", userId: "user-3", socket: last.socket });
+
+			now = FIXED_NOW + CLIENT_STALE_TIMEOUT_MS + 1;
+			service.touch("conn-fresh");
+			service.runStaleSweep();
+
+			// The loop walks the live registry: deleting the first entry must not
+			// skip the entry after it.
+			expect(first.closes).toEqual([{ code: 1000, reason: "Stale heartbeat" }]);
+			expect(fresh.closes).toEqual([]);
+			expect(last.closes).toEqual([{ code: 1000, reason: "Stale heartbeat" }]);
+			expect(service.getConnectedCount()).toBe(1);
 		} finally {
 			Date.now = originalNow;
 		}

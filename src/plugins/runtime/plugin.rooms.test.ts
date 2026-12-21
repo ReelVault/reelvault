@@ -189,6 +189,71 @@ describe("plugin room limits", () => {
 		expect(deliveries).toHaveLength(1);
 	});
 
+	test("weighs a multibyte room header in bytes, not characters", () => {
+		const { rooms, deliveries } = fixture();
+		const room = rooms.open("pokój-😀");
+		room.addMember({ userId: "user-1" });
+
+		// The limit bounds the serialized `data` value (quotes included), so a
+		// max-2 character string sits exactly at it and one more is refused. A
+		// header weighed by character count would refuse the first send too.
+		room.send("wiadomość-😀", "x".repeat(PLUGIN_ROOM_MAX_MESSAGE_BYTES - 2));
+
+		expect(() => room.send("wiadomość-😀", "x".repeat(PLUGIN_ROOM_MAX_MESSAGE_BYTES))).toThrow(
+			expect.objectContaining({ category: "validation", code: "plugin.room.message_too_large" }),
+		);
+		expect(deliveries).toHaveLength(1);
+	});
+
+	test("re-measures the header when the message type changes", () => {
+		const { rooms, deliveries } = fixture();
+		const room = rooms.open("watch-1");
+		room.addMember({ userId: "user-1" });
+		const fits = "x".repeat(PLUGIN_ROOM_MAX_MESSAGE_BYTES - 2);
+
+		// A short type memoizes a small header weight...
+		room.send("t", fits);
+		// ...a long type must not be judged by it (it would wrongly refuse)...
+		room.send("a-considerably-longer-message-type", fits);
+		// ...and switching back must not reuse the long weight (it would
+		// wrongly accept an oversized payload).
+		expect(() => room.send("t", "x".repeat(PLUGIN_ROOM_MAX_MESSAGE_BYTES))).toThrow(
+			expect.objectContaining({ category: "validation", code: "plugin.room.message_too_large" }),
+		);
+
+		expect(deliveries).toHaveLength(2);
+	});
+
+	test("finds the header separator even when the type contains its text", () => {
+		const { rooms, deliveries } = fixture();
+		const room = rooms.open("watch-1");
+		room.addMember({ userId: "user-1" });
+
+		// Quotes inside the type are escaped by JSON.stringify, so the first
+		// unescaped separator is still the header's: a max-2 payload fits...
+		room.send('x","data":y', "x".repeat(PLUGIN_ROOM_MAX_MESSAGE_BYTES - 2));
+		expect(deliveries).toHaveLength(1);
+
+		// ...and one more character is still refused.
+		expect(() => room.send('x","data":y', "x".repeat(PLUGIN_ROOM_MAX_MESSAGE_BYTES))).toThrow(
+			expect.objectContaining({ category: "validation", code: "plugin.room.message_too_large" }),
+		);
+	});
+
+	test("bounds only the data when a nested key repeats the separator", () => {
+		const { rooms, deliveries } = fixture();
+		const room = rooms.open("watch-1");
+		room.addMember({ userId: "user-1" });
+
+		// The serialized payload carries the separator a second time after the
+		// header; measuring from the last one would shrink the data and accept
+		// an oversized message.
+		expect(() => room.send("sync", { pad: "x".repeat(PLUGIN_ROOM_MAX_MESSAGE_BYTES), data: 2 })).toThrow(
+			expect.objectContaining({ category: "validation", code: "plugin.room.message_too_large" }),
+		);
+		expect(deliveries).toHaveLength(0);
+	});
+
 	test("a room is limited to 120 messages per minute and recovers in the next window", () => {
 		const { rooms, deliveries, advance } = fixture();
 		const room = rooms.open("watch-1");

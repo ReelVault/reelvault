@@ -675,14 +675,15 @@ export class RealtimeService {
 
 	/** One heartbeat pass, public so a test can drive it with a pinned clock. */
 	runStaleSweep(): void {
-		const connections = [...this.registry.getAll()];
 		// An idle server has no sockets to keep alive: skip the timestamp and
 		// heartbeat serialization on every stale-sweep tick.
-		if (connections.length === 0) return;
+		if (this.registry.count() === 0) return;
 
 		const now = Date.now();
 		const heartbeat = JSON.stringify({ type: "ping", occurredAt: new Date(now).toISOString() });
-		for (const conn of connections) {
+		// Deleting the current entry while iterating a Map is safe (the iterator
+		// moves on), so the sweep walks the registry live instead of copying it.
+		for (const conn of this.registry.getAll()) {
 			// Only an inbound frame proves the peer is still there: a successful send
 			// is a buffered write, and the heartbeat below itself resets Bun's WS idle
 			// timer, so the transport never pings a half-open peer while the app keeps

@@ -87,28 +87,36 @@ export const eventsRoutes = new Elysia({ prefix: "/events", tags: ["Realtime"] }
 			}
 
 			const profileId = profile?.id ?? query.profileId;
-			try {
-				const isAdmin = await isAdminRealtimeSocket(user.role, profileId, apiKey?.scope, profileLocked);
-				// The peer may have closed while the policy was read; registering it now would leak the connection.
-				if (ws.raw.readyState > 1) return;
+			// Elysia invokes socket handlers without awaiting them: the handshake
+			// below can still be reading the profile policy when the first frame
+			// arrives. Track it so wsProtocol waits for that frame instead of
+			// dropping it (the client sends subscribe_session once and never retries).
+			const pending = (async () => {
+				try {
+					const isAdmin = await isAdminRealtimeSocket(user.role, profileId, apiKey?.scope, profileLocked);
+					// The peer may have closed while the policy was read; registering it now would leak the connection.
+					if (ws.raw.readyState > 1) return;
 
-				wsProtocol.onOpen(ws, {
-					userId: user.id,
-					profileId: profileId ?? null,
-					sessionId: session?.id ?? null,
-					apiKeyId: apiKey?.id ?? null,
-					readOnly: apiKey?.scope === "read_only",
-					isAdmin,
-					compact: query.compact === "1",
-					since: query.since,
-					scope: query.scope,
-				});
-			} catch (error) {
-				// Elysia invokes the async socket handlers without awaiting them, so an
-				// error here would otherwise surface as an unhandled rejection.
-				logger.error("Realtime socket open failed", error, { userId: user.id, profileId: profileId ?? null });
-				closeInternalError(ws);
-			}
+					wsProtocol.onOpen(ws, {
+						userId: user.id,
+						profileId: profileId ?? null,
+						sessionId: session?.id ?? null,
+						apiKeyId: apiKey?.id ?? null,
+						readOnly: apiKey?.scope === "read_only",
+						isAdmin,
+						compact: query.compact === "1",
+						since: query.since,
+						scope: query.scope,
+					});
+				} catch (error) {
+					// Elysia invokes the async socket handlers without awaiting them, so an
+					// error here would otherwise surface as an unhandled rejection.
+					logger.error("Realtime socket open failed", error, { userId: user.id, profileId: profileId ?? null });
+					closeInternalError(ws);
+				}
+			})();
+			wsProtocol.trackPendingOpen(ws, pending);
+			await pending;
 		},
 		async message(ws, message) {
 			try {

@@ -7,6 +7,7 @@ import { cookieSchemeMiddleware } from "@/api/middleware/http/cookie-scheme.midd
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
 import { env } from "@/config/env.config";
 import { wsProtocol } from "@/modules/realtime/ws-protocol.service";
+import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { hashProfilePin } from "@/utils/crypto/crypto.utils";
 import { profilePinFingerprint, signProfileUnlock } from "@/utils/profiles/profile-unlock.utils";
@@ -209,20 +210,27 @@ test("a handshake naming an unlocked profile without an unlock cookie is not ref
 interface SocketHandlers {
 	open?: (ws: unknown) => unknown;
 	message?: (ws: unknown, message: unknown) => unknown;
+	close?: (ws: unknown) => unknown;
 }
 
 function socketHandlers(): Required<SocketHandlers> {
 	const route = eventsRoutes.routes.find((candidate) => candidate.method === "WS");
 	const hooks = (route as { hooks?: SocketHandlers } | undefined)?.hooks;
-	if (!(hooks?.open && hooks.message)) throw new Error("expected the realtime socket route handlers");
+	if (!(hooks?.open && hooks.message && hooks.close)) throw new Error("expected the realtime socket route handlers");
 
-	return { open: hooks.open, message: hooks.message };
+	return { open: hooks.open, message: hooks.message, close: hooks.close };
 }
 
-function fakeRealtimeSocket(): { ws: unknown; closes: Array<[number, string]> } {
+function fakeRealtimeSocket(): { ws: unknown; sent: string[]; closes: Array<[number, string]> } {
+	const sent: string[] = [];
 	const closes: Array<[number, string]> = [];
+	const send = (data: string) => {
+		sent.push(data);
+
+		return 1;
+	};
 	const ws = {
-		raw: { readyState: 1, send: () => 1, close: () => undefined },
+		raw: { readyState: 1, send, close: () => undefined },
 		data: {
 			user: { id: "user-1", role: "user" },
 			profile: null,
@@ -231,13 +239,13 @@ function fakeRealtimeSocket(): { ws: unknown; closes: Array<[number, string]> } 
 			apiKey: null,
 			query: {},
 		},
-		send: () => 1,
+		send,
 		close: (code: number, reason: string) => {
 			closes.push([code, reason]);
 		},
 	};
 
-	return { ws, closes };
+	return { ws, sent, closes };
 }
 
 test("an async open failure is handled and closes the socket instead of rejecting unhandled", async () => {
@@ -260,4 +268,37 @@ test("an async message failure is handled and closes the socket instead of rejec
 
 	await expect(handlers.message(ws, '{"type":"ping"}')).resolves.toBeUndefined();
 	expect(closes).toEqual([[1011, "Internal error"]]);
+});
+
+test("a frame sent while the admin policy is still being read is answered, not dropped", async () => {
+	const handlers = socketHandlers();
+	const { ws, sent } = fakeRealtimeSocket();
+	const socket = ws as { data: { user: { role: string }; profile: unknown } };
+	socket.data.user.role = "admin";
+	socket.data.profile = { id: "profile-1" };
+	let release!: () => void;
+	const policyRead = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	stubs.push(
+		stubMethod(profilesRepository, "findByPrimaryIdCached", async () => {
+			await policyRead;
+
+			return undefined;
+		}),
+	);
+	stubs.push(stubMethod(streamingManager, "getSessionAccess", () => ({ mediaFileId: "media-1", profileId: "profile-1" })));
+
+	try {
+		const opened = handlers.open(ws);
+		// The client sends its first subscribe from the transport's open event,
+		// while the open handler is still awaiting the policy read.
+		const frame = handlers.message(ws, JSON.stringify({ type: "subscribe_session", sessionId: "play-1" }));
+		release();
+		await Promise.all([opened, frame]);
+
+		expect(sent.map((message) => JSON.parse(message).type)).toEqual(["session:subscribe:confirmed"]);
+	} finally {
+		handlers.close(ws);
+	}
 });

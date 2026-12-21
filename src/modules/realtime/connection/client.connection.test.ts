@@ -58,13 +58,27 @@ describe("ClientConnection liveness and send outcomes", () => {
 		const conn = new ClientConnection({
 			connectionId: "conn-drop",
 			userId: "user-1",
-			socket: { send: () => -1 },
+			socket: { send: () => 0 },
 		});
 		conn.lastInboundAt = 1_600_000_000_000;
 
 		expect(conn.safeSend("frame")).toBe("dropped");
 
 		expect(conn.lastInboundAt).toBe(1_600_000_000_000);
+	});
+
+	test("treats a backpressured send as accepted, not as a drop", () => {
+		// Bun returns -1 while the message is still queued for a slow peer; only 0
+		// is a loss (probed: every -1 frame arrived once the client read again).
+		const conn = new ClientConnection({
+			connectionId: "conn-backpressure",
+			userId: "user-1",
+			socket: { send: () => -1 },
+		});
+
+		for (let attempt = 0; attempt < 5; attempt++) {
+			expect(conn.safeSend("frame")).toBe("delivered");
+		}
 	});
 
 	test("leaves liveness unchanged when the socket is already closed", () => {
