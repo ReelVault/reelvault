@@ -160,6 +160,7 @@
 
 ### Fixes
 
+- **Update recovery no longer throws away the only backup** - an interrupted swap with an unreadable or mismatched version marker restores the live tree instead of discarding it, Windows starts complete a half-moved pending release, and a configured ffmpeg path in settings.env is exported to the server process.
 - **One XML worker error no longer rejects the whole parse queue** - queued documents are drained by the respawned worker with a bounded retry: the max event-loop gap drops 85.2 -> 1.1 ms and 9/9 requests are preserved instead of 0/9.
 - **Silent realtime peers are reaped again** - liveness counts only inbound frames now, so a half-open connection that stopped reading or ponging is closed after 60 s of inbound silence (neither Bun's idle timeout nor the old sweep could reap it while the server kept sending heartbeats); a socket whose send throws is closed instead of staying open outside the connection cap.
 - **A failed plugin can be updated, configured or retried again** - the admin actions no longer refuse every lifecycle action for a plugin whose load failed; its record is status-only and the next load replaces it, so the update that fixes a broken plugin is no longer blocked (only a plugin that is no longer loaded stays incompatible).

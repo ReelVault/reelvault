@@ -46,6 +46,11 @@ fi
 if [ -z "${APP_FFPROBE_PATH:-}" ] && [ -x "$HERE/bin/ffprobe" ]; then
 	export APP_FFPROBE_PATH="$HERE/bin/ffprobe"
 fi
+# settings.env is sourced, so a value it sets is only a shell variable: it would
+# be visible to the tests above (suppressing the bundled fallback) but never
+# reach the Bun child. Export whatever path is in effect, empty included.
+export APP_FFMPEG_PATH
+export APP_FFPROBE_PATH
 
 export ROOT_DIR="${ROOT_DIR:-$HERE/data}"
 # The server resolves its installation from this root; a compiled executable

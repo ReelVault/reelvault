@@ -57,8 +57,9 @@ print_linked_backup() {
 }
 
 # Pre-launch recovery of one interrupted POSIX swap. Only the component whose
-# swap marker is present is restored; a stale backup whose version does not
-# match the marker is discarded while the intact live tree stays in place.
+# swap marker is present is restored; a name missing live is always restored
+# from the backup, and for an intact live set a stale backup whose version does
+# not match the marker is discarded.
 if [ "$MODE" = "recover" ]; then
 	case "$COMPONENT" in
 		server)
@@ -80,7 +81,22 @@ if [ "$MODE" = "recover" ]; then
 	[ -f "$PREVIOUS_DIR/$swap_marker" ] || exit 0
 	marker_version="$(cat "$PREVIOUS_DIR/$version_marker" 2>/dev/null || true)"
 	backup_version="$(read_json_version "$backup_version_file")"
+	# A name missing live can only come from this interrupted swap, and the
+	# backup is then its only copy: restore it even when the marker is empty or
+	# names another version (the markers are written without fsync, so a power
+	# loss can leave them stale while the tree renames are durable). The version
+	# match stays the tie-breaker for an intact live set, where it separates this
+	# swap's backup from an earlier update's stale rollback point.
+	live_missing=0
+	for name in $names; do
+		[ -e "$PREVIOUS_DIR/$name" ] || continue
+		[ -e "$HERE/$name" ] || live_missing=1
+	done
+	stale_marker=0
 	if [ -z "$marker_version" ] || [ -z "$backup_version" ] || [ "$backup_version" != "$marker_version" ]; then
+		stale_marker=1
+	fi
+	if [ "$live_missing" -eq 0 ] && [ "$stale_marker" -eq 1 ]; then
 		echo "rollback: discarding stale ${COMPONENT} swap marker (live files kept)" >&2
 		mkdir -p "$DISCARD_DIR"
 		for name in $names; do
