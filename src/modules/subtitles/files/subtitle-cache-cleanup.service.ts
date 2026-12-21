@@ -19,7 +19,7 @@ import { directoryExists, scanFilesWithStats, type ScannedFileEntry } from "@/ut
 import { deleteFile } from "@/utils/filesystem/file.utils";
 import { getFileNameWithoutExt, isSubpath } from "@/utils/filesystem/path.utils";
 
-import { scanSubtitleTemporaryArtifacts, scanSubtitleVttArtifacts } from "./subtitle-artifact.scanner";
+import { scanSubtitleCacheArtifacts } from "./subtitle-artifact.scanner";
 import { SUBTITLE_SIDECAR_DIR, subtitleSidecarDirectory } from "./subtitle-storage.utils";
 
 /** An extraction that is still running while the sweep walks the directory is younger than this. */
@@ -192,9 +192,11 @@ export async function cleanupOrphanSubtitleCaches(options: SubtitleCacheCleanupO
 	const { dryRun = false, minAgeMs = SUBTITLE_ORPHAN_MIN_AGE_MS, signal } = options;
 	throwIfAborted(signal);
 	const sidecarDirectories = await findSubtitleSidecarDirectories(signal);
-	const [renditions, temporaryFiles, uploadFiles] = await Promise.all([
-		scanSubtitleVttArtifacts(serverConfig.paths.subtitles, sidecarDirectories, signal),
-		scanSubtitleTemporaryArtifacts(serverConfig.paths.subtitles, sidecarDirectories, signal),
+	// One walk yields both cache kinds: the sweep needs renditions and abandoned
+	// temporaries from the same roots, so scanning them separately read every
+	// root twice.
+	const [{ renditions, temporaryFiles }, uploadFiles] = await Promise.all([
+		scanSubtitleCacheArtifacts(serverConfig.paths.subtitles, sidecarDirectories, signal),
 		scanSubtitleUploadArtifacts(serverConfig.paths.subtitles, signal),
 	]);
 	const scannedCount = renditions.length + temporaryFiles.length + uploadFiles.length;

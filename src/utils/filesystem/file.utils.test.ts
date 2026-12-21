@@ -16,6 +16,7 @@ import {
 	checkFileExistence,
 	consumeStreamBounded,
 	deleteFile,
+	deleteFileWithOutcome,
 	downloadFile,
 	fileCacheKey,
 	fileExists,
@@ -435,6 +436,35 @@ describe("deleteFile", () => {
 
 		expect(await deleteFile(videoPath)).toBe(false);
 		expect(await Bun.file(videoPath).exists()).toBeTrue();
+	});
+});
+
+describe("deleteFileWithOutcome", () => {
+	test("reports an existing file as deleted and removes it", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+		const filePath = join(directory, "artifact.bin");
+		await write(filePath, "bytes");
+
+		expect(await deleteFileWithOutcome(filePath)).toBe("deleted");
+		expect(await Bun.file(filePath).exists()).toBeFalse();
+	});
+
+	test("reports an absent path as missing", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+
+		expect(await deleteFileWithOutcome(join(directory, "absent.bin"))).toBe("missing");
+	});
+
+	test("reports a refused unlink as failed", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+		const blockedPath = join(directory, "blocked");
+		await mkdir(blockedPath);
+
+		expect(await deleteFileWithOutcome(blockedPath)).toBe("failed");
+		expect((await stat(blockedPath)).isDirectory()).toBeTrue();
 	});
 });
 

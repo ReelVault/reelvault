@@ -463,20 +463,32 @@ export async function writeFileIfChanged(
 	return true;
 }
 
-export async function deleteFile(path: string): Promise<boolean> {
+/** The outcome of one delete attempt: the path is gone, was already gone, or the unlink refused. */
+export type DeleteFileOutcome = "deleted" | "missing" | "failed";
+
+/**
+ * Deletes one file and reports why a delete did not happen, so a caller that
+ * must tell "already gone" from "refused" pays no second stat. The video-file
+ * guard lives here; {@link deleteFile} is the boolean view of this outcome.
+ */
+export async function deleteFileWithOutcome(path: string): Promise<DeleteFileOutcome> {
 	if (isVideoFile(path)) {
 		logger.warn("Refusing to delete video file", { filePath: path });
 
-		return false;
+		return "failed";
 	}
 
 	try {
 		await bunFile(path).delete();
 
-		return true;
-	} catch {
-		return false;
+		return "deleted";
+	} catch (error) {
+		return isMissingFile(error) ? "missing" : "failed";
 	}
+}
+
+export async function deleteFile(path: string): Promise<boolean> {
+	return (await deleteFileWithOutcome(path)) === "deleted";
 }
 
 export async function downloadFile(url: string, destination: string, options: DownloadOptions = {}): Promise<boolean> {

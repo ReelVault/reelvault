@@ -1,14 +1,33 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 
-import { SubtitleFileCleaner } from "./subtitle-file.cleaner";
+import type { DeleteFileOutcome } from "@/utils/filesystem/file.utils";
+
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
+
+// Counts the stat the delete-then-stat path paid after a refused unlink; the
+// delete outcome already carries "missing", so production must not stat.
+const statCalls: string[] = [];
+mockModuleWithRealExports("@/utils/filesystem/file.utils", {
+	getFileStats: async (path: string) => {
+		statCalls.push(path);
+
+		return null;
+	},
+});
+
+const { deleteSubtitleVttArtifacts, SubtitleFileCleaner } = await import("./subtitle-file.cleaner");
+
+afterAll(() => {
+	restoreModuleMocks();
+});
 
 function createCleaner({
 	subtitlesPath = "/data/subtitles",
-	deleted = true,
+	outcome = "deleted",
 	allowedLibraryPath = true,
 }: {
 	subtitlesPath?: string;
-	deleted?: boolean;
+	outcome?: DeleteFileOutcome;
 	allowedLibraryPath?: boolean;
 } = {}) {
 	const deletedPaths: string[] = [];
@@ -16,7 +35,7 @@ function createCleaner({
 		deleteFile: (path) => {
 			deletedPaths.push(path);
 
-			return Promise.resolve(deleted);
+			return Promise.resolve(outcome);
 		},
 		getIoConcurrency: () => 4,
 		subtitlesPath: () => subtitlesPath,
@@ -115,8 +134,8 @@ describe("SubtitleFileCleaner", () => {
 		expect(deletedPaths).toEqual([]);
 	});
 
-	test("attempts every location and resolves when no file exists on disk", async () => {
-		const { cleaner, deletedPaths } = createCleaner({ deleted: false });
+	test("attempts every location when the files are already gone", async () => {
+		const { cleaner, deletedPaths } = createCleaner({ outcome: "missing" });
 
 		await cleaner.deleteArtifacts("sub-missing", { type: "external", filePath: "/data/subtitles/movie.en.srt" }, "/media/Movies/movie.mkv");
 
@@ -131,12 +150,39 @@ describe("SubtitleFileCleaner", () => {
 	test("a failing rendition delete rejects with the underlying error", async () => {
 		const failure = new Error("disk gone");
 		const cleaner = new SubtitleFileCleaner({
-			deleteFile: (path) => (path.includes("by-path") ? Promise.reject(failure) : Promise.resolve(true)),
+			deleteFile: (path) => (path.includes("by-path") ? Promise.reject(failure) : Promise.resolve("deleted")),
 			getIoConcurrency: () => 4,
 			subtitlesPath: () => "/data/subtitles",
 			isAllowedLibraryPath: () => Promise.resolve(true),
 		});
 
 		await expect(cleaner.deleteArtifacts("sub-err", { type: "embedded", filePath: null }, "/media/Movies/movie.mkv")).rejects.toBe(failure);
+	});
+});
+
+describe("deleteSubtitleVttArtifacts outcomes", () => {
+	test("an already-missing rendition counts as removed and is not stat'ed", async () => {
+		statCalls.length = 0;
+
+		const removed = await deleteSubtitleVttArtifacts({
+			subtitlesRoot: "/data/subtitles",
+			subtitleId: "sub-gone",
+			mediaFilePath: "/media/Movies/movie.mkv",
+			deleteFile: () => Promise.resolve("missing"),
+		});
+
+		expect(removed).toBeTrue();
+		expect(statCalls).toEqual([]);
+	});
+
+	test("a refused unlink keeps the rendition reported as not removed", async () => {
+		const removed = await deleteSubtitleVttArtifacts({
+			subtitlesRoot: "/data/subtitles",
+			subtitleId: "sub-blocked",
+			mediaFilePath: "/media/Movies/movie.mkv",
+			deleteFile: () => Promise.resolve("failed"),
+		});
+
+		expect(removed).toBeFalse();
 	});
 });

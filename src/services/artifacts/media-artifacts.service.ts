@@ -22,7 +22,7 @@ import { mapConcurrent } from "@/utils/async/promise.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { assertExists, DomainError } from "@/utils/errors/domain.errors";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
-import { deleteFile, getFileStats } from "@/utils/filesystem/file.utils";
+import { deleteFile, deleteFileWithOutcome, getFileStats } from "@/utils/filesystem/file.utils";
 import { resolveConfinedRealPath } from "@/utils/filesystem/path.utils";
 import { suppressWatcherPath } from "@/utils/filesystem/watcher-write-suppression.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
@@ -550,9 +550,8 @@ class MediaArtifactsService {
 	async removeStorageFile(storageKey: string): Promise<boolean> {
 		const storagePath = this.storagePath(storageKey);
 		if (isSidecarStorageKey(storageKey)) suppressWatcherPath(storagePath);
-		if (await deleteFile(storagePath)) return true;
 
-		return (await getFileStats(storagePath)) === null;
+		return (await deleteFileWithOutcome(storagePath)) !== "failed";
 	}
 
 	/** Stored bytes for one owner (cached; computed by stat'ing its files on a miss). */

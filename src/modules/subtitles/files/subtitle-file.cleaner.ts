@@ -4,7 +4,7 @@ import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { resolveConfinedLibraryFilePath } from "@/services/libraries/libraries.utils";
 import { mapConcurrent } from "@/utils/async/promise.utils";
-import { deleteFile, getFileStats } from "@/utils/filesystem/file.utils";
+import { type DeleteFileOutcome, deleteFileWithOutcome } from "@/utils/filesystem/file.utils";
 import { isSubpath } from "@/utils/filesystem/path.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 
@@ -16,14 +16,14 @@ interface SubtitleRowReference {
 }
 
 interface ServiceDependencies {
-	deleteFile: (path: string) => Promise<boolean>;
+	deleteFile: (path: string) => Promise<DeleteFileOutcome>;
 	getIoConcurrency: () => number;
 	subtitlesPath: () => string;
 	isAllowedLibraryPath: (path: string) => Promise<boolean>;
 }
 
 const defaultDependencies: ServiceDependencies = {
-	deleteFile: (path) => deleteFile(path),
+	deleteFile: (path) => deleteFileWithOutcome(path),
 	getIoConcurrency: () => systemResourcesService.getIoConcurrency(),
 	subtitlesPath: () => serverConfig.paths.subtitles,
 	isAllowedLibraryPath: async (path) => (await resolveConfinedLibraryFilePath(path)) !== undefined,
@@ -33,7 +33,7 @@ interface SubtitleVttDeleteParams {
 	readonly subtitlesRoot: string;
 	readonly subtitleId: string;
 	readonly mediaFilePath?: string | null | undefined;
-	readonly deleteFile: (path: string) => Promise<boolean>;
+	readonly deleteFile: (path: string) => Promise<DeleteFileOutcome>;
 	readonly ioConcurrency?: number | (() => number) | undefined;
 }
 
@@ -46,17 +46,17 @@ function confinedVttPaths(subtitlesRoot: string, mediaFilePath: string | null | 
 
 /**
  * Deletes every known rendition of one subtitle, confined to the subtitles and
- * sidecar roots. True only when every rendition is gone: a refused delete
- * counts as removed only when the file no longer exists, matching the rule
- * callers apply to the subtitle's own files.
+ * sidecar roots. True only when every rendition is gone: the delete outcome
+ * already tells an already-missing file from a refused unlink, matching the
+ * rule callers apply to the subtitle's own files.
  */
 export async function deleteSubtitleVttArtifacts(params: SubtitleVttDeleteParams): Promise<boolean> {
 	const paths = confinedVttPaths(params.subtitlesRoot, params.mediaFilePath, params.subtitleId);
-	const results = await mapConcurrent(paths, params.ioConcurrency ?? (() => systemResourcesService.getIoConcurrency()), async (path) => {
-		if (await params.deleteFile(path)) return true;
-
-		return (await getFileStats(path)) === null;
-	});
+	const results = await mapConcurrent(
+		paths,
+		params.ioConcurrency ?? (() => systemResourcesService.getIoConcurrency()),
+		async (path) => (await params.deleteFile(path)) !== "failed",
+	);
 
 	return results.every(Boolean);
 }

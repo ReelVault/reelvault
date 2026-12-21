@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -798,6 +798,34 @@ describe("mediaArtifactsService.removeStorageFiles", () => {
 
 		for (const row of rows) expect(await file(storedPath(row.storageKey)).exists()).toBe(false);
 		expect(await storedArtifacts()).toHaveLength(2);
+	});
+});
+
+describe("mediaArtifactsService.removeStorageFile", () => {
+	test("reports a stored file as removed once it is deleted", async () => {
+		const mediaFileId = await seedMediaFile();
+		await mediaArtifactsService.write("core", { mediaFileId, kind: "chapters", contentType: "text/vtt", content: bytes("a") });
+		const row = await onlyArtifact();
+
+		expect(await mediaArtifactsService.removeStorageFile(row.storageKey)).toBeTrue();
+		expect(await file(storedPath(row.storageKey)).exists()).toBeFalse();
+	});
+
+	test("reports an already-missing stored file as removed", async () => {
+		const mediaFileId = await seedMediaFile();
+		const storageKey = await seedArtifactDirectly("core", mediaFileId, "gone-artifact", "0123456789");
+		await rm(storedPath(storageKey), { force: true });
+
+		expect(await mediaArtifactsService.removeStorageFile(storageKey)).toBeTrue();
+	});
+
+	test("reports a stored file whose unlink refuses as kept", async () => {
+		const mediaFileId = await seedMediaFile();
+		const storageKey = `${mediaFileId}/blocked-artifact`;
+		await mkdir(storedPath(storageKey), { recursive: true });
+
+		expect(await mediaArtifactsService.removeStorageFile(storageKey)).toBeFalse();
+		expect((await stat(storedPath(storageKey))).isDirectory()).toBeTrue();
 	});
 });
 

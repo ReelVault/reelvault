@@ -12,7 +12,7 @@ import { resolveConfinedLibraryFilePath } from "@/services/libraries/libraries.u
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { mapConcurrent } from "@/utils/async/promise.utils";
-import { deleteFile, getFileStats } from "@/utils/filesystem/file.utils";
+import { deleteFileWithOutcome } from "@/utils/filesystem/file.utils";
 import { isSubpath } from "@/utils/filesystem/path.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 
@@ -135,7 +135,7 @@ export class StaleArtifactCleaner {
 				subtitlesRoot,
 				subtitleId: id,
 				mediaFilePath: mediaPathBySubtitleId.get(id),
-				deleteFile,
+				deleteFile: deleteFileWithOutcome,
 			});
 			if (!removedVtt) allRemoved = false;
 		}
@@ -144,9 +144,7 @@ export class StaleArtifactCleaner {
 	}
 
 	private async removeSubtitleFile(filePath: string): Promise<boolean> {
-		if (await deleteFile(filePath)) return true;
-
-		return (await getFileStats(filePath)) === null;
+		return (await deleteFileWithOutcome(filePath)) !== "failed";
 	}
 }
 

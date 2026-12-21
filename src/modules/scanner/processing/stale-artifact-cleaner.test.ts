@@ -130,6 +130,24 @@ describe("StaleArtifactCleaner subtitle files", () => {
 
 		expect(await Bun.file(outsideFile).exists()).toBeTrue();
 	});
+
+	test("removes the media record when a subtitle file is already gone", async () => {
+		const client = db.client();
+		const removedId = await insertMovieMediaFile(client, "/media/gone.mkv", "movie-gone");
+		const libraryId = await libraryIdOf(client, removedId);
+		await client.insert(schema.subtitles).values({
+			id: "sub-already-gone",
+			mediaFileId: removedId,
+			language: "en",
+			format: "vtt",
+			type: "external",
+			filePath: join(subtitlesRoot, "already-gone.vtt"),
+		});
+
+		await createCleaner(() => Promise.resolve()).cleanup(libraryId, ["/media/gone.mkv"]);
+
+		expect(await remainingMediaIds(client, libraryId)).toEqual([]);
+	});
 });
 
 describe("StaleArtifactCleaner failed removals", () => {

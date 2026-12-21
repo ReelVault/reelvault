@@ -1,4 +1,4 @@
-import { basename, join, resolve } from "node:path";
+import { basename, extname, join, resolve } from "node:path";
 
 import { systemResourcesService } from "@/config/system-resources.service";
 import { mapConcurrent } from "@/utils/async/promise.utils";
@@ -6,7 +6,7 @@ import { directoryExists, scanFilesWithStats, type ScannedFileEntry } from "@/ut
 import { boundedFileExists } from "@/utils/filesystem/file.utils";
 import { isSubpath } from "@/utils/filesystem/path.utils";
 
-import { SUBTITLE_GLOBAL_DIR, type SubtitleVttLocation, subtitleVttLocations } from "./subtitle-storage.utils";
+import { SUBTITLE_GLOBAL_DIR, type SubtitleVttLocation } from "./subtitle-storage.utils";
 
 interface SubtitleVttScanRoot {
 	readonly root: string;
@@ -120,24 +120,36 @@ export async function scanSubtitleVttArtifacts(
  */
 const ABANDONED_TEMP_NAME = /(?:\.vtt\.[0-9a-f-]+|manifest\.json\.[0-9a-f-]+)\.tmp$/i;
 
-/** Reads the abandoned temporary copies under the known cache roots; missing roots are skipped. */
-export async function scanSubtitleTemporaryArtifacts(
+/** The two artifact kinds one cache walk yields: extracted renditions and abandoned temporaries. */
+export interface SubtitleCacheArtifacts {
+	readonly renditions: ScannedFileEntry[];
+	readonly temporaryFiles: ScannedFileEntry[];
+}
+
+/**
+ * One walk of the cache roots for both artifact kinds. The daily sweep needs
+ * renditions and abandoned temps from the same roots, and scanning them in
+ * two passes reads every directory twice; the extension sets do not overlap,
+ * so partitioning the single walk is exact.
+ */
+export async function scanSubtitleCacheArtifacts(
 	subtitlesRoot: string,
 	sidecarDirectories: readonly string[],
 	signal?: AbortSignal,
-): Promise<ScannedFileEntry[]> {
-	const files = await scanArtifactRoots(subtitleVttScanRoots(subtitlesRoot, sidecarDirectories), [".tmp"], signal);
-
-	return files.filter((file) => ABANDONED_TEMP_NAME.test(basename(file.filePath)));
-}
-
-/** Whether any known cache location already holds the rendition of this subtitle row. */
-export async function hasCachedSubtitleVtt(subtitlesRoot: string, subtitleId: string, mediaFilePath?: string | null): Promise<boolean> {
-	for (const location of subtitleVttLocations(subtitlesRoot, mediaFilePath, subtitleId)) {
-		if (isSubpath(location.path, location.root) && (await boundedFileExists(location.path))) return true;
+): Promise<SubtitleCacheArtifacts> {
+	const files = await scanArtifactRoots(subtitleVttScanRoots(subtitlesRoot, sidecarDirectories), [".vtt", ".tmp"], signal);
+	const renditions: ScannedFileEntry[] = [];
+	const temporaryFiles: ScannedFileEntry[] = [];
+	for (const file of files) {
+		const extension = extname(file.filePath).toLowerCase();
+		if (extension === ".vtt") {
+			renditions.push(file);
+		} else if (extension === ".tmp" && ABANDONED_TEMP_NAME.test(basename(file.filePath))) {
+			temporaryFiles.push(file);
+		}
 	}
 
-	return false;
+	return { renditions, temporaryFiles };
 }
 
 /**
