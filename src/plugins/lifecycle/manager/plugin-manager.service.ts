@@ -32,10 +32,19 @@ export class PluginManager {
 		const pluginsDirectory = serverConfig.paths.plugins;
 		const integrityIssues = new Set<string>();
 		const integrityVerified = new Set<string>();
-		const loader = new PluginLoader(config, registry, pluginsDirectory, lockfileStore, {
-			issues: integrityIssues,
-			verified: integrityVerified,
-		});
+		const loader = new PluginLoader(
+			config,
+			registry,
+			pluginsDirectory,
+			lockfileStore,
+			{
+				issues: integrityIssues,
+				verified: integrityVerified,
+			},
+			// The recovery of a failed worker unloads the plugin under the shared lifecycle lock.
+			undefined,
+			(work) => runLifecycle(this.state, work),
+		);
 		this.state = {
 			logger: createLogger("PluginManager"),
 			config,

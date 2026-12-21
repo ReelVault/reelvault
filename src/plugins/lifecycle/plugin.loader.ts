@@ -18,6 +18,8 @@ import { pluginStorageService } from "@/plugins/capabilities/plugin.storage";
 import { resolvePluginDirectoryName } from "@/plugins/lifecycle/host/plugin-directory.resolver";
 import { assertInstalledPluginDirectory, assertRecordedIntegrity } from "@/plugins/lifecycle/installer/checks.guard";
 import { PluginLockfileStore } from "@/plugins/lifecycle/installer/lockfile.store";
+import { createPluginWorkerFacade, PluginWorkerAdapter } from "@/plugins/runtime/worker/plugin-worker.adapter";
+import { PLUGIN_WORKER_SUPPORTED_CAPABILITIES } from "@/plugins/runtime/worker/plugin-worker.constants";
 import { pluginGrantsService, resolvePluginGrant } from "@/services/plugins/plugin-grants.service";
 import { pluginAccessBus } from "@/system/extensions/plugin.access";
 import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers";
@@ -26,7 +28,7 @@ import { pluginPlaybackBus } from "@/system/extensions/plugin.playback";
 import { pluginServicesBus } from "@/system/extensions/plugin.services";
 import { pluginWriteBus } from "@/system/extensions/plugin.write";
 import { hasEntry } from "@/utils/array/array.utils";
-import { mapConcurrent, withTimeout } from "@/utils/async/promise.utils";
+import { detachCatching, mapConcurrent, withTimeout } from "@/utils/async/promise.utils";
 import { DomainError, errorMessage } from "@/utils/errors/domain.errors";
 import { directoryExists } from "@/utils/filesystem/directory.utils";
 import { readJsonFile } from "@/utils/filesystem/file.utils";
@@ -54,6 +56,34 @@ import { applySeasonalEventOverrides, filterDecorationsBySettings } from "./regi
 /** UI contributions are a small descriptor, not a place to stream a huge JSON document. */
 const MAX_UI_MANIFEST_BYTES = 256 * 1024;
 
+/** How a plugin's code runs: in this process, or in a killable Worker of its own. */
+export type PluginIsolationMode = "in-process" | "worker";
+
+/** Per-plugin isolation choice. The default keeps every plugin in process. */
+export type PluginIsolationSelector = (manifest: PluginManifest) => PluginIsolationMode;
+
+const IN_PROCESS_ONLY: PluginIsolationSelector = () => "in-process";
+
+/** Runs one lifecycle mutation; the manager supplies the shared lifecycle lock. */
+export type PluginLifecycleRunner = <T>(work: () => Promise<T>) => Promise<T>;
+
+const WITHOUT_LOCK: PluginLifecycleRunner = async (work) => await work();
+
+/**
+ * Worker isolation is a runtime fact, not a preference: a plugin that declares
+ * a capability the bridge cannot serve is refused instead of loading and
+ * failing on its first unsupported call.
+ */
+function assertWorkerCapabilities(manifest: PluginManifest): void {
+	const unsupported = manifest.capabilities.filter((capability) => !PLUGIN_WORKER_SUPPORTED_CAPABILITIES.has(capability));
+	if (unsupported.length === 0) return;
+
+	throw new DomainError("validation", `Plugin ${manifest.id} declares capabilities the worker runtime does not bridge yet`, {
+		code: "plugin.isolation_unsupported",
+		params: { plugin: manifest.id, unsupported: unsupported.join(",") },
+	});
+}
+
 export class PluginLoader {
 	readonly logger = createLogger("PluginLoader");
 	private readonly config: PluginConfig;
@@ -67,6 +97,10 @@ export class PluginLoader {
 	private readonly lockfileStore: PluginLockfileStore;
 	/** Load-time integrity verdicts (mismatched vs verified), shared with the manager's status reporting. */
 	private readonly integrityState: { issues: Set<string>; verified: Set<string> };
+	/** One worker per worker-isolated plugin; terminated when its scope is released. */
+	private readonly pluginAdapters = new Map<string, PluginWorkerAdapter>();
+	private readonly isolationFor: PluginIsolationSelector;
+	private readonly runExclusive: PluginLifecycleRunner;
 
 	constructor(
 		config: PluginConfig,
@@ -74,6 +108,8 @@ export class PluginLoader {
 		pluginsDirectory = serverConfig.paths.plugins,
 		lockfileStore: PluginLockfileStore = new PluginLockfileStore(pluginsDirectory),
 		integrityState?: { issues: Set<string>; verified: Set<string> },
+		isolationFor: PluginIsolationSelector = IN_PROCESS_ONLY,
+		runExclusive: PluginLifecycleRunner = WITHOUT_LOCK,
 	) {
 		this.config = config;
 		this.registry = registry;
@@ -81,6 +117,8 @@ export class PluginLoader {
 		this.runtimeRoot = pluginRuntimeRoot(pluginsDirectory);
 		this.lockfileStore = lockfileStore;
 		this.integrityState = integrityState ?? { issues: new Set<string>(), verified: new Set<string>() };
+		this.isolationFor = isolationFor;
+		this.runExclusive = runExclusive;
 		this.batches = new PluginLoadBatches({
 			pluginsDirectory,
 			registry,
@@ -261,6 +299,45 @@ export class PluginLoader {
 		return defaultExport;
 	}
 
+	/**
+	 * Imports the plugin in its own Worker from the stable package path. The
+	 * facade the registry sees forwards setup and the lifecycle hooks over the
+	 * bridge; the adapter stored under the plugin id is terminated when the
+	 * scope is released.
+	 */
+	private async loadWorkerPlugin(manifest: LoadedPluginManifest, pluginDir: string): Promise<ReelVaultPlugin> {
+		this.registry.markPhase(manifest.id, "entry");
+		const entryPath = resolvePluginEntry(pluginDir, manifest);
+		this.registry.advance(manifest.id, "resolved", "entry");
+		this.registry.markPhase(manifest.id, "import");
+		const adapter = new PluginWorkerAdapter({
+			pluginId: manifest.id,
+			entryPath,
+			onFailure: (error) => this.handleWorkerFailure(manifest.id, error),
+		});
+		this.pluginAdapters.set(manifest.id, adapter);
+		await adapter.load();
+
+		return createPluginWorkerFacade(adapter);
+	}
+
+	/**
+	 * A worker-hosted plugin died or wedged: its record is marked failed (the
+	 * admin keeps the error) and the plugin is unloaded through the lifecycle
+	 * lock, so a concurrent reload cannot interleave with the recovery.
+	 */
+	handleWorkerFailure(pluginId: string, error: Error): void {
+		const runtime = this.registry.get(pluginId);
+		if (!runtime) return;
+
+		this.logger.error(`Plugin worker failed, unloading the plugin: ${pluginId}`, error);
+		this.registry.fail(pluginId, error, runtime.configDefinition);
+		detachCatching(
+			this.runExclusive(() => this.unloadPlugin(pluginId)),
+			(unloadError) => this.logger.error("Unloading a failed plugin worker's plugin failed", unloadError),
+		);
+	}
+
 	/** Registers a loaded plugin and binds its scope; returns the runtime that describes it. */
 	private registerLoadedPlugin(
 		manifest: Awaited<ReturnType<typeof loadPluginManifest>>,
@@ -340,20 +417,33 @@ export class PluginLoader {
 
 			this.registry.begin(manifest);
 			trackedPluginId = manifest.id;
-			// Import from a unique hard-linked mirror so an in-place upgrade can never
-			// be served from Bun's path-keyed ESM cache.
-			const runtimeDirectory = await materializePluginRuntime(pluginDir, this.runtimeRoot);
-			scope.setRuntimeDirectory(runtimeDirectory);
+			// Worker-hosted plugins import from their stable package path: a fresh
+			// isolate has a fresh module registry, so the UUID mirror (and the ESM
+			// cache growth it exists to defeat) is only needed in process.
+			const workerIsolated = this.isolationFor(manifest) === "worker";
+			if (workerIsolated) assertWorkerCapabilities(manifest);
+			let runtimeDirectory: string | undefined;
+			if (!workerIsolated) runtimeDirectory = await materializePluginRuntime(pluginDir, this.runtimeRoot);
+			if (runtimeDirectory) scope.setRuntimeDirectory(runtimeDirectory);
 			this.registry.markPhase(manifest.id, "config");
 			const rawConfig = await this.config.load(pluginDir);
 			this.registry.advance(manifest.id, "validated", "config");
 
-			// awaits: sequential — the UI manifest is attached to the scope before the plugin is imported
 			await this.loadUiManifest(pluginDir, scope, loadedManifest.contributes?.ui ?? "./ui.json");
 
-			const loadedPlugin = await this.runPluginStep("import", serverConfig.plugins.lifecycle.loadTimeoutMs, () =>
-				this.importPlugin(loadedManifest, runtimeDirectory),
-			);
+			// A worker-hosted plugin is imported by its Worker from the stable path;
+			// an in-process one from its fresh mirror (narrowed here, never empty).
+			let loadedPlugin: ReelVaultPlugin;
+			if (runtimeDirectory) {
+				const importDirectory = runtimeDirectory;
+				loadedPlugin = await this.runPluginStep("import", serverConfig.plugins.lifecycle.loadTimeoutMs, () =>
+					this.importPlugin(loadedManifest, importDirectory),
+				);
+			} else {
+				loadedPlugin = await this.runPluginStep("import", serverConfig.plugins.lifecycle.loadTimeoutMs, () =>
+					this.loadWorkerPlugin(loadedManifest, pluginDir),
+				);
+			}
 			plugin = loadedPlugin;
 
 			// Parse the stored values through the plugin's own config schema before setup() sees them.
@@ -529,6 +619,9 @@ export class PluginLoader {
 		// A retained host object must not keep authenticating users after unload.
 		pluginAuthProviderBus.offPlugin(pluginId);
 		pluginServicesBus.offPlugin(pluginId);
+		// Worker-hosted code dies with its scope: terminate before anything else can call into it.
+		this.pluginAdapters.get(pluginId)?.terminate();
+		this.pluginAdapters.delete(pluginId);
 		this.directoryIndex.delete(pluginId);
 		this.pluginScopes.delete(pluginId);
 	}
