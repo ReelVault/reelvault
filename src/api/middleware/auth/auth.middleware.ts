@@ -94,12 +94,21 @@ export const authMiddleware = new Elysia({ name: "AuthMiddleware" })
 				return rememberResolvedSession(request, await sessionResolver.fromApiKey(request, apiKeyHeader, cookies.currentProfileId));
 			}
 
-			if (!sessionResolver.hasCredentials(request.headers)) {
+			// One cookie scan: the pre-gate rules out headers the credential regex cannot
+			// match, and an extracted session token settles the rest without a second scan;
+			// only a pre-gate hit with no token falls back to the regex.
+			const headerCredential = Boolean(request.headers.get("authorization")) || Boolean(apiKeyHeader);
+			const cookieHeader = request.headers.get("cookie");
+			if (!(headerCredential || sessionResolver.mightCarryCookieCredentials(cookieHeader))) {
 				return rememberResolvedSession(request, sessionResolver.anonymous());
 			}
 
 			// The cookie origin check already ran in onRequest, before the body was parsed.
 			const cookies = extractAuthCookiesForRequest(request);
+			if (!headerCredential && cookies.sessionToken === undefined && !sessionResolver.hasCookieCredentials(cookieHeader)) {
+				return rememberResolvedSession(request, sessionResolver.anonymous());
+			}
+
 			return rememberResolvedSession(
 				request,
 				await sessionResolver.fromSessionCookie(request, cookies.currentProfileId, cookies.profileUnlock, cookies.sessionToken),

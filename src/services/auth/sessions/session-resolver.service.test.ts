@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
+
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
 import { apiKeysService } from "@/services/admin/access/api-keys.service";
+
 import { stubNoProfileSessionLocks } from "../../../../tests/helpers/better-auth-session.helper";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { insertSessions, insertUsers, selectAdminAuditLogs, selectSessions } from "../../../../tests/helpers/rows.fixture";
@@ -40,6 +42,34 @@ afterEach(() => {
 function cookieRequest(token: string, headers: Record<string, string> = {}): Request {
 	return new Request("http://localhost/v1/me", { headers: { cookie: `better-auth.session_token=${token}`, ...headers } });
 }
+
+// The verdict column is the pre-change AUTH_CREDENTIALS_REGEX answer; the candidate
+// column is the cheap pre-gate, which may be true without a match but never false with one.
+const CREDENTIAL_CASES: Array<[label: string, header: string | null, verdict: boolean, candidate: boolean]> = [
+	["no cookie header", null, false, false],
+	["an empty header", "", false, false],
+	["a profile-only cookie", "current_profile_id=profile-1", false, false],
+	["an unlock-only cookie", "profile_unlock=unlock-1", false, false],
+	["a plain session cookie", "better-auth.session_token=abc", true, true],
+	["a __Secure- session cookie", "__Secure-better-auth.session_token=abc", true, true],
+	["a __Host- session cookie", "__Host-better-auth.session_token=abc", true, true],
+	["a session-data cookie", "better-auth.session_data=abc", true, true],
+	["a legacy session_token cookie", "session_token=abc", true, true],
+	["two session cookies", "better-auth.session_token=a; better-auth.session_token=b", true, true],
+	["an unrelated cookie", "other_cookie=x", false, false],
+	["a leading space before the first name", " better-auth.session_token=abc", false, true],
+	["an auth name inside another value", "foo=better-auth.session_token=abc", false, true],
+	["a spaced session name", "better-auth.session_token =abc", true, true],
+	["a tab after the separator", "x=1;\tbetter-auth.session_token=abc", true, true],
+];
+
+test.each(CREDENTIAL_CASES)(
+	"credential detection for %s keeps the regex verdict behind the pre-gate",
+	(_label, header, verdict, candidate) => {
+		expect(sessionResolver.hasCookieCredentials(header)).toBe(verdict);
+		expect(sessionResolver.mightCarryCookieCredentials(header)).toBe(candidate);
+	},
+);
 
 function sessionPayload(token: string, banned: boolean, banExpires: Date | null) {
 	return {

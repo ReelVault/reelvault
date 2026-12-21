@@ -155,15 +155,20 @@ async function touchSessionActivity(sessionToken: string | undefined, session: S
 	touchCachedSession(sessionToken, now);
 }
 
-/** Whether the request carries a credential the session resolver could act on. */
-function hasAuthCredentials(headers: Headers): boolean {
-	if (headers.get("authorization") || headers.get("x-api-key")) return true;
+/**
+ * Cheap necessary condition for {@link AUTH_CREDENTIALS_REGEX}: every header it can match
+ * contains one of these literals, so a miss rules a credential out without the regex scan.
+ */
+function mightCarryAuthCookie(cookie: string): boolean {
+	return cookie.includes("better-auth.") || cookie.includes("session_token=");
+}
 
-	const cookie = headers.get("cookie");
-	if (!cookie) return false;
-
-	// Handles both plain HTTP (no prefix) and HTTPS (__Secure- / __Host-) cookie variants
-	return AUTH_CREDENTIALS_REGEX.test(cookie);
+/**
+ * Whether a cookie header names a credential the session resolver could act on. Handles
+ * both plain HTTP (no prefix) and HTTPS (__Secure- / __Host-) cookie variants.
+ */
+function hasAuthCookie(cookieHeader: string | null): boolean {
+	return cookieHeader !== null && AUTH_CREDENTIALS_REGEX.test(cookieHeader);
 }
 
 export const sessionResolver = {
@@ -175,9 +180,14 @@ export const sessionResolver = {
 		return { user: null, session: null, profile: null };
 	},
 
-	/** Whether the request carries a credential at all, so no session lookup is worth starting. */
-	hasCredentials(headers: Headers): boolean {
-		return hasAuthCredentials(headers);
+	/** Whether the cookie header names a credential at all, so no session lookup is worth starting. */
+	hasCookieCredentials(cookieHeader: string | null): boolean {
+		return hasAuthCookie(cookieHeader);
+	},
+
+	/** Cheap necessary condition for the credential regex, checked before the full cookie scan. */
+	mightCarryCookieCredentials(cookieHeader: string | null): boolean {
+		return cookieHeader !== null && mightCarryAuthCookie(cookieHeader);
 	},
 
 	/** The principal behind a machine integration key. */

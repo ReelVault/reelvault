@@ -1,4 +1,5 @@
 import Elysia from "elysia";
+
 import { stashAdaptedAuthPieces } from "@/api/middleware/auth/auth-cookies.utils";
 import { isPublicGetRequest } from "@/api/utils/route-classification.utils";
 import { adaptRequestCookiesDetailed, adaptSetCookie, type CookieScheme, cookieSchemeFor } from "@/utils/http/cookie-scheme.utils";
@@ -10,6 +11,19 @@ function withSchemeSetCookies(response: Response, scheme: CookieScheme): Respons
 	for (const setCookie of response.headers.getSetCookie()) headers.append("set-cookie", adaptSetCookie(setCookie, scheme));
 
 	return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+/** One scheme per request: the response hook reuses what the request hook already computed. The entry dies with the Request. */
+const schemeByRequest = new WeakMap<Request, CookieScheme>();
+
+function schemeFor(request: Request): CookieScheme {
+	const memoized = schemeByRequest.get(request);
+	if (memoized) return memoized;
+
+	const scheme = cookieSchemeFor(request);
+	schemeByRequest.set(request, scheme);
+
+	return scheme;
 }
 
 /**
@@ -33,7 +47,7 @@ export const cookieSchemeMiddleware = new Elysia({ name: "CookieScheme" })
 		const cookie = request.headers.get("cookie");
 		if (!cookie) return;
 
-		const adaptedCookies = adaptRequestCookiesDetailed(cookie, cookieSchemeFor(request));
+		const adaptedCookies = adaptRequestCookiesDetailed(cookie, schemeFor(request));
 		// The scan already collected the auth pieces; stash them keyed by this request so the
 		// auth derive decodes them instead of scanning the rewritten header again. Decoding
 		// itself still happens only in the derive, past its public-GET skip.
@@ -47,6 +61,6 @@ export const cookieSchemeMiddleware = new Elysia({ name: "CookieScheme" })
 	.onAfterHandle(({ request, responseValue }) => {
 		if (!(responseValue instanceof Response && responseValue.headers.has("set-cookie"))) return responseValue;
 
-		return withSchemeSetCookies(responseValue, cookieSchemeFor(request));
+		return withSchemeSetCookies(responseValue, schemeFor(request));
 	})
 	.as("global");

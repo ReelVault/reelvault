@@ -484,6 +484,7 @@
 
 ### Performance
 
+- **Credential detection scans the cookie header once** - the session-token extraction answers the credential question instead of a second regex pass: -12-14% on authenticated cookie requests and -28-57% on cookie-bearing unauthenticated ones (the match-session cell stays within noise), with the per-request cookie scheme memoized.
 - **The recommendation census no longer stalls boot** - the 10.1 MB snapshot is read, parsed and built in a worker while boot continues: the largest census stall drops 48.8 -> 7.4 ms (event-loop lag p95 49 -> 7 ms), boot->listen 1039 -> 964 ms and the first request stays flat instead of +51.5 ms; a worker failure falls back to the synchronous load.
 - **`unwatchedFirst` pages no longer scan the whole metadata table** - the sort is a UNION ALL partition of the base order instead of a CASE prefix that forced a temp B-tree: 1.04 -> 0.15 ms at offset 0, 4.83 -> 0.58 ms at page 42 and 6.30 -> 1.37 ms at limit 500/page 3 (5,102 titles), with identical rows and totals.
 - **Subtitle pre-extraction resolves each media path once and resumes where it left off** - a pass over repeated tracks of one file drops from 1595 to 888 confined-path resolves (pass wall median 397 -> 239 ms, provisional on a loaded host) and the candidate walk now continues past the cached prefix instead of re-scanning it forever (second pass 2000/0 fetched/extracted -> 400/8, reaching tracks beyond the first 2,000); the extracted VTT set is identical when the library is run to exhaustion.

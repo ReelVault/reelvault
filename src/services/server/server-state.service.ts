@@ -64,7 +64,7 @@ async function getMePermissions(
 	if (profileLocked === true) {
 		return {
 			permissions: getProfilePermissions(user, LOCKED_PROFILE_POLICY, apiKeyScope),
-			capabilities: { ...serverCapabilitiesService.get() },
+			capabilities: serverCapabilitiesService.get(),
 			profileSelectionRequired: true,
 		};
 	}
@@ -72,7 +72,7 @@ async function getMePermissions(
 
 	return {
 		permissions: getProfilePermissions(user, policy, apiKeyScope),
-		capabilities: { ...serverCapabilitiesService.get() },
+		capabilities: serverCapabilitiesService.get(),
 		profileSelectionRequired: profile === null,
 	};
 }

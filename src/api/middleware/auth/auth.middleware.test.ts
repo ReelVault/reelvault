@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+
 import { Elysia, t } from "elysia";
+
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { cookieSchemeMiddleware } from "@/api/middleware/http/cookie-scheme.middleware";
 import { env } from "@/config/env.config";
@@ -8,6 +10,7 @@ import { profilePoliciesRepository } from "@/repositories/users/profiles/profile
 import { type ProfileRow, profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
 import { apiKeysService } from "@/services/admin/access/api-keys.service";
+
 import { stubNoProfileSessionLocks } from "../../../../tests/helpers/better-auth-session.helper";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 
@@ -114,6 +117,89 @@ test("authorization header and session cookies both count as credentials", async
 		const response = await probeApp().handle(new Request("http://localhost/probe", { headers: { cookie } }));
 		expect((await response.json()).userId).toBe("user-1");
 	}
+});
+
+// Credential verdicts before the single-scan change: only headers the resolver could act
+// on may start a session lookup. The extraction-based fold must not turn a listed
+// better-auth cookie (session_data) or the legacy session_token name into an anonymous
+// verdict, and the pre-gate must not turn a non-credential cookie into a lookup.
+const CREDENTIAL_MATRIX: Array<[label: string, headers: Record<string, string>, sessionCalls: number]> = [
+	["no headers", {}, 0],
+	["an empty cookie header", { cookie: "" }, 0],
+	["a profile-only cookie", { cookie: "current_profile_id=profile-1" }, 0],
+	["an unlock-only cookie", { cookie: "profile_unlock=unlock-1" }, 0],
+	["a session cookie", { cookie: "better-auth.session_token=abc" }, 1],
+	["a __Secure- session cookie", { cookie: "__Secure-better-auth.session_token=abc" }, 1],
+	["a __Host- session cookie", { cookie: "__Host-better-auth.session_token=abc" }, 1],
+	["a session-data-only cookie", { cookie: "better-auth.session_data=abc" }, 1],
+	["two session cookies", { cookie: "better-auth.session_token=a; better-auth.session_token=b" }, 1],
+	["the legacy session_token name", { cookie: "session_token=abc" }, 1],
+	["an authorization header", { authorization: "Bearer x" }, 1],
+	["a non-rv_ x-api-key", { "x-api-key": "plain-key" }, 1],
+	["an unrelated cookie", { cookie: "other_cookie=x" }, 0],
+	["a tab after the separator", { cookie: "x=1;\tbetter-auth.session_token=abc" }, 1],
+	["an auth name inside another value", { cookie: "foo=better-auth.session_token=abc" }, 0],
+	["a spaced session name", { cookie: "better-auth.session_token =abc" }, 1],
+];
+
+test.each(CREDENTIAL_MATRIX)("credential detection for %s starts %i session lookups", async (_label, headers, sessionCalls) => {
+	let calls = 0;
+	auth.api.getSession = (() => {
+		calls++;
+		return Promise.resolve(null);
+	}) as typeof auth.api.getSession;
+
+	const response = await probeApp().handle(new Request("http://localhost/probe", { headers }));
+
+	expect(await response.json()).toEqual({ userId: null, role: null, hasSession: false, profileId: null });
+	expect(calls).toBe(sessionCalls);
+});
+
+test.each([
+	["plain HTTP mismatch, session cookie", false, "better-auth.session_token=abc", 1],
+	["HTTPS match, __Secure- session cookie", true, "__Secure-better-auth.session_token=abc", 1],
+	["plain HTTP mismatch, session-data cookie", false, "better-auth.session_data=abc", 1],
+	["plain HTTP mismatch, profile-only cookie", false, "current_profile_id=profile-1", 0],
+	["HTTPS match, profile-only cookie", true, "current_profile_id=profile-1", 0],
+])("scheme adaptation keeps the credential verdict for %s", async (_label, https, cookie, sessionCalls) => {
+	const originalAppSecure = env.APP_SECURE;
+	const originalSecureCookies = serverConfig.auth.secureCookies;
+	env.APP_SECURE = https ? undefined : "false";
+	serverConfig.auth.secureCookies = true;
+	let calls = 0;
+	auth.api.getSession = (() => {
+		calls++;
+		return Promise.resolve(null);
+	}) as typeof auth.api.getSession;
+	try {
+		const app = new Elysia()
+			.use(cookieSchemeMiddleware)
+			.use(domainErrorsMiddleware)
+			.use(authMiddleware)
+			.get("/probe", ({ user }) => ({ userId: user?.id ?? null }));
+
+		const response = await app.handle(new Request(`${https ? "https" : "http"}://localhost/probe`, { headers: { cookie } }));
+
+		expect(await response.json()).toEqual({ userId: null });
+		expect(calls).toBe(sessionCalls);
+	} finally {
+		env.APP_SECURE = originalAppSecure;
+		serverConfig.auth.secureCookies = originalSecureCookies;
+	}
+});
+
+test("the extracted session token keys the 5s session cache", async () => {
+	let calls = 0;
+	auth.api.getSession = (() => {
+		calls++;
+		return Promise.resolve({ user: SESSION_USER, session: { id: "session-1" } });
+	}) as typeof auth.api.getSession;
+	const app = probeApp();
+
+	await app.handle(new Request("http://localhost/probe", { headers: { cookie: "better-auth.session_token=cache-token" } }));
+	await app.handle(new Request("http://localhost/probe", { headers: { cookie: "better-auth.session_token=cache-token" } }));
+
+	expect(calls).toBe(1);
 });
 
 test("a state-changing request carrying a session cookie is refused from an untrusted origin", async () => {
