@@ -104,6 +104,13 @@ describe("buildSessionLogArchive", () => {
 		]);
 	});
 
+	test("writes the timeline as UTF-8 bytes", async () => {
+		const archive = await buildSessionLogArchive("sess-ü", [], false);
+
+		const timeline = unzipSync(archive)["timeline.json"] ?? new Uint8Array();
+		expect(new TextDecoder().decode(timeline)).toBe('{\n  "sessionId": "sess-ü",\n  "truncated": false,\n  "runs": []\n}');
+	});
+
 	test("rejects when the caller has already aborted", async () => {
 		const controller = new AbortController();
 		controller.abort();

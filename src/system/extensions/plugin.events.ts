@@ -100,6 +100,12 @@ export class PluginEventBus {
 	 * inline: no pool worker and no promise. A handler that returns a thenable
 	 * joins the per-dispatch pool (the previous io bound) and the process-wide
 	 * handler budget, which caps in-flight bodies across detached dispatches.
+	 *
+	 * Invariant: a handler never awaits an emission (or any nested dispatch).
+	 * It holds its budget slot until it settles, so if every slot is held by a
+	 * handler waiting on a nested acquire, the bus deadlocks with no progress.
+	 * A handler that reacts to another event publishes it detached (`publish`)
+	 * instead of awaiting `emit`.
 	 */
 	private async dispatch<TEvent extends PluginEventName>(
 		event: TEvent,

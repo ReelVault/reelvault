@@ -2,6 +2,7 @@
 
 ### Features
 
+- **Plugins can opt into a Worker-hosted runtime** - a plugin whose manifest declares `isolation: "worker"` runs in its own killable Worker while the `plugins.isolation` setting allows the opt-in (the default; `in-process` forces every plugin back into the server process), the plugin status reports the hosting mode, and the metrics expose worker-hosted plugin counts and terminated Workers.
 - **Plugin status shows reload pressure** - each plugin row now carries how many times it was reloaded since the server started and a server-owned hint that a restart is recommended, because every reload keeps another copy of the plugin's code in memory until the process restarts.
 - **Updates link their pre-update backup and survive interrupted swaps** - each server update and rollback history entry, the rollback preview and the rollback point metadata now carry the pre-update database backup name, plus the previous API contract/schema version and any installed plugins that would require a newer server; rollback still never restores the database automatically. An interrupted POSIX application swap is recovered from the previous files at the next boot, and history no longer marks a rolled-back install as failed.
 - **Plugin installs and restrictions are enforced consistently** - catalog installs verify the downloaded package's manifest id, version and checksum against the catalog entry before installing; declared hosts, quotas, dependencies, conflicts, service contracts and UI manifest content are part of v2 consent, and hosts/quotas now apply whenever declared even on v1 manifests; HTTP quotas count redirect hops. The plugin runtime mirror no longer copies the root `config.json` secret file, and its copy fallback preserves file modes.
@@ -490,6 +491,7 @@
 
 ### Performance
 
+- **Small hot-path wins in the plugin limiter and live-session logs** - the limiter waiter queue is a moving-head FIFO (10k queued acquirers 0.53 -> 0.31 ms) and the live-session log uses TextEncoder instead of a dynamic fflate import (first call 6.19 -> 0.058 ms, identical bytes).
 - **Array responses compress, static assets clone a prebuilt Response and a HEAD 304 carries no length** - top-level JSON arrays use the same compression path as objects (a 40,539 B array -> 2,775 B gzip), the enumerated static handler clones instead of rebuilding (~1.9x per asset response), and a HEAD 304 no longer reports `Content-Length: 0` (RFC 9110 8.6).
 - **API-key authentication compares expiry as epochs on a cache hit** - no Date allocation before the lookup (~113 -> ~30 ns/op), with the same strict boundary; realtime empty frames and the drop streak, and the worker bridge's own property walk, are now pinned by tests.
 - **Keyset pages use the index range and genre/library filters switch to EXISTS** - the row-value cursor makes deep pages O(limit) instead of O(position) (synthetic position 190k: 4.45 -> 0.0036 ms; real metadata page: 0.150 -> 0.011 ms), genre and library pages drop 1.06 -> 0.060 and 4.50 -> 0.82 ms where EXISTS wins (rare values trade ~0.5-0.9 ms), and the group list is cached for 10 s.

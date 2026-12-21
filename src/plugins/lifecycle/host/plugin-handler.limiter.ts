@@ -26,24 +26,41 @@ interface PluginHandlerLimiter {
 function createPluginHandlerLimiter(maxConcurrency: number | (() => number)): PluginHandlerLimiter {
 	const resolveMax = () => Math.max(1, typeof maxConcurrency === "function" ? maxConcurrency() : maxConcurrency);
 	let active = 0;
+	// FIFO queue with a moving head: granting advances `head` instead of
+	// shifting the array, so draining q queued acquirers costs O(q) moves
+	// instead of O(q^2). The consumed prefix is dropped once it dominates.
 	const waiters: Array<() => void> = [];
+	let head = 0;
+	const hasWaiters = () => head < waiters.length;
 
 	// Grants freed slots to queued waiters in acquire order.
 	const pump = (): void => {
-		while (waiters.length > 0 && active < resolveMax()) {
-			const waiter = waiters.shift();
+		while (hasWaiters() && active < resolveMax()) {
+			const waiter = waiters[head];
+			head++;
 			if (!waiter) return;
 
 			active++;
 			waiter();
+		}
+
+		if (head === waiters.length) {
+			waiters.length = 0;
+			head = 0;
+		} else if (head > waiters.length - head) {
+			// More than half consumed: drop the served prefix. Every remaining
+			// entry moves at most once per doubling of grants, so this stays
+			// amortized O(1) per grant.
+			waiters.splice(0, head);
+			head = 0;
 		}
 	};
 
 	return {
 		acquire(limit = resolveMax()) {
 			// A raised maximum must not strand queued waiters until the next release.
-			if (waiters.length > 0) pump();
-			if (active < limit && waiters.length === 0) {
+			if (hasWaiters()) pump();
+			if (active < limit && !hasWaiters()) {
 				active++;
 
 				return;
@@ -56,7 +73,7 @@ function createPluginHandlerLimiter(maxConcurrency: number | (() => number)): Pl
 		release() {
 			active--;
 			// Only a queued waiter needs the maximum re-read.
-			if (waiters.length > 0) pump();
+			if (hasWaiters()) pump();
 		},
 	};
 }

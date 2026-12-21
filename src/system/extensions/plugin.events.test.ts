@@ -449,6 +449,31 @@ describe("plugin event bus handler budget", () => {
 		}
 	});
 
+	it("runs a nested emission a handler waits on once the handler timeout frees its slot", async () => {
+		// Budget 1: the outer handler holds the only slot while it awaits the
+		// nested emission. The handler timeout is what releases the slot, so
+		// this pins that liveness -- without it the bus would deadlock and the
+		// test would hang. The invariant remains: a handler never awaits an emit.
+		const bus = new PluginEventBus(25);
+		activeStubs.push(stubMethod(systemResourcesService, "getIoConcurrency", () => 1));
+		const seen: string[] = [];
+		bus.on("outer", "media.file.ready", async () => {
+			seen.push("outer");
+			await bus.emit("plugin.enabled", { pluginId: "nested" });
+			seen.push("outer after");
+		});
+		bus.on("inner", "plugin.enabled", () => {
+			seen.push("inner");
+		});
+
+		await expect(
+			bus.emit("media.file.ready", { libraryId: "library", mediaFileId: "file", metadataId: "metadata" }),
+		).resolves.toBeUndefined();
+		await flushPublish();
+
+		expect(seen).toEqual(["outer", "inner", "outer after"]);
+	});
+
 	it("runs every synchronous handler before the emission yields instead of pooling them", async () => {
 		const bus = new PluginEventBus();
 		const started: number[] = [];

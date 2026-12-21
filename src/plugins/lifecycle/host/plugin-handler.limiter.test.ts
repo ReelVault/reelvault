@@ -49,6 +49,32 @@ describe("plugin handler limiter", () => {
 		pluginHandlerLimiter.release();
 	});
 
+	test("grants a long queue in acquire order and keeps the fast path after it drains", async () => {
+		useBudget(() => 1);
+		expect(pluginHandlerLimiter.acquire()).toBeUndefined();
+
+		const granted: number[] = [];
+		const queued = Array.from({ length: 64 }, (_, index) => {
+			const waiting = pluginHandlerLimiter.acquire();
+			if (!waiting) throw new Error(`acquire ${index} was not queued`);
+
+			return waiting.then(() => {
+				granted.push(index);
+			});
+		});
+
+		for (let released = 0; released < queued.length; released++) pluginHandlerLimiter.release();
+		await Promise.all(queued);
+		// The last granted waiter still holds its slot.
+		pluginHandlerLimiter.release();
+
+		expect(granted).toEqual(Array.from({ length: 64 }, (_, index) => index));
+
+		// The drained queue leaves no stale head: a free slot is immediate again.
+		expect(pluginHandlerLimiter.acquire()).toBeUndefined();
+		pluginHandlerLimiter.release();
+	});
+
 	test("hands a raised maximum to a queued acquirer on the next acquire", async () => {
 		let limit = 1;
 		useBudget(() => limit);

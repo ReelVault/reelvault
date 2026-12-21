@@ -118,15 +118,14 @@ export async function buildSessionLogArchive(
 	truncated: boolean,
 	signal?: AbortSignal,
 ): Promise<Uint8Array> {
-	// Loaded on the first session download, not at boot.
-	const { strToU8 } = await import("fflate");
 	const decoder = new TextDecoder();
+	const encoder = new TextEncoder();
 	const runs = files
 		.map((file) => summarizeFfmpegLog(file.name, decoder.decode(file.bytes)))
 		.toSorted((a, b) => (a.startedAt ?? "").localeCompare(b.startedAt ?? ""));
 
 	const entries: Record<string, Uint8Array> = {
-		"timeline.json": strToU8(JSON.stringify({ sessionId, truncated, runs }, null, 2)),
+		"timeline.json": encoder.encode(JSON.stringify({ sessionId, truncated, runs }, null, 2)),
 	};
 	for (const file of files) entries[`ffmpeg/${file.name}`] = file.bytes;
 
