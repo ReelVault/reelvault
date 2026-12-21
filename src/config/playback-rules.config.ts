@@ -1,3 +1,8 @@
+import { MAX_NEXT_UP_AGE_DAYS } from "@reelvault/sdk/common";
+
+/** The shared Next Up age bound lives in the SDK so clients and server enforce the same limit. */
+export { MAX_NEXT_UP_AGE_DAYS };
+
 /** How a profile shows a series' specials: apart from the numbered seasons, in season 0, or not at all. */
 export const SPECIALS_POLICIES = ["separate", "seasonZero", "hidden"] as const;
 export type SpecialsPolicy = (typeof SPECIALS_POLICIES)[number];
@@ -15,7 +20,6 @@ export interface NextUpRules {
 	rewatchSeriesIds: string[];
 }
 
-export const MAX_NEXT_UP_AGE_DAYS = 3650;
 export const DEFAULT_NEXT_UP_RULES: NextUpRules = { rejectedSeriesIds: [], maxAgeDays: null, rewatchSeriesIds: [] };
 
 function stringIds(value: unknown): string[] {

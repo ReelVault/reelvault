@@ -1,4 +1,4 @@
-import { AdminCreateUserSchema, RegisterRequestSchema } from "@reelvault/sdk/common";
+import { ACCOUNT_ROLES, AdminCreateUserSchema, RegisterRequestSchema } from "@reelvault/sdk/common";
 import type { PluginLoginMethod, UserCreationCandidate, UserDeletionCandidate, UserRegistrationCandidate } from "@reelvault/sdk/plugin";
 import { Value } from "@sinclair/typebox/value";
 
@@ -26,8 +26,6 @@ const WITHHELD_REGISTRATION_HEADERS = new Set(["cookie", "authorization"]);
 
 /** Endpoints that finish a password login: the credentials were verified before the session exists. */
 const PASSWORD_LOGIN_PATHS = new Set(["/sign-in/email", "/two-factor/verify-totp", "/two-factor/verify-backup-code"]);
-
-const ACCOUNT_ROLES = ["admin", "user"] as const;
 
 function registrationHeaders(headers: Headers): Record<string, string> {
 	const visible: Record<string, string> = {};
