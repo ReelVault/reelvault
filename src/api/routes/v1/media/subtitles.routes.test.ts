@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { join } from "node:path";
-import cors from "@elysiajs/cors";
+
+import { cors } from "@elysiajs/cors";
 import { Elysia } from "elysia";
+
 import { responseCacheMiddleware } from "@/api/middleware/cache/response-cache.middleware";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { compressionMiddleware } from "@/api/middleware/http/compression.middleware";
@@ -15,6 +17,7 @@ import { mediaRepository } from "@/repositories/media/media-files/media-files.re
 import { subtitlesRepository } from "@/repositories/subtitles/subtitles.repository";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
+
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import { insertMovieMediaFile } from "../../../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";

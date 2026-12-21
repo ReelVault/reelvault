@@ -6,7 +6,7 @@
  * promises a few things that no linter ships a rule for, so they are checked
  * here instead:
  *
- *  - no suppression comments (`biome-ignore`, `oxlint-disable`, `eslint-disable`,
+ *  - no suppression comments (`oxlint-disable`, `eslint-disable`,
  *    `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`) — a suppressed diagnostic is a hidden
  *    defect, and the fix belongs in the model, not in a comment;
  *  - no environment-gated test skips — a test that cannot run fails loudly;
@@ -24,15 +24,20 @@
  *    through bound parameters and identifiers come from schema/constants;
  *  - the TypeScript strictness flags stay on;
  *  - the rules the quality contract depends on keep their severity, in the
- *    root rule map and in every scoped override;
- *  - the Biome grit plugins stay registered;
+ *    root rule map and in every scoped override, across `bunfig.toml` and
+ *    `.oxlintrc.json`;
+ *  - the local rule plugin stays registered and its rules stay enabled;
+ *  - a global `[lint.rules]` entry never shadows a scoped `.oxlintrc.json`
+ *    override (the global entry wins, measured in Bun 1.5.0);
  *  - `src/repositories` stays organized by domain: no loose files in its root,
  *    one folder per documented domain, nothing nested deeper than the agreed shape.
  */
 
 import { readdirSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+
 import { isRecord } from "@/utils/types/type.utils";
+
 import { collectTypeScriptFiles, collectTypeScriptFilesSync } from "./source-files.script";
 
 /** The directories the guards apply to. */
@@ -50,7 +55,6 @@ const GUARD_SCRIPT_PATH = "scripts/lint/config-guard.script.ts";
 
 /** Comment markers that silence a diagnostic. */
 const SUPPRESSION_PATTERNS = [
-	{ marker: "biome-ignore", label: "biome-ignore" },
 	{ marker: "oxlint-disable", label: "oxlint-disable" },
 	{ marker: "eslint-disable", label: "eslint-disable" },
 	{ marker: "@ts-ignore", label: "@ts-ignore" },
@@ -60,22 +64,10 @@ const SUPPRESSION_PATTERNS = [
 
 /**
  * A test that is skipped by a runtime condition never protects anything.
- * Biome's `noSkippedTests` covers the static forms; this one covers the
+ * The linter's skip rules cover the static forms; this one covers the
  * dynamic form, which no linter ships a rule for.
  */
 const CONDITIONAL_TEST_SKIP = /\b(?:test|it|describe)\.skipIf\s*\(/;
-
-/** The ignore lists the project is allowed to have. */
-const ALLOWED_BIOME_IGNORES = new Set([
-	"**",
-	"!node_modules",
-	"!.agents",
-	"!dist",
-	"!build",
-	"!**/*.svg",
-	"!**/routeTree.gen.ts",
-	"!**/*.gen.ts",
-]);
 
 const ALLOWED_OXLINT_IGNORES = new Set(["dist", "build", "node_modules", ".agents", "**/routeTree.gen.ts", "**/*.gen.ts"]);
 
@@ -114,7 +106,7 @@ const HOST_RESOURCE_READERS = [
 
 /**
  * Named imports from the `os` module — the aliased form is included. Matched
- * against the whole file: Biome wraps a long named list across lines, and a
+ * against the whole file: the formatter wraps a long named list across lines, and a
  * per-line scan never sees the `from "node:os"` closing such an import.
  */
 const OS_NAMED_IMPORT = /\bimport\s*\{([\s\S]*?)\}\s*from\s*"(?:node:)?os"/g;
@@ -159,16 +151,8 @@ const REPOSITORIES_ROOT = "src/repositories";
 /** `src/repositories/<domain>/<subdomain>/<file>` is the deepest allowed shape. */
 const MAX_REPOSITORY_DEPTH = 5;
 
-/** The Biome grit plugins the project's readability rules depend on. */
-const REQUIRED_BIOME_PLUGINS = [
-	"./scripts/lint/long-ternary.grit",
-	"./scripts/lint/else-if-chain.grit",
-	"./scripts/lint/no-namespace-object.grit",
-	"./scripts/lint/no-todo-test.grit",
-	"./scripts/lint/no-lost-error-cause.grit",
-	"./scripts/lint/no-promise-all-in-transaction.grit",
-	"./scripts/lint/detach-provider-call.grit",
-] as const;
+/** The project's own ESLint plugin: the readability rules no shipped rule covers. */
+const LOCAL_RULE_PLUGIN = "./scripts/lint/local-rules.plugin.ts";
 
 /** A lint severity, from the weakest to the strongest. */
 type Severity = "off" | "warn" | "error";
@@ -181,7 +165,7 @@ type Severity = "off" | "warn" | "error";
  * switch it off; a rule without one may never be switched off anywhere.
  */
 interface RuleContract {
-	/** The rule id — `group/rule` for Biome, `plugin/rule` for oxlint. */
+	/** The rule id as the configuration writes it (`group/rule`). */
 	id: string;
 	/** The weakest severity the rule may have where it is configured. */
 	severity: Severity;
@@ -206,26 +190,29 @@ function toSeverity(value: unknown): Severity | undefined {
 	return isSeverity(value) ? value : undefined;
 }
 
-const BIOME_RULE_CONTRACTS: RuleContract[] = [
-	{ id: "complexity/noExcessiveCognitiveComplexity", severity: "error" },
-	{ id: "complexity/noExcessiveLinesPerFunction", severity: "error" },
-	{ id: "complexity/useMaxParams", severity: "error" },
-	{ id: "complexity/noForEach", severity: "error" },
-	{ id: "complexity/noVoid", severity: "error" },
-	{ id: "correctness/noUnusedImports", severity: "error" },
-	{ id: "correctness/noUnusedVariables", severity: "error" },
-	{ id: "correctness/noUnusedFunctionParameters", severity: "error" },
-	{ id: "performance/noBarrelFile", severity: "error", relaxation: "the benchkit is a published package with a public barrel" },
-	{ id: "performance/noReExportAll", severity: "error", relaxation: "the benchkit is a published package with a public barrel" },
-	{ id: "suspicious/noSkippedTests", severity: "error" },
-	{ id: "suspicious/noFocusedTests", severity: "error" },
-	{ id: "style/noExcessiveLinesPerFile", severity: "error" },
-	{ id: "style/noDefaultExport", severity: "error", relaxation: "config files need a default export" },
-	{ id: "style/noNonNullAssertion", severity: "error", relaxation: "tests assert non-null after a guard" },
-	{ id: "suspicious/noConsole", severity: "warn", relaxation: "scripts and the benchkit are CLIs" },
-	{ id: "style/useAtIndex", severity: "error" },
-	{ id: "style/useForOf", severity: "error" },
-	{ id: "style/noUnusedTemplateLiteral", severity: "error" },
+/**
+ * Rules configured in `bunfig.toml` (`[lint.rules]`): the local plugin rules and
+ * the ported Biome rules that Bun ships natively.
+ *
+ * The three "warn" local rules are a temporary ceiling, not the target: the Grit
+ * originals under-matched, so a faithful port surfaced pre-existing findings
+ * (47 long ternaries, 40 files over 500 lines, one `Promise.all` in a
+ * transaction-typed function, one else-if chain). Raise each to "error" once its
+ * findings are burned down.
+ */
+const BUNFIG_RULE_CONTRACTS: RuleContract[] = [
+	{ id: "reelvault/detach-provider-call", severity: "error" },
+	{ id: "reelvault/else-if-chain", severity: "warn" },
+	{ id: "reelvault/long-ternary", severity: "warn" },
+	{ id: "reelvault/no-lost-error-cause", severity: "error" },
+	{ id: "reelvault/no-namespace-object", severity: "error" },
+	{ id: "reelvault/no-promise-all-in-transaction", severity: "warn" },
+	{ id: "reelvault/no-todo-test", severity: "error" },
+	{ id: "no-barrel-file", severity: "error" },
+	{ id: "no-static-only-class", severity: "error" },
+	{ id: "no-unused-private-class-members", severity: "error" },
+	{ id: "no-useless-switch-case", severity: "error" },
+	{ id: "no-void", severity: "error" },
 ];
 
 const OXLINT_RULE_CONTRACTS: RuleContract[] = [
@@ -265,6 +252,10 @@ const OXLINT_RULE_CONTRACTS: RuleContract[] = [
 	{ id: "vitest/no-focused-tests", severity: "error" },
 	{ id: "vitest/no-disabled-tests", severity: "error" },
 	{ id: "vitest/expect-expect", severity: "error" },
+	// Configured in overrides only: these guards the architecture and the file shape.
+	{ id: "eslint/no-restricted-imports", severity: "error" },
+	{ id: "eslint/no-console", severity: "error" },
+	{ id: "eslint/max-lines", severity: "warn" },
 ];
 
 interface Finding {
@@ -277,7 +268,7 @@ interface Finding {
  * environment-gated test skips.
  *
  * Every line is scanned, not only the ones that look like a comment: a
- * trailing `// biome-ignore` on a code line is the most common form, and it
+ * trailing `// oxlint-disable-next-line` on a code line is the most common form, and it
  * is exactly the one a comment-shaped scan would miss.
  */
 function scanFileForSuppressions(file: string, content: string): Finding[] {
@@ -425,6 +416,40 @@ function readJsonRecord(path: string): Record<string, unknown> {
 	return isRecord(parsed) ? parsed : {};
 }
 
+/**
+ * The entries of one TOML section as written, keyed by name. Only the flat
+ * `key = value` shape the project's `bunfig.toml` uses is understood; a line it
+ * cannot read is left out, so a check on that key fails loudly instead of
+ * passing on a value it guessed.
+ */
+function readTomlSection(path: string, section: string): Record<string, string> {
+	const entries: Record<string, string> = {};
+	let current = "";
+
+	for (const line of readFileSyncText(path).split("\n")) {
+		const trimmed = line.trim();
+		if (trimmed === "" || trimmed.startsWith("#")) continue;
+		const header = /^\[([^\]]+)\]$/.exec(trimmed);
+		if (header) {
+			current = header[1] ?? "";
+			continue;
+		}
+		if (current !== section) continue;
+		const pair = /^("?)([^"=]+?)\1\s*=\s*(.+)$/.exec(trimmed);
+		if (!pair) continue;
+		entries[pair[2] ?? ""] = (pair[3] ?? "").replace(/\s+#.*$/, "").trim();
+	}
+
+	return entries;
+}
+
+/** The severity of a TOML rule entry: a quoted string or the first element of an array. */
+function readTomlSeverity(value: string | undefined): Severity | undefined {
+	if (value === undefined) return undefined;
+	const quoted = value.startsWith("[") ? /^\[\s*"([^"]*)"/.exec(value)?.[1] : /^"([^"]*)"$/.exec(value)?.[1];
+	return quoted === undefined ? undefined : toSeverity(quoted);
+}
+
 /** The string entries of an array field, or an empty list when it is not one. */
 function readStringArray(record: Record<string, unknown>, key: string): string[] {
 	const value = record[key];
@@ -447,20 +472,11 @@ function checkIgnoreList(file: string, actual: Set<string>, allowed: Set<string>
 }
 
 function checkIgnoreLists(): Finding[] {
-	const biome = readJsonRecord("biome.json");
-	const biomeFiles = biome.files;
-	const biomeIgnores = new Set(
-		isRecord(biomeFiles) && Array.isArray(biomeFiles.includes)
-			? biomeFiles.includes.filter((entry): entry is string => typeof entry === "string")
-			: [],
-	);
-
 	const oxlint = readJsonRecord(".oxlintrc.json");
 	const knip = readJsonRecord("knip.json");
 	const knipIgnores = readStringArray(knip, "ignore");
 
 	return [
-		...checkIgnoreList("biome.json", biomeIgnores, ALLOWED_BIOME_IGNORES, "files.includes"),
 		...checkIgnoreList(".oxlintrc.json", new Set(readStringArray(oxlint, "ignorePatterns")), ALLOWED_OXLINT_IGNORES, "ignorePatterns"),
 		...(knipIgnores.length > 0 ? [{ file: "knip.json", problem: `new knip ignore entry (${knipIgnores.join(", ")})` }] : []),
 	];
@@ -602,20 +618,14 @@ function checkTsconfig(): Finding[] {
 	return findings;
 }
 
-/** The grit plugins the Biome configuration registers. */
-function checkBiomePlugins(): Finding[] {
-	const biome = readJsonRecord("biome.json");
-	const plugins = Array.isArray(biome.plugins) ? biome.plugins : [];
-	const registered = new Set(
-		plugins
-			.map((plugin) => (isRecord(plugin) && typeof plugin.path === "string" ? plugin.path : null))
-			.filter((path): path is string => path !== null),
-	);
+/** The local rule plugin must stay registered in `[lint] plugins`, or its rules silently stop running. */
+function checkLocalRulePlugin(): Finding[] {
+	const plugins = readTomlSection("bunfig.toml", "lint").plugins ?? "";
+	const registered = [...plugins.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
 
-	return REQUIRED_BIOME_PLUGINS.filter((path) => !registered.has(path)).map((path) => ({
-		file: "biome.json",
-		problem: `the grit plugin ${path} is not registered`,
-	}));
+	return registered.includes(LOCAL_RULE_PLUGIN)
+		? []
+		: [{ file: "bunfig.toml", problem: `the local rule plugin ${LOCAL_RULE_PLUGIN} is not registered in [lint] plugins` }];
 }
 
 /** The severity of a rule entry that is a plain string or a `[severity, options]` tuple. */
@@ -623,40 +633,6 @@ function readPlainSeverity(value: unknown): Severity | undefined {
 	if (typeof value === "string") return toSeverity(value);
 	if (Array.isArray(value)) return toSeverity(value[0]);
 	return undefined;
-}
-
-/** The severity of a Biome rule entry: a plain string or an object with `level`. */
-function readBiomeSeverity(value: unknown): Severity | undefined {
-	if (typeof value === "string") return toSeverity(value);
-	if (isRecord(value)) return readPlainSeverity(value.level);
-	return undefined;
-}
-
-/** The severity of a Biome rule in the root rule map. */
-function readBiomeRootSeverity(rules: Record<string, unknown>, ruleId: string): Severity | undefined {
-	const separator = ruleId.indexOf("/");
-	if (separator === -1) return undefined;
-	const group = rules[ruleId.slice(0, separator)];
-	if (!isRecord(group)) return undefined;
-	return readBiomeSeverity(group[ruleId.slice(separator + 1)]);
-}
-
-/** Every rule a Biome override mentions, with the severity it sets. */
-function biomeOverrideRules(override: unknown): Array<{ id: string; severity: Severity | undefined }> {
-	if (!isRecord(override)) return [];
-	const linter = override.linter;
-	if (!isRecord(linter)) return [];
-	const rules = linter.rules;
-	if (!isRecord(rules)) return [];
-
-	const entries: Array<{ id: string; severity: Severity | undefined }> = [];
-	for (const [group, groupRules] of Object.entries(rules)) {
-		if (!isRecord(groupRules)) continue;
-		for (const [rule, value] of Object.entries(groupRules)) {
-			entries.push({ id: `${group}/${rule}`, severity: readBiomeSeverity(value) });
-		}
-	}
-	return entries;
 }
 
 /** Every rule an oxlint override mentions, with the severity it sets. */
@@ -751,20 +727,32 @@ function collectOverrideSeverities(
 	return severities;
 }
 
-function checkBiomeRuleSeverities(): Finding[] {
-	const biome = readJsonRecord("biome.json");
-	const linter = biome.linter;
-	if (!isRecord(linter)) return [{ file: "biome.json", problem: "the linter block is missing" }];
-
-	const rules = isRecord(linter.rules) ? linter.rules : {};
-	const overrides = Array.isArray(biome.overrides) ? biome.overrides : [];
-	const severities = collectOverrideSeverities(overrides, biomeOverrideRules);
+function checkBunfigRuleSeverities(): Finding[] {
+	const rules = readTomlSection("bunfig.toml", "lint.rules");
 
 	const findings: Finding[] = [];
-	for (const contract of BIOME_RULE_CONTRACTS) {
-		findings.push(
-			...checkRuleSeverity("biome.json", contract, readBiomeRootSeverity(rules, contract.id), severities.get(contract.id) ?? []),
-		);
+	for (const contract of BUNFIG_RULE_CONTRACTS) {
+		findings.push(...checkRuleSeverity("bunfig.toml", contract, readTomlSeverity(rules[contract.id]), []));
+	}
+	return findings;
+}
+
+/**
+ * A global `[lint.rules]` entry wins over a per-path `.oxlintrc.json` override
+ * (measured in Bun 1.5.0), so the override silently stops applying. A rule that
+ * an override reconfigures must not also be set globally in bunfig.
+ */
+function checkBunfigDoesNotShadowOxlint(): Finding[] {
+	const bunfigRules = readTomlSection("bunfig.toml", "lint.rules");
+	const oxlint = readJsonRecord(".oxlintrc.json");
+	const overrides = Array.isArray(oxlint.overrides) ? oxlint.overrides : [];
+
+	const findings: Finding[] = [];
+	for (const override of overrides) {
+		for (const { id } of oxlintOverrideRules(override)) {
+			if (bunfigRules[id] === undefined) continue;
+			findings.push({ file: "bunfig.toml", problem: `[lint.rules] sets ${id} globally, which shadows its .oxlintrc.json override` });
+		}
 	}
 	return findings;
 }
@@ -786,7 +774,7 @@ function checkOxlintRuleSeverities(): Finding[] {
 
 /** The rules the quality contract depends on keep their severity. */
 function checkRuleSeverities(): Finding[] {
-	return [...checkBiomeRuleSeverities(), ...checkOxlintRuleSeverities()];
+	return [checkBunfigRuleSeverities(), checkOxlintRuleSeverities(), checkBunfigDoesNotShadowOxlint()].flat();
 }
 
 async function main(): Promise<void> {
@@ -808,7 +796,7 @@ async function main(): Promise<void> {
 	findings.push(
 		...checkIgnoreLists(),
 		...checkTsconfig(),
-		...checkBiomePlugins(),
+		...checkLocalRulePlugin(),
 		...checkRuleSeverities(),
 		...checkRepositoryLayout(),
 		...checkLifecycleDocument(),
@@ -816,7 +804,7 @@ async function main(): Promise<void> {
 
 	if (findings.length === 0) {
 		console.log(
-			"Config guard: no suppression comments, no environment-gated test skips, no host resource reads, no literal excluded column references, no raw SQL template interpolation, no new ignore entries, strict TypeScript flags intact, grit plugins registered, contract rules enabled.",
+			"Config guard: no suppression comments, no environment-gated test skips, no host resource reads, no literal excluded column references, no raw SQL template interpolation, no new ignore entries, strict TypeScript flags intact, local rule plugin registered, contract rules enabled, no global rule shadowing a scoped override.",
 		);
 		return;
 	}

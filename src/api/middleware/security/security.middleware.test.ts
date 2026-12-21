@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import { tmpdir } from "node:os";
-import Elysia from "elysia";
+
+import { Elysia } from "elysia";
+
 import { responseCacheMiddleware } from "@/api/middleware/cache/response-cache.middleware";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { cookieSchemeMiddleware } from "@/api/middleware/http/cookie-scheme.middleware";
@@ -8,6 +10,7 @@ import { env } from "@/config/env.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { DomainError } from "@/utils/errors/domain.errors";
+
 import { securityHeadersMiddleware } from "./security.middleware";
 
 /** Bun.serve hands a host-less HTTP/1.0 request an origin-form `url`; `Request` will not construct one, so shadow it. */

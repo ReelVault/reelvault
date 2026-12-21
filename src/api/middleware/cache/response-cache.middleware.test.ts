@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { brotliDecompressSync } from "node:zlib";
 
-import Elysia from "elysia";
+import { Elysia } from "elysia";
 
 import { responseCacheMiddleware } from "./response-cache.middleware";
 

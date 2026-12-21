@@ -4,7 +4,7 @@
  * The linters check style, not meaning. A test may pass every linter and
  * still protect nothing: it may recompute the expected value with the code
  * under test, assert that a value exists, or assert that a mock was called.
- * Those shapes are invisible to Biome and oxlint, so they are checked here.
+ * Those shapes are invisible to the linter, so they are checked here.
  *
  * Every rule below encodes one rule from `.claude/rules/testing.md`:
  *
@@ -40,6 +40,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
+
 import { collectTypeScriptFilesSync } from "./source-files.script";
 
 /** The directories the rules apply to. */
@@ -662,7 +663,7 @@ function scanOwnership(file: string, source: string): Finding[] {
 	// Spawned CLIs and grit rule tests outside src/ reference their sibling subject by path instead of importing it.
 	if (!file.startsWith(`${SOURCE_ROOT}/`)) {
 		const base = basename(file).replace(".test.ts", "");
-		const siblingSubject = [`${base}.ts`, `${base}.script.ts`, `${base}.grit`].some((name) => existsSync(join(directory, name)));
+		const siblingSubject = [`${base}.ts`, `${base}.script.ts`].some((name) => existsSync(join(directory, name)));
 		if (siblingSubject) return [];
 	}
 	return [{ file, problem: "the file exercises no module from its own folder — it belongs to the folder of the code it covers" }];

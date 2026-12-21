@@ -4,16 +4,14 @@
  * `tests/api/openapi-completeness.test.ts` builds.
  */
 import { resolve } from "node:path";
+
 import { Elysia } from "elysia";
+
 import { openapiMiddleware } from "@/api/middleware/http/openapi.middleware";
 import { apiRouter } from "@/api/routes/api.routes";
 import { serverConfig } from "@/config/server/server.config";
 
-/**
- * The published snapshot is about 3.3 MiB, above Biome's 1 MiB default
- * `files.maxSize`, so `biome check` reports a long-standing size warning for it.
- * That warning is accepted; do not raise `maxSize` or exclude the file to hide it.
- */
+/** The published snapshot is about 3.3 MiB; it is generated, never hand-edited. */
 const SNAPSHOT_PATH = resolve(import.meta.dir, "..", "tests", "api", "openapi-spec.json");
 
 const app = new Elysia().use(openapiMiddleware).use(apiRouter);

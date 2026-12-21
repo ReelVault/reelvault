@@ -7,7 +7,8 @@
 				"src/**/*.test.ts",
 				"scripts/**/*.test.ts",
 				"scripts/**/*.script.ts",
-				"scripts/benchmarks/*.bench.ts"
+				"scripts/benchmarks/*.bench.ts",
+				"scripts/lint/local-rules.plugin.ts"
 			],
 			"project": ["src/**/*.ts", "scripts/**/*.ts", "tests/**/*.ts"]
 		},

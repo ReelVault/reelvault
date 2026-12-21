@@ -1,9 +1,12 @@
 import { type PlaybackCommand, REALTIME_SCHEMA_VERSION, type RealtimeEventName, type RealtimePayload } from "@reelvault/sdk/common";
+
 import { RecurringTimer } from "@/utils/async/recurring-timer.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
+
 import { ClientConnection, type SendOutcome } from "./connection/client.connection";
-import { ConnectionRegistry } from "./connection/connection.registry";
 import { disconnectConnections } from "./connection/connection-close.utils";
+import { ConnectionRegistry } from "./connection/connection.registry";
+import { legacyBytesForCompact, legacyEnvelope } from "./realtime-legacy.utils";
 import {
 	CLIENT_STALE_TIMEOUT_MS,
 	MAX_REALTIME_CONNECTIONS,
@@ -24,7 +27,6 @@ import type {
 	RealtimeStats,
 	RealtimeWireEvent,
 } from "./realtime.types";
-import { legacyBytesForCompact, legacyEnvelope } from "./realtime-legacy.utils";
 
 /** Decides whether an open socket may stay open; supplied by the composition root so this module needs no account data. */
 export type ConnectionAuthorizer = (connection: {
@@ -407,7 +409,11 @@ export class RealtimeService {
 		});
 	}
 
-	private serializeMessage<E extends RealtimeEventName>(type: E, payload: RealtimePayload<E>, scope: RealtimeScope): RealtimeWireEvent {
+	private serializeMessage<E extends RealtimeEventName>(
+		type: E,
+		payload: RealtimePayload<E> | undefined,
+		scope: RealtimeScope,
+	): RealtimeWireEvent {
 		// A plugin may broadcast `undefined`; keep the envelope parseable.
 		return this.buildWireEvent(type, JSON.stringify(payload ?? {}), [scope]);
 	}

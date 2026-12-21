@@ -1,10 +1,13 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
+
 import type { PluginHttpMethod, PluginHttpRoute, PluginManifest, PluginRuntime, ReelVaultPlugin } from "@reelvault/sdk/plugin";
-import Elysia from "elysia";
+import { Elysia } from "elysia";
+
 import { apiRouter } from "@/api/routes/api.routes";
 import { webStaticPlugin } from "@/api/web/web-static.plugin";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { pluginRoutesRegistry } from "@/plugins/runtime/plugin.routes";
+
 import { installSessionStub, prepareSecuritySuite } from "../security/security.helper";
 
 // The `/v1` router with the bundled web UI mounted after it, the same order createHttpApp uses.

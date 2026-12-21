@@ -1,5 +1,4 @@
 // awaits: sequential-file — each read narrows the rows the next read needs before the plan is built
-import { planTvShowMerge } from "@/repositories/catalog/metadata/metadata-merge.repository";
 import {
 	type CollectionRow,
 	countHistoryByMediaFiles,
@@ -24,11 +23,13 @@ import {
 	type ProviderRatingRow,
 	type UserRatingRow,
 } from "@/repositories/catalog/metadata/metadata-merge-split.repository";
+import { planTvShowMerge } from "@/repositories/catalog/metadata/metadata-merge.repository";
 import {
 	type ContinueWatchingPinRow,
 	findContinueWatchingPinsByMetadata,
 } from "@/repositories/users/profiles/continue-watching-pins.writer";
 import { DomainError } from "@/utils/errors/domain.errors";
+
 import {
 	EMPTY_MERGE_COUNTS,
 	MERGE_MAX_SOURCES,

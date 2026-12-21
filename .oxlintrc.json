@@ -1,5 +1,4 @@
 {
-	"$schema": "./node_modules/oxlint/configuration_schema.json",
 	"plugins": ["typescript", "unicorn", "promise", "import", "node", "vitest"],
 	"options": {
 		"typeAware": true
@@ -231,9 +230,181 @@
 		"vitest/no-disabled-tests": "error",
 		"vitest/expect-expect": "error",
 		"vitest/valid-expect-in-promise": "error",
-		"vitest/prefer-each": "error"
+		"vitest/prefer-each": "error",
+		"typescript/no-non-null-assertion": "error"
 	},
 	"overrides": [
+		{
+			"files": ["src/api/**"],
+			"rules": {
+				"eslint/no-restricted-imports": [
+					"error",
+					{
+						"patterns": [
+							{
+								"group": ["@/repositories/**", "@/workers/**", "@/integrations/**"],
+								"message": "The HTTP layer talks to services. Put the read, the job enqueue or the framework call behind the service that owns it."
+							},
+							{
+								"group": ["drizzle-orm", "drizzle-orm/**"],
+								"message": "Queries live in src/repositories (and the query building blocks in src/integrations/drizzle-orm)."
+							},
+							{
+								"group": ["better-auth", "better-auth/**", "@better-auth/**"],
+								"message": "Better Auth stays behind src/integrations/better-auth. Call betterAuthApi or the auth services."
+							}
+						]
+					}
+				]
+			},
+			"excludeFiles": ["**/*.test.ts"]
+		},
+		{
+			"files": ["src/services/**", "src/modules/**", "src/workers/**", "src/system/**"],
+			"rules": {
+				"eslint/no-restricted-imports": [
+					"error",
+					{
+						"patterns": [
+							{
+								"group": ["@/api/**"],
+								"message": "Nothing calls the HTTP layer. src/api calls services, not the other way round."
+							},
+							{
+								"group": ["elysia", "elysia/**"],
+								"message": "Elysia lives in the HTTP layer (src/api). Other code takes plain data."
+							},
+							{
+								"group": ["drizzle-orm", "drizzle-orm/**"],
+								"message": "Queries live in src/repositories (and the query building blocks in src/integrations/drizzle-orm)."
+							},
+							{
+								"group": ["better-auth", "better-auth/**", "@better-auth/**"],
+								"message": "Better Auth stays behind src/integrations/better-auth. Call betterAuthApi or the auth services."
+							}
+						]
+					}
+				]
+			},
+			"excludeFiles": ["**/*.test.ts"]
+		},
+		{
+			"files": ["src/plugins/**"],
+			"rules": {
+				"eslint/no-restricted-imports": [
+					"error",
+					{
+						"patterns": [
+							{
+								"group": ["@/api/**"],
+								"message": "Nothing calls the HTTP layer. src/api calls services, not the other way round."
+							},
+							{
+								"group": ["@/repositories/**", "@/integrations/drizzle-orm/database.*"],
+								"message": "Plugins reach data through services, so every plugin write passes the same checks and hooks as a core write."
+							},
+							{
+								"group": ["elysia", "elysia/**"],
+								"message": "Elysia lives in the HTTP layer (src/api). Other code takes plain data."
+							},
+							{
+								"group": ["drizzle-orm", "drizzle-orm/**"],
+								"message": "Queries live in src/repositories (and the query building blocks in src/integrations/drizzle-orm)."
+							},
+							{
+								"group": ["better-auth", "better-auth/**", "@better-auth/**"],
+								"message": "Better Auth stays behind src/integrations/better-auth. Call betterAuthApi or the auth services."
+							}
+						]
+					}
+				]
+			},
+			"excludeFiles": ["**/*.test.ts"]
+		},
+		{
+			"files": ["src/repositories/**"],
+			"rules": {
+				"eslint/no-restricted-imports": [
+					"error",
+					{
+						"patterns": [
+							{
+								"group": ["@/api/**", "@/services/**", "@/modules/**", "@/plugins/**", "@/workers/**", "@/system/**"],
+								"message": "Repositories are the data layer: they know no use case, engine, worker or request."
+							},
+							{
+								"group": ["elysia", "elysia/**"],
+								"message": "Elysia lives in the HTTP layer (src/api). Other code takes plain data."
+							},
+							{
+								"group": ["better-auth", "better-auth/**", "@better-auth/**"],
+								"message": "Better Auth stays behind src/integrations/better-auth. Call betterAuthApi or the auth services."
+							}
+						]
+					}
+				]
+			},
+			"excludeFiles": ["**/*.test.ts"]
+		},
+		{
+			"files": ["src/integrations/**"],
+			"rules": {
+				"eslint/no-restricted-imports": [
+					"error",
+					{
+						"patterns": [
+							{
+								"group": ["@/api/**", "@/services/**", "@/repositories/**", "@/modules/**", "@/plugins/**", "@/workers/**", "@/system/**"],
+								"message": "Integrations wrap external processes and services. They know nothing of the application above them."
+							},
+							{
+								"group": ["elysia", "elysia/**"],
+								"message": "Elysia lives in the HTTP layer (src/api). Other code takes plain data."
+							}
+						]
+					}
+				]
+			},
+			"excludeFiles": ["**/*.test.ts"]
+		},
+		{
+			"files": ["src/config/**", "src/utils/**"],
+			"rules": {
+				"eslint/no-restricted-imports": [
+					"error",
+					{
+						"patterns": [
+							{
+								"group": [
+									"@/api/**",
+									"@/services/**",
+									"@/repositories/**",
+									"@/modules/**",
+									"@/plugins/**",
+									"@/workers/**",
+									"@/system/**",
+									"@/integrations/**"
+								],
+								"message": "config and utils are leaves: they depend on each other only."
+							},
+							{
+								"group": ["elysia", "elysia/**"],
+								"message": "Elysia lives in the HTTP layer (src/api). Other code takes plain data."
+							},
+							{
+								"group": ["drizzle-orm", "drizzle-orm/**"],
+								"message": "Queries live in src/repositories (and the query building blocks in src/integrations/drizzle-orm)."
+							},
+							{
+								"group": ["better-auth", "better-auth/**", "@better-auth/**"],
+								"message": "Better Auth stays behind src/integrations/better-auth. Call betterAuthApi or the auth services."
+							}
+						]
+					}
+				]
+			},
+			"excludeFiles": ["**/*.test.ts"]
+		},
 		{
 			"files": ["**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts", "tests/**"],
 			"rules": {
@@ -258,7 +429,8 @@
 				"unicorn/no-array-callback-reference": "off",
 				"eslint/no-shadow": "off",
 				"promise/prefer-await-to-then": "off",
-				"import/no-relative-parent-imports": "off"
+				"import/no-relative-parent-imports": "off",
+				"typescript/no-non-null-assertion": "off"
 			}
 		},
 		{
@@ -268,11 +440,25 @@
 			}
 		},
 		{
-			"files": ["src/**/*.ts", "!src/**/*.test.ts", "!src/**/*.spec.ts"],
+			"files": ["src/**/*.ts"],
 			"rules": {
 				"import/no-named-as-default": "off",
-				"import/no-named-as-default-member": "off"
-			}
+				"import/no-named-as-default-member": "off",
+				"eslint/max-lines": [
+					"warn",
+					{
+						"max": 500,
+						"skipBlankLines": true
+					}
+				],
+				"eslint/no-console": [
+					"error",
+					{
+						"allow": ["warn", "error"]
+					}
+				]
+			},
+			"excludeFiles": ["src/**/*.test.ts", "src/**/*.spec.ts"]
 		},
 		{
 			"files": ["src/config/version.constants.ts"],
@@ -284,6 +470,12 @@
 			"files": ["src/config/env.config.ts", "scripts/**", "packages/benchkit/**", "tests/**"],
 			"rules": {
 				"node/no-process-env": "off"
+			}
+		},
+		{
+			"files": ["scripts/lint/local-rules.plugin.ts"],
+			"rules": {
+				"import/no-default-export": "off"
 			}
 		}
 	]

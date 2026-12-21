@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import Elysia from "elysia";
+
+import { Elysia } from "elysia";
+
 import { serverConfig } from "@/config/server/server.config";
 import { CLIENT_IP_HEADER } from "@/utils/http/client-ip.utils";
+
 import { clientIpMiddleware } from "./client-ip.middleware";
 
 // One trusted proxy makes the attested X-Forwarded-For hop resolvable without

@@ -1,11 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import openapi from "@elysiajs/openapi";
-import Elysia from "elysia";
+
+import { openapi } from "@elysiajs/openapi";
+import { Elysia } from "elysia";
+
 import { apiRouter } from "@/api/routes/api.routes";
 import { serverConfig } from "@/config/server/server.config";
 import { isRecord } from "@/utils/types/type.utils";
-import { openApiDocumentation, openapiMiddleware, primeOpenApiSpec } from "./openapi.middleware";
+
 import { describeSpecParameters } from "./openapi-parameter-descriptions.utils";
+import { openApiDocumentation, openapiMiddleware, primeOpenApiSpec } from "./openapi.middleware";
 
 const specUrl = `http://localhost${serverConfig.api.openapi.path}/json`;
 const STRONG_ETAG_PATTERN = /^"[0-9a-f]{64}"$/;

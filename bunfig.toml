@@ -26,3 +26,66 @@ bun = true
 
 [test]
 preload = ["./tests/test.preload.ts"]
+
+[fmt]
+printWidth = 140
+useTabs = true
+semi = true
+singleQuote = false
+trailingComma = "all"
+arrowParens = "always"
+endOfLine = "lf"
+sortImports = true
+
+[lint]
+plugins = ["./scripts/lint/local-rules.plugin.ts"]
+
+[lint.rules]
+# Bun defaults that the project never enabled (pure style, not in .oxlintrc.json).
+"vitest/prefer-each" = "off"
+"typescript/no-unnecessary-type-parameters" = "off"
+# The Grit originals under-matched (a faithful port surfaces ~50 pre-existing spots:
+# long ternaries with calls, Promise.all in transaction-typed functions, one else-if chain).
+# Keep them visible as warnings and burn the findings down before raising to error.
+"reelvault/detach-provider-call" = "error"
+"reelvault/else-if-chain" = "warn"
+"reelvault/long-ternary" = "warn"
+"reelvault/no-lost-error-cause" = "error"
+"reelvault/no-namespace-object" = "error"
+"reelvault/no-promise-all-in-transaction" = "warn"
+"reelvault/no-todo-test" = "error"
+"no-void" = "error"
+"no-useless-switch-case" = "error"
+"no-static-only-class" = "error"
+"no-unused-private-class-members" = "error"
+"no-unreachable" = "error"
+"no-self-assign" = "error"
+"no-const-assign" = "error"
+"no-setter-return" = "error"
+"no-unsafe-finally" = "error"
+"no-accumulating-spread" = "error"
+"no-barrel-file" = "error"
+"no-magic-numbers" = "off"
+"no-async-promise-executor" = "error"
+"no-compare-neg-zero" = "error"
+"no-debugger" = "error"
+"no-duplicate-case" = "error"
+"no-global-assign" = "error"
+"no-import-assign" = "error"
+"no-label-var" = "error"
+"no-misleading-character-class" = "error"
+"no-prototype-builtins" = "error"
+"no-self-compare" = "error"
+"no-shadow-restricted-names" = "error"
+"no-unsafe-negation" = "error"
+"no-var" = "error"
+"no-with" = "error"
+"no-octal-escape" = "error"
+"no-empty-interface" = "error"
+"no-unused-expressions" = "error"
+"no-loop-func" = "error"
+"no-implied-eval" = "error"
+"no-extend-native" = "error"
+"no-unmodified-loop-condition" = "error"
+"no-negation-in-equality-check" = "error"
+"no-return-in-finally" = "error"

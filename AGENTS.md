@@ -8,13 +8,14 @@ installed, ask the operator. Never hardcode a local filesystem path in this repo
 
 ## Commands (run from this repo root)
 
-- `bun run format`: Biome check **with writes** (formatting + import ordering).
+- `bun run format`: Bun formatter **with writes** (formatting + import ordering).
   With no paths it rewrites the whole tree — scope it while working:
-  `bunx biome check --write <changed files>`.
+  `bun fmt <changed files>`.
 - `bun run lint [check...]`: every static check side by side in one run
   (`scripts/lint/lint.script.ts`); it reports all failures together. **There is
-  no `check-types` script** — types are `bun run lint types`. Checks: `biome`,
-  `oxlint` (type-aware), `types` (`bun check --no-script`), `deadcode`
+  no `check-types` script** — types are `bun run lint types`. Checks: `fmt`
+  (`bun fmt --check`), `lint` (`bun lint --no-script`, type-aware), `types`
+  (`bun check --no-script`), `deadcode`
   (knip, import cycles included), `duplicates` (jscpd; budget 1% duplicated
   lines), `tests` (test-quality gate, see **Tests**), `awaits` (adjacent awaits
   without an ordered-steps explanation), `blocking` (sync whole-file/process/
@@ -22,7 +23,7 @@ installed, ask the operator. Never hardcode a local filesystem path in this repo
   `// blocks: ok — reason`, or `// blocks: ok-file — reason` in the file header),
   `guard` (rules no linter ships), `migrations` (schema change without migration).
   Name checks to run only those: `bun run lint types tests`. Scoped equivalents
-  while iterating: `bunx biome check [--write] <files>`, `bunx oxlint --type-aware <files>`.
+  while iterating: `bun fmt <files>`, `bun lint --no-script <files>`.
   A deliberately ordered await pair is marked `// awaits: sequential-file — reason`
   at the top of the file (or `// awaits: sequential — reason` above one pair).
 - `bun run test`: full suite, parallel, each file isolated (memory-guarded;
@@ -43,7 +44,7 @@ installed, ask the operator. Never hardcode a local filesystem path in this repo
 - `bun run db:generate --name "descriptive_name"`, `db:migrate`, `db:studio`, `db:seed`, `db:check`, `db:vacuum`, `db:backup`.
 - `bun run doctor`, `admin:reset-password`, `admin:two-factor-enforcement` (and the
   other `scripts/admin/` commands): ship in the release archive, run there as `./start.sh <command>`.
-- Git hooks (lefthook: scoped Biome + oxlint on commit; full `lint` + `test` on
+- Git hooks (lefthook: scoped `bun fmt` + `bun lint` on commit; full `lint` + `test` on
   push) install via `bunx lefthook install`; `bun install` does not run them
   (`bunfig.toml` keeps lifecycle scripts off). The hooks/CI are the backstop —
   do not duplicate the push gate after every edit.
@@ -54,18 +55,18 @@ Classify **your** changes (`git status --porcelain`); this tree is often dirty
 with unrelated WIP that is not yours to format, fix or test around. A check earns
 its run by being able to fail because of _this_ diff.
 
-| Tier        | Diff                                                                                                                                                                                                                                                                      | Run                                                                                                                                                                                                                                                                                                 |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0 Docs only | `*.md`, TODO, CHANGELOG, comments                                                                                                                                                                                                                                         | Nothing. No format/lint/test/coverage/mutation/benchmark. Verify any link/path/command name you touched exists. (CHANGELOG rules below still apply.)                                                                                                                                                |
-| 1 Isolated  | one module's logic, or a single test file                                                                                                                                                                                                                                 | affected test file(s): `bun test <file> --timeout=15000` (find owners with `rg -l <module> src tests` — co-located `*.test.ts` plus any integration file that names it) + `bunx biome check --write <changed>` + `bunx oxlint --type-aware <changed>`. If tests changed: also `bun run lint tests`. |
-| 2 Behavior  | one domain/feature (service+repository+route slice), no shared contract                                                                                                                                                                                                   | Tier 1 for that domain + `bun run lint types` + the lint subchecks your diff can trip: `awaits`/`blocking` if you touched awaits or sync I/O, `migrations` if schema touched, `guard` if you touched a tool-enforced area. `duplicates`/`deadcode` only if you added/moved code (see below).        |
-| 3 Shared    | deps/lockfile, `tsconfig`/`biome.json`/`.oxlintrc.json`/`knip.json`, `scripts/lint/**`, `tests/test.preload.ts`, `tests/helpers/**`, `src/index.ts`, `src/config/**`, schema/migrations, SDK contract bump, shared `utils/`, cross-domain refactor, auth/security surface | Full gate from a clean understanding of the tree: `bun run format`, `bun run lint`, `bun run test`. Plus `bun run lint migrations` + `bun run db:check` for schema; benchmark before/after for hot paths.                                                                                           |
+| Tier        | Diff                                                                                                                                                                                                                                                                       | Run                                                                                                                                                                                                                                                                                          |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0 Docs only | `*.md`, TODO, CHANGELOG, comments                                                                                                                                                                                                                                          | Nothing. No format/lint/test/coverage/mutation/benchmark. Verify any link/path/command name you touched exists. (CHANGELOG rules below still apply.)                                                                                                                                         |
+| 1 Isolated  | one module's logic, or a single test file                                                                                                                                                                                                                                  | affected test file(s): `bun test <file> --timeout=15000` (find owners with `rg -l <module> src tests` — co-located `*.test.ts` plus any integration file that names it) + `bun fmt <changed>` + `bun lint --no-script <changed>`. If tests changed: also `bun run lint tests`.               |
+| 2 Behavior  | one domain/feature (service+repository+route slice), no shared contract                                                                                                                                                                                                    | Tier 1 for that domain + `bun run lint types` + the lint subchecks your diff can trip: `awaits`/`blocking` if you touched awaits or sync I/O, `migrations` if schema touched, `guard` if you touched a tool-enforced area. `duplicates`/`deadcode` only if you added/moved code (see below). |
+| 3 Shared    | deps/lockfile, `tsconfig`/`bunfig.toml`/`.oxlintrc.json`/`knip.json`, `scripts/lint/**`, `tests/test.preload.ts`, `tests/helpers/**`, `src/index.ts`, `src/config/**`, schema/migrations, SDK contract bump, shared `utils/`, cross-domain refactor, auth/security surface | Full gate from a clean understanding of the tree: `bun run format`, `bun run lint`, `bun run test`. Plus `bun run lint migrations` + `bun run db:check` for schema; benchmark before/after for hot paths.                                                                                    |
 
 Rules:
 
 - During development run the narrowest check that can fail; widen once at the
   end. An edit invalidates earlier results **for its scope only**.
-- Format is always scoped while working (`bunx biome check --write <files>`);
+- Format is always scoped while working (`bun fmt <files>`);
   whole-tree `bun run format` only at Tier 3 (it rewrites unrelated WIP).
 - `lint deadcode` when you add/remove/rename exports or files; `lint duplicates`
   when you add non-trivial code. Skip both for a one-line logic fix.
@@ -76,7 +77,7 @@ Rules:
   critical-logic test or when asked (scoped forms above); benchmark only for a
   perf claim/hot path; coverage is CI's.
 - Pre-existing failure: prove it (failing files outside your diff — e.g. a
-  whole-tree `lint biome` that fails on untouched files — while your scoped
+  whole-tree `lint fmt` that fails on untouched files — while your scoped
   checks pass), report with evidence, don't fix drive-by, don't silence.
 - Report tier + commands actually run + outcome per command. "Tier 0 — nothing
   run, by design" is complete. Never run `format`+`lint`+`test` for a TODO edit.
@@ -150,23 +151,25 @@ evidence in the commit).
 
 If one seems wrong, stop and ask the user.
 
-- No suppression comments (`biome-ignore`, `oxlint-disable`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`). A type error is fixed in the model (TypeBox `t.Optional`/`t.Nullable`, return types, hydration), not with a cast.
-- No weakening `biome.json`, `.oxlintrc.json`, `tsconfig.json`; no new `ignores`/`ignorePatterns`. No knip `ignore` entries, no `@public`. Delete unused code.
+- No suppression comments (`oxlint-disable`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`). A type error is fixed in the model (TypeBox `t.Optional`/`t.Nullable`, return types, hydration), not with a cast.
+- No weakening `bunfig.toml`, `.oxlintrc.json`, `tsconfig.json`; no new `ignores`/`ignorePatterns`. No knip `ignore` entries, no `@public`. Delete unused code.
 - No `test.skip`/`test.todo`/`.only`/environment-gated `skipIf` — a test that cannot run fails loudly.
-- A `DomainError` raised in `catch` keeps the original as `cause` (`scripts/lint/no-lost-error-cause.grit`).
-- Cross-folder imports use `@/`; only same-folder stay relative (`import/no-relative-parent-imports`, off for tests and `src/config/version.constants.ts`). One import per module; one array syntax (`T[]` simple, `Array<T>` complex — oxlint owns it).
-- No explicit `any` (oxlint `typescript/no-explicit-any`; Biome's twin rule is off
-  to avoid double diagnostics). Same split for type-aware rules Biome can't check:
-  `no-floating-promises`, `no-misused-promises`, `await-thenable`, `no-unsafe-type-assertion`.
+- A `DomainError` raised in `catch` keeps the original as `cause` (`reelvault/no-lost-error-cause`).
+- Cross-folder imports use `@/`; only same-folder stay relative (`import/no-relative-parent-imports`, off for tests and `src/config/version.constants.ts`). The layer boundaries (nothing imports `api/`, `api/` does not import repositories/workers/integrations, and so on) are `eslint/no-restricted-imports` overrides in `.oxlintrc.json`. One import per module; one array syntax (`T[]` simple, `Array<T>` complex).
+- No explicit `any` (`typescript/no-explicit-any`). Type-aware rules
+  (`no-floating-promises`, `no-misused-promises`, `await-thenable`,
+  `no-unsafe-type-assertion`) run in `bun lint`.
 
 `bun run lint guard` checks what no linter ships: suppressions, env-gated skips,
-new ignore entries, `@public`, strict TS flags, registered grit plugins, severities.
+new ignore entries, `@public`, strict TS flags, the local rule plugin and its
+contract severities, and that a global `bunfig` rule never shadows a scoped
+`.oxlintrc.json` override.
 
-## Readability (`scripts/lint/*.grit` fails the build on these)
+## Readability (`scripts/lint/local-rules.plugin.ts` + the lint config fails the build on these)
 
-- Ternary only between two short values; a branch carrying a call past 80 chars or any `await` is `if`/`else` or early return (`long-ternary.grit`).
-- Same subject compared ≥3 times in `if`/`else if` → `switch` (`else-if-chain.grit`).
-- Stateless helpers are named exports; never an `export const *Utils = {...}` object (`no-namespace-object.grit`); call siblings by name.
+- Ternary only between two short values; a branch carrying a call past 80 chars or any `await` is `if`/`else` or early return (`reelvault/long-ternary`).
+- Same subject compared ≥3 times in `if`/`else if` → `switch` (`reelvault/else-if-chain`).
+- Stateless helpers are named exports; never an `export const *Utils = {...}` object (`reelvault/no-namespace-object`); call siblings by name.
 - A class owns state/lifecycle/invariants; a stateless service is a `createX(deps)` factory.
 - Positive conditions: no `!` where an `else` follows, no `else` after `return` (early-return `if (!ok) return;` is preferred).
 - One function, one job: cognitive complexity ≤ 20, ≤ 100 lines, ≤ 5 params, nesting ≤ 4.
@@ -177,15 +180,15 @@ new ignore entries, `@public`, strict TS flags, registered grit plugins, severit
 
 - Flat, imperative; no speculative abstractions or deep nesting. DTOs from `Static<typeof Schema>`; DB rows from `$inferSelect`/`InferTable` — library types, not hand-rolled ones.
 - `exactOptionalPropertyTypes` is on: an optional property that may receive explicit `undefined` is `foo?: T | undefined`.
-- Two independent I/O awaits → `Promise.all`, **except inside a transaction**: there every statement is awaited sequentially, reads included (`no-promise-all-in-transaction.grit`; a rejected `Promise.all` doesn't wait for writes still in flight, which then commit outside the rolled-back transaction).
+- Two independent I/O awaits → `Promise.all`, **except inside a transaction**: there every statement is awaited sequentially, reads included (`reelvault/no-promise-all-in-transaction`; a rejected `Promise.all` doesn't wait for writes still in flight, which then commit outside the rolled-back transaction).
 - `detach()` only for best-effort side effects that catch+log their own errors and cannot reject (audit, notifications, plugin events, telemetry) — never a write or cache invalidation the response depends on.
 - Prefer the Drizzle query builder and schema-bound `sql` templates. Raw SQL / `client.run|all` with `sql` is last resort (Drizzle can't express it, or a benchmark proves it faster): interpolate identifiers from `schema`, never literal table/column names, and comment why.
-- Biome owns formatting. Don't hand-format.
+- `bun fmt` owns formatting. Don't hand-format.
 
 ## Architecture
 
 - Layers: `api/` (HTTP) → `services/` (use cases) → `repositories/` (data access). `modules/` (feature engines), `workers/` (jobs), `plugins/` (runtime) sit beside services and call repositories/services directly. `system/`, `integrations/`, `config/`, `utils/` are the base. Use `betterAuthApi.*`, not `auth.api.*`.
-- No ports, no `wiring/`: import what you need directly. Cycles (oxlint `import/no-cycle`) are fixed by moving shared code down, never by indirection. Worker handlers load features back lazily (`await import(...)` — not a cycle edge).
+- No ports, no `wiring/`: import what you need directly. Cycles (`import/no-cycle`) are fixed by moving shared code down, never by indirection. Worker handlers load features back lazily (`await import(...)` — not a cycle edge).
 - Runtime supervisors (`system/`, library watcher) never import upward and never register themselves at import time: the composition root `src/index.ts` hands them providers/listeners (`registerActiveStreamsProvider`, `registerAlertListener`, `registerStateListener`, watcher `registerScanner`/`registerLibraryScanner`, ordered `Shutdown`). The one integration callback is Better Auth's user write (`integrations/better-auth/better-auth.ports.ts`, registered by `registerAuthListeners()` at boot and in `tests/test.preload.ts`).
 - Errors: `throw new DomainError(category, message, { code, params })`. Message is for logs; API responses carry code+params, never user-facing text.
 - No `new X()` at module scope in cycle-prone modules (TDZ) — lazy getter or callback registration.
@@ -239,7 +242,7 @@ src/
 └── utils/            pure helpers; no application dependencies
 ```
 
-Import boundaries (Biome `style/noRestrictedImports`, alias imports only; relative
+Import boundaries (`eslint/no-restricted-imports` overrides, alias imports only; relative
 imports unchecked — use `@/` across folders):
 
 - Nothing imports `api/`. `api/` doesn't import `repositories/`, `workers/`, `integrations/`, `drizzle-orm`, `better-auth` — reads, enqueues and framework calls go through the owning service.

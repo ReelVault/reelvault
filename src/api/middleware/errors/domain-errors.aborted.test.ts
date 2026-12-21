@@ -1,5 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
-import Elysia from "elysia";
+
+import { Elysia } from "elysia";
+
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 
 interface FailureOutcome {

@@ -1,0 +1,53 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const PLUGIN_PATH = join(import.meta.dir, "local-rules.plugin.ts");
+
+const FIXTURE = `declare function detach<T>(work: T): T;
+declare function providerCall(): Promise<void>;
+declare function checkExists(): Promise<void>;
+
+detach(fetch("https://example.com"));
+detach(providerCall());
+detach(checkExists());
+`;
+
+const BUNFIG = `[lint]
+plugins = ["${PLUGIN_PATH}"]
+
+[lint.rules]
+"reelvault/detach-provider-call" = "error"
+`;
+
+let directory = "";
+let output = "";
+
+beforeAll(async () => {
+	directory = await mkdtemp(join(tmpdir(), "reelvault-detach-rule-"));
+	await writeFile(join(directory, "bunfig.toml"), BUNFIG);
+	await writeFile(join(directory, "fixture.ts"), FIXTURE);
+
+	const proc = Bun.spawn([process.execPath, "lint", "--no-script", "fixture.ts"], {
+		cwd: directory,
+		stdout: "pipe",
+		stderr: "pipe",
+	});
+	const [stdout, stderr] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+	await proc.exited;
+	output = `${stdout}${stderr}`;
+});
+
+afterAll(async () => {
+	if (directory) await rm(directory, { recursive: true, force: true });
+});
+
+describe("detach-provider-call local rule", () => {
+	test("reports direct network and provider calls but leaves a total helper alone", () => {
+		const reportedLines = [...output.matchAll(/<error file="fixture\.ts" line="(\d+)"/g)].map((match) => Number(match[1]));
+
+		// Lines 5 and 6 are detach(fetch(...)) and detach(providerCall()); line 7 is the total helper.
+		expect(reportedLines).toEqual([5, 6]);
+	});
+});

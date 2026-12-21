@@ -24,9 +24,9 @@ Do not create a new top-level folder in `src/`, and do not add a loose file to `
 
 ## Dependency rules
 
-There are **no ports and no `wiring/` folder**: a module, worker or supervisor imports the repository or service it needs. Import cycles are caught by oxlint (`import/no-cycle`, part of `bun run lint`); fix a cycle by moving shared code down, not by adding an indirection. No `new X()` at module scope where a cycle can cause TDZ — use a lazy getter or callback registration.
+There are **no ports and no `wiring/` folder**: a module, worker or supervisor imports the repository or service it needs. Import cycles are caught by `import/no-cycle` (part of `bun run lint`); fix a cycle by moving shared code down, not by adding an indirection. No `new X()` at module scope where a cycle can cause TDZ — use a lazy getter or callback registration.
 
-Enforced by `style/noRestrictedImports` in `biome.json`. Use `@/` for imports across folders; keep same-folder imports relative.
+Enforced by `eslint/no-restricted-imports` overrides in `.oxlintrc.json`. Use `@/` for imports across folders; keep same-folder imports relative.
 
 | Layer                                          | May call                                        | Must not import                                                                     |
 | ---------------------------------------------- | ----------------------------------------------- | ----------------------------------------------------------------------------------- |

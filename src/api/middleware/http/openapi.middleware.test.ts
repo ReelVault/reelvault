@@ -1,16 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 
-import openapi from "@elysiajs/openapi";
-import Elysia from "elysia";
+import { openapi } from "@elysiajs/openapi";
+import { Elysia } from "elysia";
 
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { apiRouter } from "@/api/routes/api.routes";
 import { serverConfig } from "@/config/server/server.config";
 
 import { compressionMiddleware } from "./compression.middleware";
-import { createOpenApiSpecCache, openApiDocumentation, openapiMiddleware } from "./openapi.middleware";
 import { describeSpecParameters } from "./openapi-parameter-descriptions.utils";
+import { createOpenApiSpecCache, openApiDocumentation, openapiMiddleware } from "./openapi.middleware";
 import { clearRateLimitBuckets } from "./rate-limit.middleware";
 
 const specUrl = `http://localhost${serverConfig.api.openapi.path}/json`;

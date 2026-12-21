@@ -44,8 +44,8 @@
 		// DTO mappers and settings codecs rely on that distinction.
 		"exactOptionalPropertyTypes": true,
 
-		// Biome correctness/noUnusedVariables + noUnusedFunctionParameters already
-		// cover this — leave off here to avoid two tools disagreeing on one file.
+		// The linter's no-unused-vars already covers this — leave off here to
+		// avoid two tools disagreeing on one file.
 		"noUnusedLocals": false,
 		"noUnusedParameters": false
 	},

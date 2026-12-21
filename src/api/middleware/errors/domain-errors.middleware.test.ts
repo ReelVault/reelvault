@@ -1,9 +1,12 @@
 import { expect, test } from "bun:test";
-import Elysia, { t } from "elysia";
+
+import { Elysia, t } from "elysia";
+
 import { requestLoggerMiddleware } from "@/api/middleware/http/request-logger.middleware";
 import { DomainError } from "@/utils/errors/domain.errors";
-import { domainErrorsMiddleware } from "./domain-errors.middleware";
+
 import { foreignDecodeCheckError, foreignDecodeWrapper, foreignEncodeCheckError } from "./domain-errors-transform.fixture";
+import { domainErrorsMiddleware } from "./domain-errors.middleware";
 
 test("domain error middleware maps categories to HTTP responses without user-facing text", async () => {
 	const app = new Elysia()

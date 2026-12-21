@@ -1,7 +1,9 @@
 import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { join } from "node:path";
-import cors from "@elysiajs/cors";
+
+import { cors } from "@elysiajs/cors";
 import { Elysia } from "elysia";
+
 import { responseCacheMiddleware } from "@/api/middleware/cache/response-cache.middleware";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { compressionMiddleware } from "@/api/middleware/http/compression.middleware";
@@ -10,6 +12,7 @@ import { requestDedupMiddleware } from "@/api/middleware/http/request-dedup.midd
 import { serverConfig } from "@/config/server/server.config";
 import { imagesService } from "@/modules/images/images.service";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
+
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { insertImages } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";

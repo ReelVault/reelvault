@@ -2,9 +2,8 @@
  * `bun run lint [check ...]` — every static check, side by side. A check prints one line when it
  * passes and its whole output when it fails; the run fails when any check fails, after all of them
  * have finished, so one run reports every problem. Name checks to run only those:
- * `bun run lint types tests`. `--without=<check[,check]>` leaves checks out: CI runs the
- * type-aware lint in its own job and every other check with `--without=oxlint`, so a check added
- * here still runs in CI by default.
+ * `bun run lint types tests`. `--without=<check[,check]>` leaves checks out, so a check added here
+ * still runs everywhere by default.
  */
 import { delimiter, join } from "node:path";
 
@@ -28,14 +27,14 @@ const BIN = join(ROOT, "node_modules", ".bin");
 
 const CHECKS: readonly Check[] = [
 	{
-		name: "biome",
-		description: "formatting, imports and the Biome rules",
-		cmd: ["biome", "check", "--error-on-warnings"],
+		name: "fmt",
+		description: "formatting and import order (bun fmt --check)",
+		cmd: [process.execPath, "fmt", "--check"],
 	},
 	{
-		name: "oxlint",
-		description: "type-aware lint rules",
-		cmd: ["oxlint", "--type-aware", "--deny-warnings"],
+		name: "lint",
+		description: "Bun lint: type-aware rules, the Biome-ported rules and the local plugin rules",
+		cmd: [process.execPath, "lint", "--no-script"],
 	},
 	{
 		name: "types",

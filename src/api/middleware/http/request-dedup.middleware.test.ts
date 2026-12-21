@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { gunzipSync } from "node:zlib";
-import Elysia from "elysia";
+
+import { Elysia } from "elysia";
+
 import { responseCacheMiddleware } from "@/api/middleware/cache/response-cache.middleware";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
 import { DomainError } from "@/utils/errors/domain.errors";
+
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { representationKey, requestDedupMiddleware } from "./request-dedup.middleware";
 import { requestLoggerMiddleware } from "./request-logger.middleware";
