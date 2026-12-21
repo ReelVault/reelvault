@@ -52,7 +52,7 @@ const idsOf = async (q: string): Promise<string[]> => {
 };
 
 describe("subtitlesRepository.findEmbeddedCandidates", () => {
-	test("returns embedded tracks in a stable stream order and resumes from the requested offset", async () => {
+	test("returns embedded tracks in a stable stream order and resumes after the last returned row", async () => {
 		await db
 			.client()
 			.insert(schema.subtitles)
@@ -60,16 +60,34 @@ describe("subtitlesRepository.findEmbeddedCandidates", () => {
 				{ id: "track-y", mediaFileId: fileIds.alpha, language: "en", format: "subrip", type: "embedded", streamIndex: 5 },
 				{ id: "track-z", mediaFileId: fileIds.alpha, language: "en", format: "subrip", type: "embedded", streamIndex: 2 },
 				{ id: "track-w", mediaFileId: fileIds.alpha, language: "en", format: "subrip", type: "embedded", streamIndex: 9 },
-				{ id: "track-x", mediaFileId: fileIds.alpha, language: "en", format: "subrip", type: "embedded", streamIndex: 7 },
+				{ id: "track-x", mediaFileId: fileIds.alpha, language: "en", format: "subrip", type: "embedded", streamIndex: 6 },
 			]);
 
-		const first = await subtitlesRepository.findEmbeddedCandidates(2, 0);
-		const second = await subtitlesRepository.findEmbeddedCandidates(2, 2);
+		const first = await subtitlesRepository.findEmbeddedCandidates(2);
+		const second = await subtitlesRepository.findEmbeddedCandidates(2, first.at(-1));
 
 		expect(first.map((row) => row.id)).toEqual(["track-z", "track-y"]);
 		expect(second.map((row) => row.id)).toEqual(["track-x", "track-w"]);
 		expect(first.map((row) => row.mediaFilePath)).toEqual(["/movies/alpha.mkv", "/movies/alpha.mkv"]);
 		expect(second.map((row) => row.mediaFilePath)).toEqual(["/movies/alpha.mkv", "/movies/alpha.mkv"]);
+	});
+
+	test("resumes across a media file boundary in media file order", async () => {
+		await db
+			.client()
+			.insert(schema.subtitles)
+			.values([
+				{ id: "track-a3", mediaFileId: fileIds.alpha, language: "en", format: "subrip", type: "embedded", streamIndex: 3 },
+				{ id: "track-a1", mediaFileId: fileIds.alpha, language: "en", format: "subrip", type: "embedded", streamIndex: 1 },
+				{ id: "track-b5", mediaFileId: fileIds.beta, language: "en", format: "subrip", type: "embedded", streamIndex: 5 },
+				{ id: "track-b2", mediaFileId: fileIds.beta, language: "en", format: "subrip", type: "embedded", streamIndex: 2 },
+			]);
+
+		const first = await subtitlesRepository.findEmbeddedCandidates(2);
+		const second = await subtitlesRepository.findEmbeddedCandidates(2, first.at(-1));
+
+		expect(first.map((row) => row.id)).toEqual(["track-a1", "track-a3"]);
+		expect(second.map((row) => row.id)).toEqual(["track-b2", "track-b5"]);
 	});
 });
 

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { MIB } from "@/utils/bytes/bytes.utils";
 import {
+	type CandidateWalkCursor,
 	type PreExtractCandidate,
 	preExtractTextSubtitles,
 	type SubtitlePreExtractionDependencies,
@@ -9,8 +10,9 @@ import {
 function harness(
 	candidates: PreExtractCandidate[],
 	overrides: Partial<SubtitlePreExtractionDependencies> = {},
-): { dependencies: SubtitlePreExtractionDependencies; extractedIds: string[] } {
+): { dependencies: SubtitlePreExtractionDependencies; extractedIds: string[]; cursor: CandidateWalkCursor } {
 	const extractedIds: string[] = [];
+	const cursor: CandidateWalkCursor = { position: undefined };
 	const dependencies: SubtitlePreExtractionDependencies = {
 		findCandidates: async () => candidates,
 		resolveMediaFilePath: (mediaFilePath) => Promise.resolve(mediaFilePath),
@@ -29,14 +31,35 @@ function harness(
 			return Promise.resolve(null);
 		},
 		getConcurrency: () => 2,
+		cursor,
 		...overrides,
 	};
 
-	return { dependencies, extractedIds };
+	return { dependencies, extractedIds, cursor };
 }
 
 function embedded(id: string, format = "subrip", mediaFileId = "file-1"): PreExtractCandidate {
 	return { id, mediaFileId, streamIndex: 5, format, mediaFilePath: mediaFileId === "missing" ? null : `/media/${mediaFileId}.mkv` };
+}
+
+/** Keyset page over candidates already in the repository's (mediaFileId, streamIndex, id) order. */
+function keysetPages(candidates: PreExtractCandidate[]): SubtitlePreExtractionDependencies["findCandidates"] {
+	const stream = (value: number | null) => value ?? -1;
+
+	return (limit, after) => {
+		if (!after) return Promise.resolve(candidates.slice(0, limit));
+		let start = candidates.findIndex(
+			(candidate) =>
+				candidate.mediaFileId > after.mediaFileId ||
+				(candidate.mediaFileId === after.mediaFileId && stream(candidate.streamIndex) > stream(after.streamIndex)) ||
+				(candidate.mediaFileId === after.mediaFileId &&
+					stream(candidate.streamIndex) === stream(after.streamIndex) &&
+					candidate.id > after.id),
+		);
+		if (start < 0) start = candidates.length;
+
+		return Promise.resolve(candidates.slice(start, start + limit));
+	};
 }
 
 describe("bounded embedded subtitle pre-extraction", () => {
@@ -161,6 +184,67 @@ describe("subtitle pre-extraction library confinement", () => {
 		expect(extractedIds).toEqual(["text-1"]);
 		expect(resolvedFiles).toEqual(["/media/file-1.mkv"]);
 		expect(result).toEqual({ extracted: 1, skipped: 1 });
+	});
+
+	test("resolves one confined media path per media file however many tracks share it", async () => {
+		const resolved: string[] = [];
+		const { dependencies } = harness(
+			[embedded("a1"), embedded("a2"), embedded("a3"), embedded("b1", "subrip", "file-2"), embedded("b2", "subrip", "file-2")],
+			{
+				resolveMediaFilePath: (mediaFilePath) => {
+					resolved.push(mediaFilePath);
+
+					return Promise.resolve(mediaFilePath);
+				},
+			},
+		);
+
+		await preExtractTextSubtitles(dependencies);
+
+		expect(resolved).toEqual(["/media/file-1.mkv", "/media/file-2.mkv"]);
+	});
+});
+
+describe("resuming the candidate walk across passes", () => {
+	test("reaches uncached tracks past the scan limit on the next pass and resumes after the last scanned one", async () => {
+		const candidates = Array.from({ length: 2200 }, (_, index) =>
+			embedded(`text-${index}`, "subrip", `file-${String(index).padStart(4, "0")}`),
+		);
+		const cached = new Set(Array.from({ length: 2000 }, (_, index) => `text-${index}.vtt`));
+		const { dependencies, extractedIds } = harness(candidates, {
+			findCandidates: keysetPages(candidates),
+			scanCachedVtt: async () => ({ paths: new Set(cached), bytes: 0 }),
+			extract: (id) => {
+				cached.add(`${id}.vtt`);
+				extractedIds.push(id);
+
+				return Promise.resolve(null);
+			},
+		});
+
+		const first = await preExtractTextSubtitles(dependencies);
+		const second = await preExtractTextSubtitles(dependencies);
+		const third = await preExtractTextSubtitles(dependencies);
+
+		expect(first.extracted).toBe(0);
+		expect(second.extracted).toBe(8);
+		expect(third.extracted).toBe(8);
+		expect(extractedIds.toSorted()).toEqual(Array.from({ length: 16 }, (_, index) => `text-${2000 + index}`).toSorted());
+	});
+
+	test("starts the walk over after the last candidate, so an evicted rendition is retried", async () => {
+		const candidates = [embedded("text-1"), embedded("text-2")];
+		const cached = new Set(["text-1.vtt", "text-2.vtt"]);
+		const { dependencies, extractedIds } = harness(candidates, {
+			findCandidates: keysetPages(candidates),
+			scanCachedVtt: async () => ({ paths: new Set(cached), bytes: 0 }),
+		});
+
+		await preExtractTextSubtitles(dependencies);
+		cached.delete("text-1.vtt");
+		await preExtractTextSubtitles(dependencies);
+
+		expect(extractedIds).toEqual(["text-1"]);
 	});
 });
 

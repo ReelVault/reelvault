@@ -21,6 +21,7 @@ import { join } from "node:path";
 import { metric, printTable, suiteArgs, task } from "benchkit";
 import type { SidecarArtworkWriter } from "@/modules/metadata-sidecars/saver/sidecar-artwork.exporter";
 import type { SidecarMetadataWriter } from "@/modules/metadata-sidecars/sidecar.types";
+import type { SubtitlePreExtractionDependencies } from "@/modules/subtitles/extract/subtitle-preextraction.service";
 import type { MetadataProcessState } from "@/services/catalog/metadata/process/metadata-process.types";
 import type { CreatedProviderMetadata } from "@/services/catalog/metadata/providers/metadata-create.utils";
 import { seedCatalog } from "./lib/seed.utils";
@@ -338,8 +339,8 @@ function similarTitlesCases(): OperationCase[] {
  * walks all 120 candidates looking for an uncached one; the media file path
  * must ride that candidate statement instead of a lookup per candidate.
  */
-const PRE_EXTRACTION_DEPENDENCIES = {
-	findCandidates: async (limit: number, offset?: number) => await subtitlesRepository.findEmbeddedCandidates(limit, offset),
+const PRE_EXTRACTION_DEPENDENCIES: SubtitlePreExtractionDependencies = {
+	findCandidates: async (limit, after) => await subtitlesRepository.findEmbeddedCandidates(limit, after),
 	resolveMediaFilePath: (mediaFilePath: string) => Promise.resolve(mediaFilePath),
 	scanCachedVtt: () => Promise.resolve({ paths: new Set<string>(), bytes: 0 }),
 	vttLocationsFor: () => ({
@@ -351,6 +352,7 @@ const PRE_EXTRACTION_DEPENDENCIES = {
 	hasSidecarCachedVtt: () => Promise.resolve(true),
 	extract: () => Promise.resolve(null),
 	getConcurrency: () => 1,
+	cursor: { position: undefined },
 };
 
 function repositoryOperationCases(): OperationCase[] {

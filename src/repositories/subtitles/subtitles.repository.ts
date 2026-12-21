@@ -8,7 +8,7 @@ import type {
 	SubtitleType,
 	UpdateSubtitleRequest,
 } from "@reelvault/sdk/common";
-import { and, asc, eq, isNotNull, isNull, type SQL, sql } from "drizzle-orm";
+import { and, asc, eq, gt, isNotNull, isNull, or, type SQL, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -93,6 +93,34 @@ const subtitleQueryMap: QueryMap<SubtitleListFilters, SubtitleSorting> = {
 	defaults: { sortBy: "createdAt", sortOrder: "asc" },
 };
 
+/**
+ * Resume point of the pre-extraction candidate walk: the last row a pass
+ * scanned. The pass owns it; the repository only turns it into a predicate.
+ */
+interface EmbeddedCandidateKey {
+	mediaFileId: string;
+	streamIndex: number | null;
+	id: string;
+}
+
+/**
+ * Keyset predicate matching the ORDER BY of {@link findEmbeddedCandidates}.
+ * `stream_index` is nullable in the schema (the embedded source check keeps it
+ * set, so this is defensive) and SQLite sorts NULL first; coalescing both
+ * sides to -1 keeps the comparison null-safe, and every real stream index is
+ * non-negative so the order is unchanged.
+ */
+function afterEmbeddedCandidate(after: EmbeddedCandidateKey): SQL | undefined {
+	const streamKey = sql<number>`coalesce(${subtitles.table.streamIndex}, -1)`;
+	const streamIndex = after.streamIndex ?? -1;
+
+	return or(
+		gt(subtitles.table.mediaFileId, after.mediaFileId),
+		and(eq(subtitles.table.mediaFileId, after.mediaFileId), gt(streamKey, streamIndex)),
+		and(eq(subtitles.table.mediaFileId, after.mediaFileId), eq(streamKey, streamIndex), gt(subtitles.table.id, after.id)),
+	);
+}
+
 const overrides = {
 	async findPage(query?: PaginationQuery & SubtitleListFilters & SubtitleSorting): Promise<DefinedPage<SubtitleEntity>> {
 		const page = await findPageWithQueryMap({
@@ -120,11 +148,14 @@ const overrides = {
 	 * Text-embedded tracks for the bounded post-scan pre-extraction pass, with
 	 * the media file path joined in so the pass needs no lookup per candidate.
 	 * The left join keeps a candidate whose media file is gone (path null), so
-	 * the pass still counts and skips it as before. The plan is a scan of
-	 * `subtitles` with a LIMIT stop (measured 0.1–1 ms on the 28,765-row
-	 * catalog), so a new index would add write cost without gain.
+	 * the pass still counts and skips it as before. `after` is the last row the
+	 * previous pass scanned: the keyset predicate mirrors the order below, so a
+	 * later pass resumes exactly after it instead of re-walking the prefix it
+	 * already warmed. The plan is a scan of `subtitles` with a LIMIT stop
+	 * (measured 0.1–1 ms on the 28,765-row catalog), so a new index would add
+	 * write cost without gain.
 	 */
-	async findEmbeddedCandidates(limit: number, offset = 0) {
+	async findEmbeddedCandidates(limit: number, after?: EmbeddedCandidateKey) {
 		return await databaseFactory
 			.getClient()
 			.select({
@@ -136,10 +167,9 @@ const overrides = {
 			})
 			.from(subtitles.table)
 			.leftJoin(schema.mediaFiles, eq(schema.mediaFiles.id, subtitles.table.mediaFileId))
-			.where(eq(subtitles.table.type, "embedded"))
+			.where(and(eq(subtitles.table.type, "embedded"), after ? afterEmbeddedCandidate(after) : undefined))
 			.orderBy(asc(subtitles.table.mediaFileId), asc(subtitles.table.streamIndex), asc(subtitles.table.id))
-			.limit(limit)
-			.offset(offset);
+			.limit(limit);
 	},
 
 	/** File-backed subtitle paths, so a sidecar with a subtitle row is never reported as an orphan. */

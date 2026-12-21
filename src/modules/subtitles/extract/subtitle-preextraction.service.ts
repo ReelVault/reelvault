@@ -46,8 +46,28 @@ export interface VttLocationsResolver {
 	locationsFor: (subtitleId: string) => ResolvedVttLocations;
 }
 
+/** Position of the last candidate a pass scanned; the next pass resumes after it. */
+export interface CandidateCursor {
+	mediaFileId: string;
+	streamIndex: number | null;
+	id: string;
+}
+
+/**
+ * Resume point of the candidate walk, owned by the caller across passes. A
+ * pass advances it after the last candidate it scanned and clears it once the
+ * walk reaches the end, so the next pass starts over instead of permanently
+ * skipping a track whose cached VTT was evicted or whose extraction failed.
+ * It is deliberately in-process: a persisted cursor could skip tracks inserted
+ * before it after a restart, while starting over only re-reads the prefix the
+ * cache already answers.
+ */
+export interface CandidateWalkCursor {
+	position: CandidateCursor | undefined;
+}
+
 export interface SubtitlePreExtractionDependencies {
-	findCandidates: (limit: number, offset?: number) => Promise<PreExtractCandidate[]>;
+	findCandidates: (limit: number, after?: CandidateCursor) => Promise<PreExtractCandidate[]>;
 	/** Confines a stored media path to the active library roots before it reaches ffmpeg or sidecar paths. */
 	resolveMediaFilePath: (mediaFilePath: string) => Promise<string | undefined>;
 	/** Scans every cache root once per pass, replacing the per-candidate probes and the separate byte tally. */
@@ -74,6 +94,8 @@ export interface SubtitlePreExtractionDependencies {
 		signal?: AbortSignal,
 	) => Promise<readonly SubtitleExtractionResult[]>;
 	getConcurrency: () => number;
+	/** Resume point shared by consecutive passes; see {@link CandidateWalkCursor}. */
+	cursor: CandidateWalkCursor;
 }
 
 export interface PreExtractionResult {
@@ -94,10 +116,20 @@ function isExtractable(candidate: PreExtractCandidate): boolean {
 async function resolvedCandidatePath(
 	dependencies: SubtitlePreExtractionDependencies,
 	candidate: PreExtractCandidate,
+	confinedPaths: Map<string, Promise<string | undefined>>,
 ): Promise<string | undefined> {
 	if (!(isExtractable(candidate) && candidate.mediaFilePath)) return undefined;
 
-	return await dependencies.resolveMediaFilePath(candidate.mediaFilePath);
+	const memoized = confinedPaths.get(candidate.mediaFilePath);
+	if (memoized) return await memoized;
+
+	// Confinement realpaths every library root and the file itself, so it is
+	// paid once per media file, not once per track: candidates are ordered by
+	// media file, so a video's tracks are adjacent.
+	const pending = dependencies.resolveMediaFilePath(candidate.mediaFilePath);
+	confinedPaths.set(candidate.mediaFilePath, pending);
+
+	return await pending;
 }
 
 /** The memoized resolver for one media file, resolving its directories on first use in the pass. */
@@ -130,11 +162,12 @@ async function isCachedVtt(
 }
 
 /**
- * Walks the deterministic candidate order until eight uncached tracks are found.
- * Checking the cache before slicing is what moves the next pass past the tracks
- * an earlier pass already warmed. A candidate is cached when any of its
- * locations is in the scanned index, or when the sidecar probe (for the one
- * location the scan roots cannot cover) still finds its rendition.
+ * Walks the deterministic candidate order until eight uncached tracks are found,
+ * resuming after the last candidate the previous pass scanned. Checking the
+ * cache before slicing is what moves the next pass past the tracks an earlier
+ * pass already warmed. A candidate is cached when any of its locations is in
+ * the scanned index, or when the sidecar probe (for the one location the scan
+ * roots cannot cover) still finds its rendition.
  */
 async function collectTargets(
 	dependencies: SubtitlePreExtractionDependencies,
@@ -145,19 +178,25 @@ async function collectTargets(
 	// One resolver per distinct media file in this pass: candidates are
 	// ordered by media file, so most tracks reuse the previous file's entry.
 	const resolvers = new Map<string, VttLocationsResolver>();
+	const confinedPaths = new Map<string, Promise<string | undefined>>();
+	const { cursor } = dependencies;
 	let fetched = 0;
-	let offset = 0;
 
 	while (targets.length < EXTRACTION_LIMIT && fetched < CANDIDATE_SCAN_LIMIT) {
 		throwIfAborted(signal);
-		const page = await dependencies.findCandidates(CANDIDATE_LIMIT, offset);
-		if (page.length === 0) break;
+		const page = await dependencies.findCandidates(CANDIDATE_LIMIT, cursor.position);
+		if (page.length === 0) {
+			cursor.position = undefined;
+			break;
+		}
 		fetched += page.length;
 
+		let scanned: PreExtractCandidate | undefined;
 		for (const candidate of page) {
 			if (targets.length >= EXTRACTION_LIMIT) break;
 			throwIfAborted(signal);
-			const mediaFilePath = await resolvedCandidatePath(dependencies, candidate);
+			scanned = candidate;
+			const mediaFilePath = await resolvedCandidatePath(dependencies, candidate, confinedPaths);
 			if (mediaFilePath === undefined) continue;
 
 			const resolver = resolverFor(resolvers, dependencies, mediaFilePath);
@@ -167,8 +206,19 @@ async function collectTargets(
 			targets.push({ candidate, mediaFilePath });
 		}
 
-		if (page.length < CANDIDATE_LIMIT) break;
-		offset += page.length;
+		// Resume after the last scanned candidate, never after the whole page:
+		// the rest of a page cut short by the extraction limit is unscanned.
+		// An aborted pass throws before this line, so it keeps its old point.
+		throwIfAborted(signal);
+		if (!scanned) break;
+		cursor.position = { mediaFileId: scanned.mediaFileId, streamIndex: scanned.streamIndex, id: scanned.id };
+
+		if (page.length < CANDIDATE_LIMIT) {
+			// The walk reached the end: start over next pass, so nothing is
+			// skipped forever by an eviction or a failed extraction.
+			cursor.position = undefined;
+			break;
+		}
 	}
 
 	return { targets, fetched };

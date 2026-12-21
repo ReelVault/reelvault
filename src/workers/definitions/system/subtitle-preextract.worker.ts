@@ -3,6 +3,7 @@ import { MINUTE } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { subtitleExtractorService } from "@/modules/subtitles/extract/subtitle-extractor.service";
 import {
+	type CandidateWalkCursor,
 	preExtractTextSubtitles,
 	type SubtitlePreExtractionDependencies,
 	VTT_BUDGET_BYTES,
@@ -15,8 +16,15 @@ import { resolveConfinedLibraryFilePath } from "@/services/libraries/libraries.u
 import { defineMaintenanceWorker } from "@/workers/utils/maintenance-worker.utils";
 import { workerService } from "@/workers/worker.service";
 
+/**
+ * Resume point of the candidate walk, process-local on purpose: a persisted
+ * cursor could skip tracks inserted before it after a restart, while starting
+ * over only re-reads the prefix the cache already answers.
+ */
+const candidateCursor: CandidateWalkCursor = { position: undefined };
+
 const defaultDependencies: SubtitlePreExtractionDependencies = {
-	findCandidates: async (limit, offset) => await subtitlesRepository.findEmbeddedCandidates(limit, offset),
+	findCandidates: async (limit, after) => await subtitlesRepository.findEmbeddedCandidates(limit, after),
 	resolveMediaFilePath: (mediaFilePath) => resolveConfinedLibraryFilePath(mediaFilePath),
 	scanCachedVtt: async () => {
 		// Capped at the pass budget: reaching it skips the pass, so stat-ing
@@ -39,6 +47,7 @@ const defaultDependencies: SubtitlePreExtractionDependencies = {
 		await subtitleExtractorService.extractToVtt(subtitleId, mediaFilePath, streamIndex, signal),
 	extractBatch: async (mediaFilePath, tracks, signal) => await subtitleExtractorService.extractBatchToVtt(mediaFilePath, tracks, signal),
 	getConcurrency: () => Math.min(2, systemResourcesService.getHeavySubprocessConcurrency()),
+	cursor: candidateCursor,
 };
 
 /** Bounded warm-up for text embedded subtitles after a scan; bitmap tracks are excluded in the service. */
