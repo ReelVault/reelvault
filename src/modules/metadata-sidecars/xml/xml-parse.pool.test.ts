@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
+
 import { DomainError } from "@/utils/errors/domain.errors";
+
 import type { XmlDocument, XmlParseWorkerRequest } from "./xml-document.parser";
 import { XmlParsePool, type XmlParsePoolOptions, type XmlParseWorkerHandle } from "./xml-parse.pool";
 
@@ -176,21 +178,37 @@ describe("XmlParsePool", () => {
 });
 
 describe("XmlParsePool failures", () => {
-	test("a worker error rejects the in-flight and queued parses and the next parse spawns a fresh worker", async () => {
+	test("a worker error retries the in-flight parse and leaves the queued parses to drain on the fresh worker", async () => {
 		const { pool, workers } = createPool({ timeoutMs: 5_000 });
 
 		const inFlight = pool.parse("<movie><title>First</title></movie>");
 		const queued = pool.parse("<movie><title>Second</title></movie>");
-		const worker = workerAt(workers, 0);
+		const firstWorker = workerAt(workers, 0);
 
-		worker.failWorker("worker exploded");
+		firstWorker.failWorker("worker exploded");
+		expect(firstWorker.terminated).toBe(true);
 
-		await expect(inFlight).rejects.toMatchObject({ category: "internal", code: "sidecar.xml_parse_worker_failed" });
-		await expect(queued).rejects.toMatchObject({ category: "internal", code: "sidecar.xml_parse_worker_failed" });
-		expect(worker.terminated).toBe(true);
+		// The in-flight request is retried first on the replacement worker.
+		const secondWorker = workerAt(workers, 1);
+		secondWorker.replyToLastRequest({ values: { movie: { title: "First" } } });
+		await expect(inFlight).resolves.toEqual({ ok: true, document: { values: { movie: { title: "First" } } } });
+
+		secondWorker.replyToLastRequest({ values: { movie: { title: "Second" } } });
+		await expect(queued).resolves.toEqual({ ok: true, document: { values: { movie: { title: "Second" } } } });
+	});
+
+	test("a request that keeps crashing workers is rejected after its bounded attempts", async () => {
+		const { pool, workers } = createPool({ timeoutMs: 5_000 });
+
+		const doomed = pool.parse("<movie><title>Doomed</title></movie>");
+		workerAt(workers, 0).failWorker("worker exploded");
+		workerAt(workers, 1).failWorker("worker exploded");
+
+		await expect(doomed).rejects.toMatchObject({ category: "internal", code: "sidecar.xml_parse_worker_failed" });
+		expect(workers).toHaveLength(2);
 
 		const next = pool.parse("<movie><title>Next</title></movie>");
-		workerAt(workers, 1).replyToLastRequest({ values: { movie: { title: "Next" } } });
+		workerAt(workers, 2).replyToLastRequest({ values: { movie: { title: "Next" } } });
 		await expect(next).resolves.toEqual({ ok: true, document: { values: { movie: { title: "Next" } } } });
 	});
 

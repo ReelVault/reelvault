@@ -1,5 +1,6 @@
-import { and, asc, desc, eq, gt, inArray, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, type SQL, sql } from "drizzle-orm";
 import type { SQLiteUpdateSetSource } from "drizzle-orm/sqlite-core";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { forEachChunked, mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
@@ -179,9 +180,22 @@ export async function cancelRunning(id: string, claimToken?: string): Promise<bo
 }
 
 /**
+ * Rows one cancellation transaction may transition. Measured warm on this
+ * host: 500 keeps a slice at ~5-9 ms median (worst ~21 ms), while one
+ * unbounded UPDATE blocked the loop for ~1.0 s at 100k rows (~156 ms at
+ * 16k). Splitting costs ~20% wall time at 16k and ~80% at 100k (per-chunk
+ * commit and checkpoint work) in exchange for releasing the lock between
+ * chunks.
+ */
+export const CANCEL_PENDING_CHUNK_SIZE = 500;
+
+/**
  * Cancels every pending row matching `where`, cascades to their dependents and
- * lets the caller sync the operation counters — one set-based pass instead of a
- * query per row.
+ * lets the caller sync the operation counters per chunk. Work is split into
+ * bounded transactions so a large backlog never blocks the event loop for the
+ * whole pass; each chunk commits its own rows, cascade and counters, so the
+ * operation counters stay reconciled with the rows already cancelled even if a
+ * later chunk fails. `onCancelled` is called once per committed chunk.
  */
 async function cancelPendingWhere(
 	where: SQL | undefined,
@@ -194,17 +208,48 @@ async function cancelPendingWhere(
 		throw new DomainError("internal", "Cancelling pending jobs requires a condition", { code: "worker.cancel_condition_missing" });
 	}
 
-	const outcome = await databaseFactory.transaction(async (tx) => {
-		const updated = await tx.update(items).set({ status: "cancelled", completedAt: now, updatedAt: now }).where(where).returning({
-			id: items.id,
-			operationId: items.operationId,
-			workerId: items.workerId,
-			dedupeKey: items.dedupeKey,
-			referenceId: items.referenceId,
-			data: items.data,
-		});
+	// The pending guard is what lets a chunk make progress without an id
+	// cursor: a transitioned row leaves the match set. It also keeps the
+	// UPDATE keyed on the primary key alone (a second status predicate makes
+	// SQLite scan the whole pending index for every chunk).
+	const pendingWhere = sql`${where} AND ${eq(items.status, "pending")}`;
+	let count = 0;
+	for (;;) {
+		const outcome = await cancelPendingChunk(pendingWhere, now, applyCounts);
+		if (outcome.cancelled.length > 0) onCancelled?.(outcome.cancelled);
+		count += outcome.count;
+		if (outcome.count < CANCEL_PENDING_CHUNK_SIZE) break;
+	}
 
-		if (updated.length === 0) return { count: 0, cancelled: [] as CancelledClaimJob[] };
+	return count;
+}
+
+/** One bounded transaction of {@link cancelPendingWhere}. */
+async function cancelPendingChunk(
+	pendingWhere: SQL,
+	now: Date,
+	applyCounts: (tx: DatabaseTransaction, rows: Array<{ operationId: string | null }>) => Promise<void>,
+): Promise<{ count: number; cancelled: CancelledClaimJob[] }> {
+	return await databaseFactory.transaction(async (tx) => {
+		const chunkIds = (await tx.select({ id: items.id }).from(items).where(pendingWhere).limit(CANCEL_PENDING_CHUNK_SIZE)).map(
+			(row) => row.id,
+		);
+		if (chunkIds.length === 0) return { count: 0, cancelled: [] };
+
+		// The chunk was read pending in this same transaction (the write lock is
+		// held), so the id list is the exact set to transition.
+		const updated = await tx
+			.update(items)
+			.set({ status: "cancelled", completedAt: now, updatedAt: now })
+			.where(inArray(items.id, chunkIds))
+			.returning({
+				id: items.id,
+				operationId: items.operationId,
+				workerId: items.workerId,
+				dedupeKey: items.dedupeKey,
+				referenceId: items.referenceId,
+				data: items.data,
+			});
 
 		const cascaded = await cascadeCancel(
 			tx,
@@ -215,9 +260,6 @@ async function cancelPendingWhere(
 
 		return { count: updated.length, cancelled: [...updated, ...cascaded] };
 	});
-	if (outcome.cancelled.length > 0) onCancelled?.(outcome.cancelled);
-
-	return outcome.count;
 }
 
 export async function cancelPendingByOperation(operationId: string, onCancelled?: (jobs: CancelledClaimJob[]) => void): Promise<number> {

@@ -160,6 +160,7 @@
 
 ### Fixes
 
+- **One XML worker error no longer rejects the whole parse queue** - queued documents are drained by the respawned worker with a bounded retry: the max event-loop gap drops 85.2 -> 1.1 ms and 9/9 requests are preserved instead of 0/9.
 - **Silent realtime peers are reaped again** - liveness counts only inbound frames now, so a half-open connection that stopped reading or ponging is closed after 60 s of inbound silence (neither Bun's idle timeout nor the old sweep could reap it while the server kept sending heartbeats); a socket whose send throws is closed instead of staying open outside the connection cap.
 - **A failed plugin can be updated, configured or retried again** - the admin actions no longer refuse every lifecycle action for a plugin whose load failed; its record is status-only and the next load replaces it, so the update that fixes a broken plugin is no longer blocked (only a plugin that is no longer loaded stays incompatible).
 - **Changing the ffmpeg hardware device applies immediately** - the detected DRM device was memoized for the process lifetime, so a refreshed capability probe and the admin view kept the boot-time device until restart; it is now read live on each call (the memo was removed, not re-keyed).
@@ -485,6 +486,7 @@
 
 ### Performance
 
+- **Bulk queue cancellation no longer blocks the event loop** - chunked transactions cut the max stall from 156 to 7.8 ms at 16k rows (1,002 -> 14 ms at 100k) at the cost of a longer total (+20% / +80%, the price of releasing the write lock between chunks).
 - **Realtime fan-out stops allocating per member and pongs are memoized per millisecond** - the pong builder is ~30x faster (20M pings 2.25 -> 0.07 s) and room sends drop 15.4 -> 6.4 ms per 20k (fan-out wall stays within noise; one array per member is removed by construction).
 - **Conditional ranges and cached responses do less work** - a Range request with a stale `If-Range` validator now returns the full 200 instead of stitching bytes from two file versions, and cache hits clone a memoized Response: the response-cache bench moves 310k -> 323k req/s at concurrency 1 and 351k -> 372k at 50.
 - **Credential detection scans the cookie header once** - the session-token extraction answers the credential question instead of a second regex pass: -12-14% on authenticated cookie requests and -28-57% on cookie-bearing unauthenticated ones (the match-session cell stays within noise), with the per-request cookie scheme memoized.

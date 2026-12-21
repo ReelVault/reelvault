@@ -2,6 +2,7 @@ import { systemResourcesService } from "@/config/system-resources.service";
 import { MIB } from "@/utils/bytes/bytes.utils";
 import { DomainError, errorMessage } from "@/utils/errors/domain.errors";
 import { isRecord } from "@/utils/types/type.utils";
+
 import { workerReplyDocument, type XmlDocument, type XmlParseWorkerRequest, type XmlParseWorkerResult } from "./xml-document.parser";
 
 /** A worker that never answers within this budget loses its request; the reader rethrows the timeout instead of parsing inline. */
@@ -24,6 +25,13 @@ export const XML_PARSE_IDLE_TIMEOUT_MS = 120_000;
 
 /** Waiting parses beyond this many are rejected at once so the queue cannot pin large inputs in memory. */
 export const XML_PARSE_MAX_QUEUED_REQUESTS = 16;
+
+/**
+ * Dispatches one request may get before a worker error settles it: the first
+ * crash retries it on a fresh worker, a second one reports the failure. A
+ * document that keeps killing workers is not retried forever.
+ */
+export const XML_PARSE_MAX_ATTEMPTS = 2;
 
 /**
  * Queued input text (characters) beyond this budget is rejected at once, in
@@ -101,7 +109,7 @@ function createDefaultWorker(): XmlParseWorkerHandle {
 
 interface PendingParseRequest {
 	readonly id: number;
-	/** Retained only while queued; cleared to "" the moment the clone is posted to a worker. */
+	/** Kept until the request settles: a crashed worker retries it from this text. */
 	input: string;
 	/** Characters this request currently charges against the queued byte budget; 0 once dispatched or dequeued. */
 	queuedChars: number;
@@ -112,6 +120,8 @@ interface PendingParseRequest {
 	onAbort: (() => void) | null;
 	timer: ReturnType<typeof setTimeout> | null;
 	slot: WorkerSlot | null;
+	/** Dispatches so far; a worker error retries until {@link XML_PARSE_MAX_ATTEMPTS}. */
+	attempts: number;
 	settled: boolean;
 }
 
@@ -128,10 +138,11 @@ interface WorkerSlot {
  * rest wait in a queue bounded by both count and queued input bytes. A
  * request's deadline starts when it is dispatched to a worker, so queue
  * wait never consumes the parse budget (a caller abort still cancels a
- * queued request immediately). A worker `error` event rejects every pending
- * request and terminates that worker, so the next parse spawns a fresh one;
- * a single request timing out or aborting terminates only its own worker
- * and queued requests move on.
+ * queued request immediately). A worker `error` event retires that worker
+ * and retries its request on a fresh one while attempts remain; the waiting
+ * queue is kept, so one crash never pushes every waiting caller onto the
+ * inline fallback. A single request timing out or aborting terminates only
+ * its own worker and queued requests move on.
  */
 export class XmlParsePool {
 	private readonly createWorker: () => XmlParseWorkerHandle;
@@ -177,6 +188,7 @@ export class XmlParsePool {
 				onAbort: null,
 				timer: null,
 				slot: null,
+				attempts: 0,
 				settled: false,
 			};
 			request.onAbort = () => {
@@ -242,13 +254,11 @@ export class XmlParsePool {
 			slot.busyWith = request;
 			this.clearIdleTimer(slot);
 			slot.worker.ref?.();
+			request.attempts += 1;
 			try {
 				const message: XmlParseWorkerRequest = { id: request.id, input: request.input };
 				const post = slot.worker.postMessage.bind(slot.worker);
 				post(message);
-				// The clone has left this heap; retaining the text until the
-				// reply arrived only pinned it beside the worker's copy.
-				request.input = "";
 			} catch (error) {
 				this.failSlot(slot, workerFailure(errorMessage(error)));
 
@@ -315,15 +325,38 @@ export class XmlParsePool {
 		this.failSlot(slot, workerFailure(event.message || "XML parse worker failed"));
 	}
 
-	/** A dead worker takes its in-flight request and the whole queue with it; the next parse spawns a fresh worker. */
+	/**
+	 * A dead worker retires its slot and its in-flight request is retried on a
+	 * fresh worker while attempts remain; the waiting queue is kept and keeps
+	 * draining. Rejecting the queue here pushed every waiting caller onto the
+	 * inline fallback in one synchronous burst right when the pool was loaded.
+	 */
 	private failSlot(slot: WorkerSlot, failure: DomainError): void {
 		if (slot.terminated) return;
 
-		const queued = this.takeQueuedRequests();
 		const inFlight = slot.busyWith;
 		this.terminateSlot(slot);
-		if (inFlight) this.rejectRequest(inFlight, failure);
-		for (const request of queued) this.rejectRequest(request, failure);
+		if (inFlight) this.retryOrReject(inFlight, failure);
+		this.dispatch();
+	}
+
+	private retryOrReject(request: PendingParseRequest, failure: DomainError): void {
+		if (request.attempts >= XML_PARSE_MAX_ATTEMPTS || request.input.length === 0) {
+			this.rejectRequest(request, failure);
+
+			return;
+		}
+
+		// Back in the queue: the deadline restarts on the next dispatch (queue
+		// wait is not parse time) and the text charges the byte budget again.
+		if (request.timer) {
+			clearTimeout(request.timer);
+			request.timer = null;
+		}
+		request.slot = null;
+		request.queuedChars = request.input.length;
+		this.queuedBytes += request.queuedChars;
+		this.queue.unshift(request);
 	}
 
 	private rejectAllPending(failure: DomainError): void {
