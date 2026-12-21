@@ -286,11 +286,12 @@ class ApiKeysService {
 	async authenticate(rawKey: string): Promise<AuthenticatedApiKey | undefined> {
 		// One hash serves both the cache key and the stored-hash lookup.
 		const keyHash = hashKey(rawKey);
-		const now = new Date();
 		const cached = authenticateCache.get(keyHash);
 		// The cache outlives a key's expiry by up to its TTL, so a cached principal counts only until that moment.
-		if (cached && (isNullish(cached.expiresAt) || cached.expiresAt > now)) return cached;
+		// Compared as epochs: a hit never allocates a Date, only a miss does.
+		if (cached && (isNullish(cached.expiresAt) || cached.expiresAt.getTime() > Date.now())) return cached;
 
+		const now = new Date();
 		const row = await apiKeysRepository.findActiveOwnerByHash(keyHash, now);
 		if (!row) return undefined;
 

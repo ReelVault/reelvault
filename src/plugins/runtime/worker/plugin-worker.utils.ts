@@ -147,8 +147,11 @@ function encodeRecord(
 function encodeClassInstance(instance: object, transfer: PluginWorkerValueTransfer, ancestors: WeakSet<object>): unknown {
 	let changed = false;
 	const encoded: Record<string, unknown> = {};
-	for (const key of Object.keys(instance)) {
-		const item: unknown = Reflect.get(instance, key);
+	for (const [key, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(instance))) {
+		// Data property only, own keys included: an accessor is never run while
+		// encoding (the prototype walk below applies the same rule).
+		if (!descriptor.enumerable || !("value" in descriptor)) continue;
+		const item: unknown = descriptor.value;
 		const next = encodeValue(item, transfer, ancestors);
 		if (next !== item) changed = true;
 		encoded[key] = next;

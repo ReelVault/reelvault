@@ -81,6 +81,38 @@ describe("ClientConnection liveness and send outcomes", () => {
 		}
 	});
 
+	test("treats an empty frame's zero send status as delivered", () => {
+		// Bun returns 0 for a successful empty send: 0 is a loss only for a non-empty frame.
+		const conn = new ClientConnection({
+			connectionId: "conn-empty",
+			userId: "user-1",
+			socket: { send: () => 0 },
+		});
+
+		expect(conn.safeSend("")).toBe("delivered");
+	});
+
+	test("resets the drop streak on backpressure so only consecutive losses close the socket", () => {
+		const statuses = [0, 0, 0, 0, -1, 0];
+		const closes: Array<number | undefined> = [];
+		const conn = new ClientConnection({
+			connectionId: "conn-mixed",
+			userId: "user-1",
+			socket: {
+				send: () => statuses.shift() ?? 1,
+				close: (code) => {
+					closes.push(code);
+				},
+			},
+		});
+
+		const outcomes = Array.from({ length: 6 }, () => conn.safeSend("frame"));
+
+		// Four losses, one queued frame, one loss: the queued frame broke the streak, so no close.
+		expect(outcomes).toEqual(["dropped", "dropped", "dropped", "dropped", "delivered", "dropped"]);
+		expect(closes).toEqual([]);
+	});
+
 	test("leaves liveness unchanged when the socket is already closed", () => {
 		const conn = new ClientConnection({
 			connectionId: "conn-closed",

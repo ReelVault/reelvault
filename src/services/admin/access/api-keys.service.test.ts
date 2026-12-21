@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { apiKeysRepository } from "@/repositories/auth/api-keys.repository";
@@ -267,6 +267,25 @@ describe("apiKeysService.rotate: interleaved rotation", () => {
 		expect((await apiKeysService.authenticate(winnerKey))?.user.id).toBe("user-1");
 		expect(await apiKeysService.authenticate(created.key)).toBeUndefined();
 		await expectNoRotatedAudit(created.id);
+	});
+});
+
+describe("apiKeysService.authenticate", () => {
+	test("does not serve a cached principal at its exact expiry instant", async () => {
+		const created = await apiKeysService.create({ name: "ci", scope: "full", creatorUserId: "user-1" });
+		// A whole-second instant (the column stores seconds) inside the authenticate cache's TTL,
+		// so only the key's own expiry can reject the hit.
+		const expiresAt = new Date(Math.ceil((Date.now() + 2_000) / 1000) * 1000);
+		await apiKeysRepository.update(created.id, { expiresAt, updatedAt: new Date() });
+		expect((await apiKeysService.authenticate(created.key))?.id).toBe(created.id);
+
+		setSystemTime(expiresAt);
+		try {
+			// At the exact instant the key expires the cached principal must not be served.
+			expect(await apiKeysService.authenticate(created.key)).toBeUndefined();
+		} finally {
+			setSystemTime();
+		}
 	});
 });
 

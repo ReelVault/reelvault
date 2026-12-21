@@ -8,9 +8,10 @@ import type { ClientConnectionInput, RealtimeSocket } from "@/modules/realtime/r
 
 /**
  * Bun `send` sentinels (bun-types `ServerWebSocketSendStatus`): a positive status
- * is the bytes written, `0` means the message was dropped, and `-1` means
- * backpressure - the message was accepted but the socket is over its limit and
- * still queues it.
+ * is the bytes written, `0` means the message was dropped for a non-empty frame
+ * (an empty frame succeeds with `0`, so only a non-empty send reads `0` as a
+ * loss), and `-1` means backpressure - the message was accepted but the socket
+ * is over its limit and still queues it.
  */
 const WS_DROPPED = 0;
 /** Consecutive drops after which the connection is closed so the client resyncs on reconnect. */
@@ -66,7 +67,7 @@ export class ClientConnection {
 			}
 
 			const result = this.socket.send(serializedMessage);
-			if (result === WS_DROPPED) {
+			if (result === WS_DROPPED && serializedMessage.length > 0) {
 				// The message never reached the client. After enough drops close the
 				// socket so the client reconnects and resynchronizes instead of
 				// silently missing events.
@@ -81,8 +82,10 @@ export class ClientConnection {
 
 			// `-1` is backpressure, not loss: the frame is queued and will be
 			// written once the peer drains, so it neither advances a replay past a
-			// missing frame nor builds a drop streak. Bun itself closes the socket
-			// at the configured backpressureLimit (REALTIME_WEBSOCKET_OPTIONS).
+			// missing frame nor builds a drop streak. Resetting the streak here is
+			// the pinned choice (a queued frame is not a lost one; a socket that
+			// stays over its limit is closed by Bun at backpressureLimit, see
+			// REALTIME_WEBSOCKET_OPTIONS), not an accident of the branch order.
 			this.consecutiveDrops = 0;
 
 			return "delivered";

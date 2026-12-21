@@ -187,9 +187,12 @@ function buildStartsWithFilter(value: string): SQL | undefined {
  * Relations whose page measured faster with a correlated `EXISTS` on the
  * migrated copy: for a large match set `EXISTS` walks the title index in page
  * order and stops at the page size, while the `IN` list materializes every
- * matching id and sorts it first. The remaining relations keep `IN` because
- * their match sets are small enough that the materialized list wins (file,
- * cast, crew, collection, keyword, company); see the Q2-2 measurements.
+ * matching id and sorts it first. The trade is real: the correlated probe runs
+ * per candidate row, so `EXISTS` loses about 0.5 ms on a rare genre value and
+ * about 0.9 ms in a small library, where the `IN` list is only a handful of
+ * ids. The remaining relations keep `IN` because their match sets are small
+ * enough that the materialized list wins (file, cast, crew, collection,
+ * keyword, company); see the Q2-2 measurements.
  */
 const EXISTS_RELATIONS: ReadonlySet<MetadataRelationFilter> = new Set(["library", "genre"]);
 

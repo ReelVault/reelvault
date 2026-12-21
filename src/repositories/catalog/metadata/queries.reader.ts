@@ -268,8 +268,9 @@ export async function findPage<F extends string>(query?: MetadataListQuery<F>): 
 		"latestMediaCreatedAt",
 		...cursorRequiredFields(page.kind === "keyset" ? page.mode : undefined),
 	];
-	const countPromise = cachedCount("metadata", filterSignature(filters, COUNT_FILTER_KEYS), () => metadataTable.count({ where }));
-	const groupsPromise = readOptionalGroups(where, groupBy, JSON.stringify(filterSignature(filters, COUNT_FILTER_KEYS)));
+	const countFilterSignature = filterSignature(filters, COUNT_FILTER_KEYS);
+	const countPromise = cachedCount("metadata", countFilterSignature, () => metadataTable.count({ where }));
+	const groupsPromise = readOptionalGroups(where, groupBy, JSON.stringify(countFilterSignature));
 
 	if (page.kind === "keyset") {
 		const keysetArgs = {
