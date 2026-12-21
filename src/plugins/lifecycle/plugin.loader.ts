@@ -45,7 +45,13 @@ import { assertRuntimeContributions } from "./manifest/plugin-contributions.vali
 import { validatePluginUiManifest } from "./manifest/ui.validator";
 import { PluginLoadBatches } from "./plugin-loader.batches";
 import { planPluginLoads } from "./plugin-loader.graph";
-import { buildPluginRuntime, isReelVaultPlugin, type LoadedPluginManifest, toLifecycleError } from "./plugin-loader.utils";
+import {
+	buildPluginRuntime,
+	isReelVaultPlugin,
+	type LoadedPluginManifest,
+	toLifecycleError,
+	withSharedContributions,
+} from "./plugin-loader.utils";
 import { clearPluginRuntimes, materializePluginRuntime, pluginRuntimeRoot } from "./plugin-runtime.service";
 import { ensurePluginSdkShim } from "./plugin-sdk-alias.utils";
 import type { PluginConfig } from "./plugin.config";
@@ -504,20 +510,7 @@ export class PluginLoader {
 
 		// A manifest that declares its contributions promises exactly the set it registers.
 		const registered = scope.runtimeContributions();
-		assertRuntimeContributions(manifest, {
-			...registered,
-			providers: [
-				...registered.providers,
-				...pluginAuthProviderBus
-					.list()
-					.filter((provider) => provider.pluginId === manifest.id)
-					.map((provider) => ({ id: provider.id, kind: "auth" })),
-			],
-			services: pluginServicesBus
-				.list()
-				.filter((service) => service.pluginId === manifest.id)
-				.map((service) => ({ id: service.id, version: service.version })),
-		});
+		assertRuntimeContributions(manifest, withSharedContributions(manifest, registered));
 
 		const runtime = this.registerLoadedPlugin(manifest, plugin, configDefinition, scope);
 

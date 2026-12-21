@@ -66,6 +66,8 @@ export class PluginRegistry {
 	 * until the process restarts. Kept across unload, disable and failed retries on purpose.
 	 */
 	private readonly reloads = new Map<string, number>();
+	/** Running sum of {@link reloads}; kept incrementally so a load does not re-sum every plugin's count. */
+	private reloadTotal = 0;
 
 	begin(manifest: PluginManifest): void {
 		// A failed record is status-only: a retry replaces it instead of colliding with it.
@@ -270,10 +272,7 @@ export class PluginRegistry {
 	 * since a failed import or setup retains one without being counted.
 	 */
 	getReloadTotal(): number {
-		let total = 0;
-		for (const reloads of this.reloads.values()) total += reloads;
-
-		return total;
+		return this.reloadTotal;
 	}
 
 	/**
@@ -390,6 +389,7 @@ export class PluginRegistry {
 		this.mediaAnalysis.clear();
 		this.uiManifests.clear();
 		this.reloads.clear();
+		this.reloadTotal = 0;
 		this.cspCache = null;
 	}
 
@@ -450,7 +450,13 @@ export class PluginRegistry {
 	/** One successful activation: the first cycle is the baseline, every later one is a reload. */
 	private recordLoadCycle(pluginId: string): void {
 		const previous = this.reloads.get(pluginId);
-		this.reloads.set(pluginId, previous === undefined ? 0 : previous + 1);
+		if (previous === undefined) {
+			this.reloads.set(pluginId, 0);
+			return;
+		}
+
+		this.reloads.set(pluginId, previous + 1);
+		this.reloadTotal += 1;
 	}
 
 	private transition(pluginId: string, state: "enabled" | "disabled"): void {

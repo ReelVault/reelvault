@@ -18,8 +18,17 @@ export function filterUiManifestForRole(manifest: PluginUiManifest): PluginUiMan
 	});
 }
 
-/** Every custom element tag a plugin UI manifest registers. */
-export function collectUiManifestTags(manifest: PluginUiManifest): Set<string> {
+/**
+ * Every custom element tag a plugin UI manifest registers, computed once per
+ * manifest object: a UI manifest is immutable once the registry holds it, and
+ * conflict checks run it against every loaded plugin.
+ */
+const tagsByManifest = new WeakMap<PluginUiManifest, ReadonlySet<string>>();
+
+export function collectUiManifestTags(manifest: PluginUiManifest): ReadonlySet<string> {
+	const cached = tagsByManifest.get(manifest);
+	if (cached) return cached;
+
 	const tags = new Set<string>();
 	for (const page of manifest.pages ?? []) {
 		if (page.tag) tags.add(page.tag);
@@ -34,6 +43,8 @@ export function collectUiManifestTags(manifest: PluginUiManifest): Set<string> {
 			if (contribution.element?.tag) tags.add(contribution.element.tag);
 		}
 	}
+
+	tagsByManifest.set(manifest, tags);
 
 	return tags;
 }

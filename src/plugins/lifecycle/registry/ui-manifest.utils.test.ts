@@ -2,7 +2,12 @@ import { describe, expect, test } from "bun:test";
 
 import type { PluginUiManifest } from "@reelvault/sdk/plugin";
 
-import { applySeasonalEventOverrides, filterDecorationsBySettings, filterRunningSeasonalEvents } from "./ui-manifest.utils";
+import {
+	applySeasonalEventOverrides,
+	collectUiManifestTags,
+	filterDecorationsBySettings,
+	filterRunningSeasonalEvents,
+} from "./ui-manifest.utils";
 
 const manifest: PluginUiManifest = {
 	name: "Seasons",
@@ -15,6 +20,35 @@ const manifest: PluginUiManifest = {
 
 const runningOn = (year: number, month: number, day: number): string[] =>
 	(filterRunningSeasonalEvents(manifest, new Date(year, month - 1, day)).seasonalEvents ?? []).map((event) => event.id);
+
+describe("collectUiManifestTags", () => {
+	test("collects a manifest's custom element tags once and reuses the result for the same manifest", () => {
+		let reads = 0;
+		const counted = {
+			name: "Counted",
+			version: "1.0.0",
+			get pages(): PluginUiManifest["pages"] {
+				reads += 1;
+				return [{ id: "home", path: "home", name: "Home", tag: "rv-home", nav: "user" }];
+			},
+			get dialogs(): PluginUiManifest["dialogs"] {
+				reads += 1;
+				return [{ id: "settings", title: "Settings", tag: "rv-settings-dialog" }];
+			},
+			get slots(): PluginUiManifest["slots"] {
+				reads += 1;
+				return { "player-footer": [{ label: "Stats", element: { tag: "rv-stats" } }] };
+			},
+		} satisfies PluginUiManifest;
+
+		const first = collectUiManifestTags(counted);
+		const second = collectUiManifestTags(counted);
+
+		expect([...first]).toEqual(["rv-home", "rv-settings-dialog", "rv-stats"]);
+		expect(second).toBe(first);
+		expect(reads).toBe(3);
+	});
+});
 
 describe("filterRunningSeasonalEvents", () => {
 	test("includes both the first and the last day of an event", () => {

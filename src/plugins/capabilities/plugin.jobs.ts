@@ -93,9 +93,10 @@ function registrationState(pluginId: string): PluginJobRegistrationState {
 	const triggerIds = new Set<string>();
 	const prefix = `${pluginId}:`;
 	for (const definition of workerService.getDefinitions()) {
-		workerIds.add(definition.id);
+		// Generated plugin identities are namespaced, so only this plugin's workers can collide with them.
 		if (definition.id !== pluginId && !definition.id.startsWith(prefix)) continue;
 
+		workerIds.add(definition.id);
 		for (const trigger of definition.defaultTriggers ?? []) {
 			if (trigger.id !== undefined && trigger.id.length > 0) triggerIds.add(trigger.id);
 		}
