@@ -29,7 +29,7 @@ export async function exportMarkers(query: MediaMarkerFilters): Promise<string> 
 			});
 		}
 
-		return serializeMarkersNdjson(markers.map((item) => toPublicMarker(item)));
+		return await serializeMarkersNdjson(markers.map((item) => toPublicMarker(item)));
 	});
 }
 

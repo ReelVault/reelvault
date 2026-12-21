@@ -32,7 +32,10 @@ async function validationCode(action: () => Promise<unknown>): Promise<unknown> 
 
 describe("marker NDJSON transfer", () => {
 	test("serializes one marker per line without server-owned fields and reads it back", async () => {
-		const text = serializeMarkersNdjson([marker(), marker({ id: "marker-2", mediaFileId: "file-2", type: "credits", label: "Ending" })]);
+		const text = await serializeMarkersNdjson([
+			marker(),
+			marker({ id: "marker-2", mediaFileId: "file-2", type: "credits", label: "Ending" }),
+		]);
 
 		expect(text.endsWith("\n")).toBe(true);
 		expect(text).not.toContain("createdAt");
@@ -52,8 +55,14 @@ describe("marker NDJSON transfer", () => {
 	});
 
 	test("an empty export is an empty file", async () => {
-		expect(serializeMarkersNdjson([])).toBe("");
+		expect(await serializeMarkersNdjson([])).toBe("");
 		expect(await parseMarkersNdjson("")).toEqual([]);
+	});
+
+	test("writes the exact NDJSON line format", async () => {
+		expect(await serializeMarkersNdjson([marker({ label: null, pluginId: "tmdb" })])).toBe(
+			'{"mediaFileId":"file-1","type":"intro","startSeconds":0,"endSeconds":42.5,"label":null,"source":"manual","pluginId":"tmdb"}\n',
+		);
 	});
 
 	test("refuses the whole file when a line is invalid, naming the line", async () => {
@@ -140,6 +149,24 @@ describe("marker NDJSON transfer", () => {
 		running = false;
 
 		expect(entries).toHaveLength(50_000);
+		expect(turns).toBeGreaterThan(1);
+	});
+
+	test("hands the event loop back between export slices", async () => {
+		const markers = Array.from({ length: MARKER_TRANSFER_MAX_LINES }, (_, index) => marker({ id: `marker-${index}` }));
+
+		let turns = 0;
+		let running = true;
+		const tick = () => {
+			turns++;
+			if (running) setImmediate(tick);
+		};
+		setImmediate(tick);
+
+		const text = await serializeMarkersNdjson(markers);
+		running = false;
+
+		expect(text.split("\n")).toHaveLength(50_001);
 		expect(turns).toBeGreaterThan(1);
 	});
 });

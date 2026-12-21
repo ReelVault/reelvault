@@ -156,7 +156,7 @@ export class SubtitlesService {
 	/** Stores an SRT, WebVTT or ASS file as an external subtitle track of the media file; the stored copy is removed if the track cannot be created. */
 	async upload(body: { mediaFileId: string; language: string; label?: string | undefined }, file: File): Promise<Subtitle> {
 		return await runSafely(this, "upload", async () => {
-			const text = decodeSubtitleBytes(await file.bytes());
+			const text = await decodeSubtitleBytes(await file.bytes());
 			const format = detectUploadedSubtitleFormat(file.name, text);
 			if (!format) {
 				throw new DomainError("validation", "Uploaded file is not a readable SRT, WebVTT or ASS subtitle", {

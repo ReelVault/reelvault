@@ -123,6 +123,71 @@ export async function findTopWatchedMedia(client: DatabaseTransaction, options: 
 	return await selectTopMedia(client, totals);
 }
 
+export interface WrappedTopMedia {
+	/** Finished movie plays of the window, over every title. */
+	moviesWatchedCount: number;
+	/** Finished show plays of the window, over every title. */
+	episodesWatchedCount: number;
+	topMovies: TopWatchedRow[];
+	topShows: TopWatchedRow[];
+}
+
+/**
+ * Everything the wrapped view needs from watched history, from one grouped scan:
+ * the per-type play counts and the most-watched titles of each type. The counts
+ * come from every grouped title while only the listed rows are hydrated, because
+ * ranking and counting share the same totals the scan already produced.
+ */
+export async function findWrappedTopMedia(
+	client: DatabaseTransaction,
+	options: Omit<TopWatchedMediaOptions, "limit" | "mediaType"> & { limit: number },
+): Promise<WrappedTopMedia> {
+	const plays = watchedPlays(client, options);
+	const conditions: SQL[] = [];
+	if (options.contentRatingPolicy) conditions.push(buildContentRatingPolicyFilter(options.contentRatingPolicy));
+
+	const grouped = await client
+		.select({
+			metadataId: schema.mediaFiles.metadataId,
+			type: schema.metadata.type,
+			totalDurationWatched: sql<number>`sum(coalesce(${plays.durationWatched}, 0))`.mapWith(Number),
+			watchCount: sql<number>`count(${plays.id})`.mapWith(Number),
+			isCompleted: sql<boolean>`max(coalesce(${plays.isFullWatch}, 0)) > 0`.mapWith(Boolean),
+		})
+		.from(plays)
+		.innerJoin(schema.mediaFiles, eq(schema.mediaFiles.id, plays.mediaFileId))
+		.innerJoin(schema.metadata, metadataOn(schema.mediaFiles.metadataId))
+		.where(conditions.length > 0 ? and(...conditions) : undefined)
+		.groupBy(schema.mediaFiles.metadataId);
+
+	const movieTotals: TitleTotal[] = [];
+	const showTotals: TitleTotal[] = [];
+	let moviesWatchedCount = 0;
+	let episodesWatchedCount = 0;
+	for (const row of grouped) {
+		const total = {
+			metadataId: row.metadataId,
+			totalDurationWatched: row.totalDurationWatched,
+			watchCount: row.watchCount,
+			isCompleted: row.isCompleted,
+		};
+		if (row.type === "movie") {
+			movieTotals.push(total);
+			moviesWatchedCount += row.watchCount;
+		} else {
+			showTotals.push(total);
+			episodesWatchedCount += row.watchCount;
+		}
+	}
+
+	const [topMovies, topShows] = await Promise.all([
+		toTopTitleRows(client, movieTotals, options.limit),
+		toTopTitleRows(client, showTotals, options.limit),
+	]);
+
+	return { moviesWatchedCount, episodesWatchedCount, topMovies, topShows };
+}
+
 /**
  * One play of the admin-analytics union: finished titles from watched history plus interrupted sessions that reached
  * the minimum play time. `metadataId` is null when the media file row is gone (the sections that inner-join

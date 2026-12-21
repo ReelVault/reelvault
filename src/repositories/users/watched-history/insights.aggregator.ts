@@ -6,7 +6,7 @@ import type { ContentRatingPolicyFilter } from "@/repositories/catalog/content-r
 import { buildHourlyHeatmap, recentDayKeys } from "@/repositories/users/analytics.utils";
 import { maxBy, topBy } from "@/utils/array/array.utils";
 
-import { findTopWatchedMedia } from "./analytics.reader";
+import { findTopWatchedMedia, findWrappedTopMedia } from "./analytics.reader";
 import { findFirstWatchedAt, findInsightAggregates, findInsightRelations, type InsightAggregate } from "./insights.reader";
 import type { TopWatchedRow } from "./top-media.mapper";
 
@@ -16,11 +16,6 @@ const ALL_TIME_CHART_DAYS = 30;
 
 /** Titles listed in the wrapped view. */
 const WRAPPED_TOP_LIMIT = 5;
-/**
- * Passed as the repository's limit so the year's watch counts come from every
- * title, not only the ones the list shows.
- */
-const ALL_TITLES_LIMIT = Number.MAX_SAFE_INTEGER;
 
 /** Everything the insight page shows, with the top lists still as repository rows for the service mapper. */
 export interface InsightsComputation {
@@ -129,10 +124,9 @@ export async function computeWrapped(
 	const since = new Date(year, 0, 1, 0, 0, 0);
 	const until = new Date(year + 1, 0, 1, 0, 0, 0);
 
-	const [rows, moviesRaw, showsRaw] = await Promise.all([
+	const [rows, topMedia] = await Promise.all([
 		findInsightAggregates(client, profileId, since, until, contentRatingPolicy),
-		findTopWatchedMedia(client, { profileId, since, until, limit: ALL_TITLES_LIMIT, mediaType: "movie", contentRatingPolicy }),
-		findTopWatchedMedia(client, { profileId, since, until, limit: ALL_TITLES_LIMIT, mediaType: "tv_show", contentRatingPolicy }),
+		findWrappedTopMedia(client, { profileId, since, until, contentRatingPolicy, limit: WRAPPED_TOP_LIMIT }),
 	]);
 
 	const totalMinutes = sumMinutes(rows);
@@ -183,8 +177,8 @@ export async function computeWrapped(
 			totalMinutes,
 			totalDays,
 			titlesWatched: metadataMinutes.size,
-			moviesWatchedCount: sumWatchCounts(moviesRaw),
-			episodesWatchedCount: sumWatchCounts(showsRaw),
+			moviesWatchedCount: topMedia.moviesWatchedCount,
+			episodesWatchedCount: topMedia.episodesWatchedCount,
 			topGenres,
 			topActors,
 			peakMonth,
@@ -192,18 +186,14 @@ export async function computeWrapped(
 			longestMarathonMinutes,
 			viewerPersonality: personality,
 		},
-		topMovies: moviesRaw.slice(0, WRAPPED_TOP_LIMIT),
-		topShows: showsRaw.slice(0, WRAPPED_TOP_LIMIT),
+		topMovies: topMedia.topMovies,
+		topShows: topMedia.topShows,
 	};
 }
 
 /** Watched seconds as whole minutes. */
 function toWatchedMinutes(durationSum: number): number {
 	return Math.round(durationSum / 60);
-}
-
-function sumWatchCounts(rows: Array<{ watchCount: number }>): number {
-	return rows.reduce((total, row) => total + row.watchCount, 0);
 }
 
 function sumMinutes(rows: Array<{ durationSum: number }>) {

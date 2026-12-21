@@ -9,11 +9,11 @@ import { isRecord } from "@/utils/types/type.utils";
 /** Most markers one export or import handles; a larger one is refused rather than cut short. */
 export const MARKER_TRANSFER_MAX_LINES = 50_000;
 
-/** Work between event-loop hand-backs while parsing: bounds one stall to roughly one slice. */
-const MARKER_PARSE_SLICE_MS = 2;
+/** Work between event-loop hand-backs while parsing or serializing: bounds one stall to roughly one slice. */
+const MARKER_SLICE_MS = 2;
 
 /** Lines between clock reads: per-line work is sub-µs, so reading the clock every line would dominate. */
-const MARKER_PARSE_CHECK_EVERY = 100;
+const MARKER_SLICE_CHECK_EVERY = 100;
 
 export interface MarkerImportEntry {
 	mediaFileId: string;
@@ -23,21 +23,31 @@ export interface MarkerImportEntry {
 /** Marker fields an import line may carry; the server-owned id and timestamps are ignored. */
 const IMPORT_FIELDS = ["type", "startSeconds", "endSeconds", "label", "source", "pluginId"] as const;
 
-/** One marker per line, each carrying its media file id. Server-owned fields (id, timestamps) are left out. */
-export function serializeMarkersNdjson(markers: readonly MediaMarker[]): string {
+/**
+ * One marker per line, each carrying its media file id. Server-owned fields (id, timestamps) are left out.
+ * The serialization hands the event loop back between slices, so a full export never holds it.
+ */
+export async function serializeMarkersNdjson(markers: readonly MediaMarker[]): Promise<string> {
 	if (markers.length === 0) return "";
 
-	const lines = markers.map((marker) =>
-		JSON.stringify({
-			mediaFileId: marker.mediaFileId,
-			type: marker.type,
-			startSeconds: marker.startSeconds,
-			endSeconds: marker.endSeconds,
-			label: marker.label,
-			source: marker.source,
-			pluginId: marker.pluginId,
-		}),
-	);
+	const yieldLoop = createLoopYielder(MARKER_SLICE_MS, { checkEvery: MARKER_SLICE_CHECK_EVERY, primitive: "turn" });
+	const lines: string[] = [];
+	for (const marker of markers) {
+		const pending = yieldLoop();
+		if (pending) await pending;
+
+		lines.push(
+			JSON.stringify({
+				mediaFileId: marker.mediaFileId,
+				type: marker.type,
+				startSeconds: marker.startSeconds,
+				endSeconds: marker.endSeconds,
+				label: marker.label,
+				source: marker.source,
+				pluginId: marker.pluginId,
+			}),
+		);
+	}
 
 	return `${lines.join("\n")}\n`;
 }
@@ -66,7 +76,7 @@ function parseLine(line: string, lineNumber: number): unknown {
  */
 export async function parseMarkersNdjson(text: string): Promise<MarkerImportEntry[]> {
 	const entries: MarkerImportEntry[] = [];
-	const yieldLoop = createLoopYielder(MARKER_PARSE_SLICE_MS, { checkEvery: MARKER_PARSE_CHECK_EVERY, primitive: "turn" });
+	const yieldLoop = createLoopYielder(MARKER_SLICE_MS, { checkEvery: MARKER_SLICE_CHECK_EVERY, primitive: "turn" });
 
 	for (const [index, raw] of text.split("\n").entries()) {
 		const pending = yieldLoop();

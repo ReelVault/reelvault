@@ -54,7 +54,7 @@ export async function readExternalSubtitle(info: SubtitleContentInfo, subtitlesR
 	if (!stats?.isFile() || stats.size > serverConfig.plugins.subtitles.maxSizeBytes) return null;
 
 	const source = Bun.file(real.path);
-	const text = decodeSubtitleBytes(await withTimeout(source.bytes(), FS_STAT_TIMEOUT_MS, "read subtitle content"));
+	const text = await decodeSubtitleBytes(await withTimeout(source.bytes(), FS_STAT_TIMEOUT_MS, "read subtitle content"));
 
 	return {
 		contentType: info.format === "vtt" ? "text/vtt" : "text/plain; charset=utf-8",

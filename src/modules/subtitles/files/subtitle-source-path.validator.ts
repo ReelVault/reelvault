@@ -79,7 +79,7 @@ export async function assertValidSubtitleSourcePath(mediaFileId: string, sourceP
 	} catch (error) {
 		throw invalidSource("Sidecar subtitle could not be read", error);
 	}
-	const detected = detectSubtitleText(decodeSubtitleBytes(head));
+	const detected = detectSubtitleText(await decodeSubtitleBytes(head));
 	if (!detected || SIDECAR_DETECTED_FORMATS[extension] !== detected) {
 		throw invalidSource("Sidecar subtitle content does not match its extension");
 	}
