@@ -20,7 +20,7 @@ import { useTestDatabase } from "../../../../../tests/helpers/test-database.help
 import { mediaFilesRoutes } from "./media-files.routes";
 
 const app = new Elysia().use(domainErrorsMiddleware).use(responseCacheMiddleware).use(mediaFilesRoutes);
-const { client } = useTestDatabase();
+const { client, statements, resetStatements } = useTestDatabase({ queryStats: true });
 const stubs: MethodStub[] = [];
 
 beforeEach(async () => {
@@ -279,6 +279,26 @@ test("include=artifacts adds only the file's generated artifacts", async () => {
 	]);
 	expect(body).not.toHaveProperty("chapters");
 	expect(body).not.toHaveProperty("videoStreams");
+});
+
+test("an empty by-id fragment runs no existence read: the file row was already asserted", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const mediaFileId = await insertMovieMediaFile(client(), "/media/no-fragments.mkv");
+
+	// Warm the profile policy and preference caches, so the measured request counts only its own reads.
+	await (await app.handle(mediaFileRequest(mediaFileId, "?include=artifacts,chapters"))).text();
+	invalidateResponseBodies();
+	resetStatements();
+
+	const response = await app.handle(mediaFileRequest(mediaFileId, "?include=artifacts,chapters"));
+	const body = (await response.json()) as MediaFileBody;
+
+	expect(response.status).toBe(200);
+	expect(body.artifacts).toEqual([]);
+	expect(body.chapters).toEqual([]);
+	// The by-id read is the existence proof: without skipExistsCheck each empty
+	// fragment adds its media_files PK select back (4 -> 6 statements).
+	expect(statements()).toBe(4);
 });
 
 test("an unknown include name is refused with validation.invalid_include", async () => {

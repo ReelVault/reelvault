@@ -482,6 +482,7 @@
 
 ### Performance
 
+- **By-id fragments and playback start skip the existence re-read** - empty artifacts/chapters fragments no longer re-check a row the request already loaded: `GET /media-files/:id?include=artifacts,chapters` **6 -> 4** statements (0.433 -> 0.330 ms) and `POST /playback-sessions` **3 -> 2** (0.232 -> 0.202 ms); if a row vanishes between the proving read and the fragment, the empty fragment now answers `[]` instead of 404.
 - **The 1.6 playback-view refusal answers with one joined read** - identity and title rating resolve in a single statement before any content read: a refused restricted profile runs **2 -> 1** statements (median 42.1 -> 30.4 us), an allowed guard **2 -> 1** (22.6 -> 17.6 us) and the full allowed view **4 -> 3** (273.0 -> 265.8 us), with the unrestricted control unchanged; responses byte-identical.
 - **The ffmpeg capability probe is cached across boots** - the result is keyed by the ffmpeg binary identity, kernel, platform and GPU device nodes and revalidated before use: a warm boot skips the 125-136 ms probe, boot->listen **794 -> 645 ms** on the dev catalog; a changed binary, kernel or GPU forces a full probe, and a failed revalidation always re-probes.
 - **Long-request timeouts no longer stick to idle connections** - the 255 s raise for playlist/segment responses is restored in a finally: an idle keep-alive socket closes at the configured idle timeout (probe with a 2 s idle: **8.0 -> 4.0 s**) while a long request still gets its full 255 s.

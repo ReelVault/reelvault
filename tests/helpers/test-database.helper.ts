@@ -42,12 +42,16 @@ function databaseTemplatePath(): string {
  * shared `databaseFactory` to it. Call once at the top level of a test file; the
  * returned `client` reads the current test's database for seeding and assertions,
  * `db` is the same connection with the relation graph for `db.query.*` traversals,
- * and `sqlite` is the raw handle for the statements the query builder cannot express.
+ * `sqlite` is the raw handle for the statements the query builder cannot express,
+ * and `statements`/`resetStatements` expose the factory's per-statement counter
+ * when the file asked for `queryStats`.
  */
-export function useTestDatabase(): {
+export function useTestDatabase(options: { queryStats?: boolean } = {}): {
 	client: () => ReturnType<DatabaseFactory["getClient"]>;
 	db: () => DatabaseFactory["db"];
 	sqlite: () => DatabaseFactory["sqlite"];
+	statements: () => number;
+	resetStatements: () => void;
 } {
 	let factory: DatabaseFactory | undefined;
 	let tempDir = "";
@@ -63,7 +67,7 @@ export function useTestDatabase(): {
 		tempDir = mkdtempSync(join(tmpdir(), "rv-test-db-"));
 		const databasePath = join(tempDir, "test.sqlite");
 		copyFileSync(databaseTemplatePath(), databasePath);
-		factory = new DatabaseFactory(databasePath);
+		factory = new DatabaseFactory(databasePath, { queryStats: options.queryStats });
 		// Policy, profile and preference caches are process-wide; a fresh database must not see the previous test's rows.
 		profilePoliciesRepository.invalidate();
 		profilePreferencesRepository.invalidateAll();
@@ -99,5 +103,11 @@ export function useTestDatabase(): {
 		removeTreeSync(tempDir);
 	});
 
-	return { client: () => current().getClient(), db: () => current().db, sqlite: () => current().sqlite };
+	return {
+		client: () => current().getClient(),
+		db: () => current().db,
+		sqlite: () => current().sqlite,
+		statements: () => current().getQueryStats().queryCount,
+		resetStatements: () => current().resetQueryStats(),
+	};
 }

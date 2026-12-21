@@ -22,7 +22,7 @@ import { useTestDatabase } from "../../../../../tests/helpers/test-database.help
 const { mePlaybackSessionsRoutes, playbackSessionsRoutes } = await import("./playback-sessions.routes");
 const app = new Elysia().use(domainErrorsMiddleware).use(playbackSessionsRoutes).use(mePlaybackSessionsRoutes);
 const CAST_LINK_IN_PLAYLIST_URL = /\/cast\/([^/]+)\/playlist$/;
-const { client } = useTestDatabase();
+const { client, statements, resetStatements } = useTestDatabase({ queryStats: true });
 const { stubs, unregisterPolicies } = useStreamRouteFixtures(client);
 
 /** A cast-url request from `profile-1`, the profile the owner plays through. */
@@ -361,6 +361,23 @@ test("playback session creation has no chapters field when the file has none", a
 
 	expect(response.status).toBe(201);
 	expect("chapters" in ((await response.json()) as Record<string, unknown>)).toBe(false);
+});
+
+test("playback session creation does not re-check the media file for a chapterless file", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const mediaFileId = await insertMovieMediaFile(client(), "/movie-session-counted.mkv");
+	stubCreatedSession();
+
+	// Warm the profile and preference caches, so the measured request counts only its own reads.
+	await (await app.handle(createSessionRequest(mediaFileId, "count-warmup-key"))).text();
+	resetStatements();
+
+	const response = await app.handle(createSessionRequest(mediaFileId, "count-measured-key"));
+
+	expect(response.status).toBe(201);
+	// Creation read the file row: without skipExistsCheck the empty chapter
+	// fragment adds its media_files PK select back (2 -> 3 statements).
+	expect(statements()).toBe(2);
 });
 
 test("playback session creation rejects a missing idempotency key", async () => {

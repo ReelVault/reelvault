@@ -100,7 +100,8 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 				apiKeyId: apiKey?.id,
 			});
 			const [chapters, delay] = await Promise.all([
-				mediaService.listChapters(body.mediaFileId),
+				// A fresh create read the file row (selectPlayback asserts it); an idempotent replay returns the cached session, so an empty chapter list must not re-check it either way.
+				mediaService.listChapters(body.mediaFileId, { skipExistsCheck: true }),
 				subtitleDelayService.getForFile(body.mediaFileId, requireProfileId(profile)),
 			]);
 

@@ -113,8 +113,9 @@ async function mediaFileFragments(
 		const filePath = stringField(entity, "filePath");
 		if (filePath !== undefined) fragment.configuration = { filePath };
 	}
-	if (included.has("artifacts")) fragment.artifacts = await mediaService.listArtifacts(mediaFileId);
-	if (included.has("chapters")) fragment.chapters = await mediaService.listChapters(mediaFileId);
+	// The by-id read above already asserted the file exists, so an empty fragment must not re-check it.
+	if (included.has("artifacts")) fragment.artifacts = await mediaService.listArtifacts(mediaFileId, { skipExistsCheck: true });
+	if (included.has("chapters")) fragment.chapters = await mediaService.listChapters(mediaFileId, { skipExistsCheck: true });
 	if (included.has("state")) {
 		const state = await mediaFileState(entity, profileId);
 
