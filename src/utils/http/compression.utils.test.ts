@@ -190,6 +190,16 @@ describe("negotiateEncodings", () => {
 		expect(encodings.fast).toBe("zstd");
 		expect(encodings.large).toBe("zstd");
 	});
+
+	test("reports an identity refusal while an unlisted identity stays acceptable", () => {
+		expect(negotiateEncodings("identity;q=0").identity).toBe(false);
+		expect(negotiateEncodings("*;q=0").identity).toBe(false);
+		// A more specific entry overrides the wildcard, in either direction.
+		expect(negotiateEncodings("identity;q=0, *").identity).toBe(false);
+		expect(negotiateEncodings("*;q=0, identity").identity).toBe(true);
+		expect(negotiateEncodings("gzip;q=0").identity).toBe(true);
+		expect(negotiateEncodings("gzip").identity).toBe(true);
+	});
 });
 
 describe("resolveBrotliParams", () => {

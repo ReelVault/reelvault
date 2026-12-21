@@ -16,25 +16,24 @@ export const INSTALL_ROOT_ENV_KEY = "REELVAULT_INSTALL_ROOT";
 /** Name of the server's own package manifest, the marker a source layout is found by. */
 const SERVER_PACKAGE_NAME = "reelvault-server";
 
-/** Bun's virtual root on Windows is `B:\~BUN\root` (any drive letter). */
-const WINDOWS_VIRTUAL_ROOT = /^[A-Za-z]:\\~BUN\\/i;
-
 export interface InstallRootInputs {
-	/** Directory of the module resolving the root; Bun's virtual root inside a compiled executable. */
+	/** Directory of the module resolving the root. */
 	moduleDirectory?: string;
 	/** Working directory used when no installation root can be derived otherwise. */
 	cwd?: string;
 	/** Environment holding the explicit override; the validated server environment by default. */
 	env?: Record<string, string | undefined>;
+	/** Whether the process is a compiled executable; the Bun runtime fact by default. */
+	standaloneExecutable?: boolean;
 }
 
 /**
- * Whether `directory` is Bun's virtual filesystem root, which a `bun compile`
- * executable runs from instead of a real directory: `/$bunfs/root` on POSIX,
- * `B:\~BUN\root` on Windows.
+ * Whether this process runs as a `bun build --compile` executable, which runs
+ * from Bun's virtual filesystem instead of a real directory, so its module
+ * directory cannot answer where the installation lives.
  */
-export function isCompiledExecutable(directory: string): boolean {
-	return directory.startsWith("/$bunfs/") || WINDOWS_VIRTUAL_ROOT.test(directory);
+export function isCompiledExecutable(): boolean {
+	return Bun.isStandaloneExecutable;
 }
 
 function readPackageName(manifestPath: string): string | undefined {
@@ -83,7 +82,7 @@ export function resolveInstallRoot(inputs: InstallRootInputs = {}): string {
 	const environment = inputs.env ?? { [INSTALL_ROOT_ENV_KEY]: env.REELVAULT_INSTALL_ROOT };
 	const configured = environment[INSTALL_ROOT_ENV_KEY]?.trim();
 	if (configured) return resolve(cwd, configured);
-	if (isCompiledExecutable(moduleDirectory)) return resolve(cwd);
+	if (inputs.standaloneExecutable ?? isCompiledExecutable()) return resolve(cwd);
 
 	const serverRoot = findServerPackageRoot(moduleDirectory) ?? cwd;
 	const parent = dirname(serverRoot);

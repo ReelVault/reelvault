@@ -142,12 +142,29 @@ function advertiseIdentityVary(rawBody: unknown, setContentType: unknown, set: {
 	if (!(typeof rawBody === "string" || rawBody instanceof Uint8Array || rawBody instanceof ArrayBuffer)) return;
 
 	const body = responseBody(rawBody);
-	if (!body || byteLengthLowerBound(body) < serverConfig.compression.minSizeBytes) return;
+	if (!body) return;
+
+	// The code-unit count lower-bounds the UTF-8 length: below the gate only the
+	// exact count decides, exactly as in the compression branch. The walk is
+	// bounded because it only runs when the lower bound is already under it.
+	const minSize = serverConfig.compression.minSizeBytes;
+	if (byteLengthLowerBound(body) < minSize && exactByteLength(body) < minSize) return;
 
 	const contentType = typeof setContentType === "string" && setContentType ? setContentType : body.defaultContentType;
 	if (!shouldCompress(contentType)) return;
 
 	set.headers.vary = mergeVary(set.headers.vary, "Accept-Encoding");
+}
+
+/**
+ * The 406 answer: the client refused identity and offered no coding the server
+ * can produce. Vary is still advertised, since a client that accepts identity
+ * gets the normal response.
+ */
+function notAcceptableResponse(set: { headers: Record<string, unknown> }): Response {
+	const vary = mergeVary(set.headers.vary, "Accept-Encoding");
+
+	return new Response(null, { status: 406, headers: headersFromRecord({ ...set.headers, vary }) });
 }
 
 /**
@@ -187,6 +204,10 @@ export const compressionMiddleware = new Elysia({ name: "Compression" })
 		// representation still depends on Accept-Encoding, so advertise it when
 		// that costs nothing (see advertiseIdentityVary).
 		if (!(encodings.fast || encodings.large)) {
+			// RFC 9110 §12.5.3: identity is the fallback unless the header refuses
+			// it. A body-less status carries no representation to negotiate.
+			if (!encodings.identity && status !== 204 && status !== 304) return notAcceptableResponse(set);
+
 			advertiseIdentityVary(rawBody, setContentType, set);
 
 			return undefined;

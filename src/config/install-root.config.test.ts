@@ -46,19 +46,19 @@ describe("resolveInstallRoot", () => {
 	});
 
 	test("falls back to the working directory when a compiled executable has no explicit root", () => {
-		expect(resolveInstallRoot({ moduleDirectory: "/$bunfs/root", cwd: "/opt/reelvault", env: {} })).toBe("/opt/reelvault");
+		expect(resolveInstallRoot({ standaloneExecutable: true, cwd: "/opt/reelvault", env: {} })).toBe("/opt/reelvault");
 	});
 
 	test("takes the explicit installation root in a compiled executable", () => {
 		const env = { [INSTALL_ROOT_ENV_KEY]: "/srv/reelvault" };
 
-		expect(resolveInstallRoot({ moduleDirectory: "/$bunfs/root", cwd: "/opt/reelvault", env })).toBe("/srv/reelvault");
+		expect(resolveInstallRoot({ standaloneExecutable: true, cwd: "/opt/reelvault", env })).toBe("/srv/reelvault");
 	});
 
 	test("resolves a relative explicit root against the working directory", () => {
 		const env = { [INSTALL_ROOT_ENV_KEY]: ".." };
 
-		expect(resolveInstallRoot({ moduleDirectory: "/$bunfs/root", cwd: "/opt/reelvault/server", env })).toBe("/opt/reelvault");
+		expect(resolveInstallRoot({ standaloneExecutable: true, cwd: "/opt/reelvault/server", env })).toBe("/opt/reelvault");
 	});
 
 	test("keeps the explicit root authoritative in a source run too", () => {
@@ -71,12 +71,8 @@ describe("resolveInstallRoot", () => {
 });
 
 describe("isCompiledExecutable", () => {
-	test.each([
-		{ directory: "/$bunfs/root", compiled: true },
-		{ directory: String.raw`B:\~BUN\root\src`, compiled: true },
-		{ directory: "/home/user/reelvault/src", compiled: false },
-		{ directory: String.raw`C:\reelvault\src`, compiled: false },
-	])("reports $directory as compiled=$compiled", ({ directory, compiled }) => {
-		expect(isCompiledExecutable(directory)).toBe(compiled);
+	test("reports a source run as not compiled", () => {
+		// The compiled side is Bun's own runtime fact, assumed rather than testable from a source run.
+		expect(isCompiledExecutable()).toBe(false);
 	});
 });

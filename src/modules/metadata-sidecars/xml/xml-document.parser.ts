@@ -1,6 +1,7 @@
 import type { XMLParser } from "fast-xml-parser";
 import type { SyntaxValidator } from "fast-xml-validator";
 
+import { createRetryableLoader } from "@/utils/async/loader.utils";
 import { isRecord } from "@/utils/types/type.utils";
 
 export interface XmlDocument {
@@ -58,13 +59,8 @@ interface XmlReaderTools {
 }
 
 // Loaded on the first sidecar read and shared after that, so boot does not pay for the XML package.
-let xmlReaderTools: Promise<XmlReaderTools> | undefined;
-
-function loadXmlReaderTools(): Promise<XmlReaderTools> {
-	xmlReaderTools ??= createXmlReaderTools();
-
-	return xmlReaderTools;
-}
+// A failed load is retried by the next read instead of being cached for the process lifetime.
+const loadXmlReaderTools = createRetryableLoader(createXmlReaderTools);
 
 async function createXmlReaderTools(): Promise<XmlReaderTools> {
 	const validatorModule = await import("fast-xml-validator");
@@ -78,13 +74,7 @@ async function createXmlReaderTools(): Promise<XmlReaderTools> {
  * node with an undeclared entity (`&nbsp;`), which the old parser kept
  * literal. Loaded on the first such document, never on the normal path.
  */
-let lenientXmlParser: Promise<XMLParser> | undefined;
-
-function loadLenientXmlParser(): Promise<XMLParser> {
-	lenientXmlParser ??= createLenientXmlParser();
-
-	return lenientXmlParser;
-}
+const loadLenientXmlParser = createRetryableLoader(createLenientXmlParser);
 
 async function createLenientXmlParser(): Promise<XMLParser> {
 	const parserModule = await import("fast-xml-parser");

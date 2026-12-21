@@ -93,9 +93,11 @@ type SizeClass = "fast" | "large";
 interface NegotiatedEncodings {
 	readonly fast: CompressionEncoding | null;
 	readonly large: CompressionEncoding | null;
+	/** Whether an unencoded body is acceptable: true unless the header refuses identity. */
+	readonly identity: boolean;
 }
 
-const NO_ENCODINGS: NegotiatedEncodings = Object.freeze({ fast: null, large: null });
+const NO_ENCODINGS: NegotiatedEncodings = Object.freeze({ fast: null, large: null, identity: true });
 
 /** Browsers repeat the same few Accept-Encoding values on every request, so a small LRU answers nearly all calls. */
 const NEGOTIATION_MEMO_MAX_ENTRIES = 64;
@@ -189,12 +191,13 @@ function parseEncodings(acceptEncoding: string): NegotiatedEncodings {
 	if (!(acceptEncoding.includes(",") || acceptEncoding.includes(";"))) {
 		const token = acceptEncoding.trim().toLowerCase();
 
-		return Object.freeze({ fast: parseSingleToken(token, true), large: parseSingleToken(token, false) });
+		// A bare token carries no q-value, so it can never refuse identity.
+		return Object.freeze({ fast: parseSingleToken(token, true), large: parseSingleToken(token, false), identity: true });
 	}
 
-	const accepted = parseAcceptedTokens(acceptEncoding);
+	const { accepted, identity } = parseAcceptedTokens(acceptEncoding);
 
-	return Object.freeze({ fast: chooseEncoding(accepted, true), large: chooseEncoding(accepted, false) });
+	return Object.freeze({ fast: chooseEncoding(accepted, true), large: chooseEncoding(accepted, false), identity });
 }
 
 // Small bodies prefer gzip's sync path, then zstd's; large bodies prefer
@@ -228,10 +231,14 @@ const SUPPORTED_ENCODINGS: readonly CompressionEncoding[] = ["br", "gzip", "defl
  * Tokens with `q=0` are explicitly refused — substring matching used to pick an
  * encoding the client disabled. A wildcard applies only to codings the header
  * does not name, so `gzip;q=0, *` accepts br/zstd/deflate but never gzip.
+ *
+ * Identity is the implicit fallback coding: RFC 9110 §12.5.3 makes it
+ * acceptable unless the header refuses it, either with `identity;q=0` or with a
+ * `*;q=0` that no more specific entry overrides.
  */
-function parseAcceptedTokens(acceptEncoding: string): Set<string> {
+function parseAcceptedTokens(acceptEncoding: string): { accepted: Set<string>; identity: boolean } {
 	const explicit = new Map<string, boolean>();
-	let wildcardAccepted = false;
+	let wildcard: boolean | undefined;
 
 	for (const part of acceptEncoding.split(",")) {
 		const [tokenPart, ...params] = part.trim().toLowerCase().split(";");
@@ -242,17 +249,17 @@ function parseAcceptedTokens(acceptEncoding: string): Set<string> {
 		const quality = qParam ? Number.parseFloat(qParam.slice(qParam.indexOf("=") + 1)) : 1;
 		const accepted = Number.isFinite(quality) && quality > 0;
 
-		if (token === "*") wildcardAccepted = accepted;
+		if (token === "*") wildcard = accepted;
 		else explicit.set(token, accepted);
 	}
 
 	const accepted = new Set<string>();
 	for (const encoding of SUPPORTED_ENCODINGS) {
 		const explicitState = explicit.get(encoding);
-		if (explicitState === true || (explicitState === undefined && wildcardAccepted)) accepted.add(encoding);
+		if (explicitState === true || (explicitState === undefined && wildcard === true)) accepted.add(encoding);
 	}
 
-	return accepted;
+	return { accepted, identity: explicit.get("identity") ?? wildcard ?? true };
 }
 
 /**

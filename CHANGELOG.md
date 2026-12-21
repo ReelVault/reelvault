@@ -161,6 +161,8 @@
 
 ### Fixes
 
+- **A client that refuses identity and offers no supported coding gets 406** instead of an identity body it explicitly rejected.
+- **Identity responses of compressible bodies advertise `Vary: Accept-Encoding`** - a multibyte body just under the size gate no longer answers without it while the same body compresses with it.
 - **Hardware decode is verified at boot** - a GPU whose decoder fails is demoted to software with one warning instead of failing every stream that trusts the encode-only verdict; the cold capability probe grows by about 100 ms.
 - **A restore result written before the upgrade stays readable** - a missing field is normalized instead of rejecting the file.
 - **The restore marker is fsynced before the revert is recorded** so a crash cannot leave a marker whose reverted bytes are missing.

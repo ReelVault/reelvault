@@ -227,6 +227,68 @@ test("advertises Accept-Encoding on an identity text response and leaves a recor
 	expect(await jsonRes.json()).toEqual({ data: "x".repeat(2048) });
 });
 
+test("advertises Accept-Encoding on an identity response whose multibyte body clears the size gate only in bytes", async () => {
+	// 700 `ż`: 700 UTF-16 code units (below the 1 KiB gate) but 1,400 UTF-8 bytes (above it).
+	const body = "ż".repeat(700);
+	const short = "x".repeat(700);
+	const app = new Elysia()
+		.use(compressionMiddleware)
+		.get("/multibyte", () => body)
+		.get("/short", () => short);
+
+	const identityRes = await app.handle(new Request("http://localhost/multibyte", { headers: { "accept-encoding": "identity" } }));
+	expect(identityRes.headers.get("content-encoding")).toBeNull();
+	expect(identityRes.headers.get("vary")).toBe("Accept-Encoding");
+	expect(await identityRes.text()).toBe(body);
+
+	// The same body is a compression candidate for a gzip client, so the identity
+	// answer must vary too or a shared cache could replay it to a gzip client.
+	const gzipRes = await app.handle(new Request("http://localhost/multibyte", { headers: { "accept-encoding": "gzip" } }));
+	expect(gzipRes.headers.get("content-encoding")).toBe("gzip");
+	expect(gzipRes.headers.get("vary")).toBe("Accept-Encoding");
+	expect(gunzipSync(Buffer.from(await gzipRes.arrayBuffer())).toString("utf-8")).toBe(body);
+
+	// A body under the gate in bytes as well stays unadvertised.
+	const shortRes = await app.handle(new Request("http://localhost/short", { headers: { "accept-encoding": "identity" } }));
+	expect(shortRes.headers.get("vary")).toBeNull();
+	expect(await shortRes.text()).toBe(short);
+});
+
+test("answers 406 when the client refuses identity and offers no supported coding", async () => {
+	const app = new Elysia().use(compressionMiddleware).get("/text", () => "hello");
+
+	for (const acceptEncoding of ["identity;q=0", "*;q=0"]) {
+		const res = await app.handle(new Request("http://localhost/text", { headers: { "accept-encoding": acceptEncoding } }));
+
+		expect(res.status).toBe(406);
+		expect(res.headers.get("vary")).toBe("Accept-Encoding");
+		expect(await res.text()).toBe("");
+	}
+});
+
+test("keeps an identity response when the header never refuses identity", async () => {
+	const app = new Elysia().use(compressionMiddleware).get("/text", () => "hello");
+
+	const refusedGzip = await app.handle(new Request("http://localhost/text", { headers: { "accept-encoding": "gzip;q=0" } }));
+	expect(refusedGzip.status).toBe(200);
+	expect(await refusedGzip.text()).toBe("hello");
+
+	const noHeader = await app.handle(new Request("http://localhost/text"));
+	expect(noHeader.status).toBe(200);
+	expect(await noHeader.text()).toBe("hello");
+});
+
+test("compresses instead of answering 406 when a supported coding is acceptable despite an identity refusal", async () => {
+	const body = "ReelVault Media Server ".repeat(100);
+	const app = new Elysia().use(compressionMiddleware).get("/long-text", () => body);
+
+	const res = await app.handle(new Request("http://localhost/long-text", { headers: { "accept-encoding": "identity;q=0, gzip" } }));
+
+	expect(res.status).toBe(200);
+	expect(res.headers.get("content-encoding")).toBe("gzip");
+	expect(gunzipSync(Buffer.from(await res.arrayBuffer())).toString("utf-8")).toBe(body);
+});
+
 // String returns compress (below); the Blob returns the real playlist and
 // segment routes make are never compressed — pinned by the next test.
 test("compresses playlist text returned as a string whose content type differs from the configured one only by case", async () => {
@@ -559,6 +621,11 @@ test("answers a 304 status-wrapper body with no content type, no encoding and no
 		expect(res.headers.get("vary")).toBeNull();
 		expect(await res.text()).toBe("");
 	}
+
+	// A body-less status is not turned into 406 by an identity refusal: there is no representation to negotiate.
+	const refusedIdentity = await app.handle(new Request("http://localhost/small", { headers: { "accept-encoding": "identity;q=0" } }));
+	expect(refusedIdentity.status).toBe(304);
+	expect(await refusedIdentity.text()).toBe("");
 });
 
 test("leaves a 304 Response carrying an etag unencoded and body-less", async () => {
