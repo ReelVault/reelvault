@@ -33,11 +33,17 @@ export const PLUGIN_WORKER_STREAM_KEY = "__pluginWorkerStream";
 /** Marker of a serialized `Response`: a Response itself is not structured-cloneable. */
 const PLUGIN_WORKER_RESPONSE_KEY = "__pluginWorkerResponse";
 
-interface SerializedPluginWorkerResponse {
+interface PluginWorkerResponsePayload {
 	status: number;
 	statusText: string;
 	headers: Array<[string, string]>;
 	body?: ArrayBuffer | undefined;
+}
+
+/** A serialized Response plus the fresh body buffer to move, not clone, when the value is posted. */
+export interface PluginWorkerSerializedResponse {
+	value: Record<string, unknown>;
+	transfer: ArrayBuffer[];
 }
 
 /**
@@ -45,18 +51,22 @@ interface SerializedPluginWorkerResponse {
  * buffered body bytes. The far side rebuilds an equivalent Response from it;
  * `url`, `redirected` and `type` are transport facts the Response constructor
  * cannot set, so they do not cross the bridge.
+ *
+ * The body buffer is fresh (read from this Response) and owned by the caller:
+ * pass `transfer` to the post that carries `value` so it is moved instead of
+ * copied, and do not reuse `value` afterwards - the buffer detaches.
  */
-export async function serializePluginWorkerResponse(response: Response): Promise<Record<string, unknown>> {
+export async function serializePluginWorkerResponse(response: Response): Promise<PluginWorkerSerializedResponse> {
 	let body: ArrayBuffer | undefined;
 	if (response.body !== null) body = await response.arrayBuffer();
-	const serialized: SerializedPluginWorkerResponse = {
+	const payload: PluginWorkerResponsePayload = {
 		status: response.status,
 		statusText: response.statusText,
 		headers: [...response.headers],
 		...(body === undefined ? {} : { body }),
 	};
 
-	return { [PLUGIN_WORKER_RESPONSE_KEY]: serialized };
+	return { value: { [PLUGIN_WORKER_RESPONSE_KEY]: payload }, transfer: body === undefined ? [] : [body] };
 }
 
 /** Rebuilds the Response a serialized value described; every other value is returned unchanged. */

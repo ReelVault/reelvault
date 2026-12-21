@@ -419,9 +419,14 @@ export class PluginWorkerAdapter {
 		throw pluginWorkerUnavailableError(this.pluginId);
 	}
 
-	private post(message: PluginWorkerMessage): void {
+	private post(message: PluginWorkerMessage, transfer?: ArrayBuffer[]): void {
 		if (this.phase === "disposed") return;
 
+		if (transfer && transfer.length > 0) {
+			this.sendToWorker(message, transfer);
+
+			return;
+		}
 		this.sendToWorker(message);
 	}
 
@@ -762,13 +767,19 @@ export class PluginWorkerAdapter {
 	/**
 	 * Answers one bridged call with its value. A Response is not
 	 * structured-cloneable and is carried as its status, headers and body
-	 * bytes; the worker rebuilds an equivalent Response.
+	 * bytes; the worker rebuilds an equivalent Response. The body buffer is
+	 * fresh, so it is moved through the transfer list instead of cloned.
 	 */
 	private async replyHostResult(id: number, value: unknown): Promise<void> {
 		try {
 			let crossable = value;
-			if (value instanceof Response) crossable = await serializePluginWorkerResponse(value);
-			this.post({ type: "result", id, value: encodePluginWorkerValue(crossable, this.transferFor()) });
+			let transfer: ArrayBuffer[] | undefined;
+			if (value instanceof Response) {
+				const serialized = await serializePluginWorkerResponse(value);
+				crossable = serialized.value;
+				transfer = serialized.transfer;
+			}
+			this.post({ type: "result", id, value: encodePluginWorkerValue(crossable, this.transferFor()) }, transfer);
 		} catch (error) {
 			this.post({ type: "error", id, error: serializePluginWorkerError(error) });
 		}

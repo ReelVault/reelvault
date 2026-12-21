@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 
-import { decodePluginWorkerValue, encodePluginWorkerValue } from "./plugin-worker.utils";
+import {
+	decodePluginWorkerValue,
+	encodePluginWorkerValue,
+	restorePluginWorkerResponse,
+	serializePluginWorkerResponse,
+} from "./plugin-worker.utils";
 
 describe("encodePluginWorkerValue class instances", () => {
 	test("skips an own enumerable accessor instead of running its getter", () => {
@@ -96,6 +101,38 @@ describe("encodePluginWorkerValue copy-on-change", () => {
 
 		expect(encoded.handler).toEqual({ __pluginWorkerCallback: 3 });
 		expect(encoded.self).toBe(root);
+	});
+});
+
+describe("serializePluginWorkerResponse", () => {
+	test("hands the body buffer over for transfer and restores the Response from it", async () => {
+		const response = new Response("payload", {
+			status: 201,
+			statusText: "Created",
+			headers: { "x-parity": "yes", "content-type": "text/plain" },
+		});
+
+		const { value, transfer } = await serializePluginWorkerResponse(response);
+		const body = transfer[0];
+		if (!(body instanceof ArrayBuffer)) throw new Error("The body buffer was not offered for transfer");
+		expect(body.byteLength).toBe(7);
+
+		// Crossing with the transfer list moves the buffer instead of copying it:
+		// the source detaches and the far side still rebuilds the exact Response.
+		const crossed = structuredClone(value, { transfer });
+		expect(body.byteLength).toBe(0);
+		const restored = restorePluginWorkerResponse(crossed) as Response;
+		expect(restored.status).toBe(201);
+		expect(restored.statusText).toBe("Created");
+		expect(restored.headers.get("x-parity")).toBe("yes");
+		expect(restored.headers.get("content-type")).toBe("text/plain");
+		expect(await restored.text()).toBe("payload");
+	});
+
+	test("offers no transfer for a Response without a body", async () => {
+		const { transfer } = await serializePluginWorkerResponse(new Response(null, { status: 204 }));
+
+		expect(transfer).toEqual([]);
 	});
 });
 

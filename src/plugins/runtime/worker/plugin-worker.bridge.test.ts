@@ -507,6 +507,42 @@ describe("plugin worker bridge", () => {
 		]);
 	});
 
+	test("posts a Response body in the transfer list instead of cloning it", async () => {
+		const transferLists: unknown[][] = [];
+		const original = Worker.prototype.postMessage;
+		const spy = function (this: Worker, message: unknown, transfer?: unknown[]): void {
+			// Read the sizes before the post detaches the buffers.
+			if (transfer) transferLists.push(transfer.map((item) => (item instanceof ArrayBuffer ? item.byteLength : item)));
+			Reflect.apply(original, this, transfer === undefined ? [message] : [message, transfer]);
+		};
+		Object.defineProperty(Worker.prototype, "postMessage", { value: spy, configurable: true, writable: true });
+		const { logger, entries } = createRecordingLogger();
+		try {
+			const host = {
+				apiVersion: 1,
+				capabilities: ["httpFetch"],
+				config: {},
+				logger,
+				http: { fetch: async () => new Response(new Uint8Array([1, 2, 3])) },
+			} as unknown as PluginHost;
+			await startWorkerWithHost(
+				`export default {
+					async setup(host) {
+						const response = await host.http.fetch("https://example.test/bytes");
+						host.logger.info("bytes", { length: (await response.arrayBuffer()).byteLength });
+					},
+				};`,
+				host,
+			);
+		} finally {
+			Object.defineProperty(Worker.prototype, "postMessage", { value: original, configurable: true, writable: true });
+		}
+
+		// The body buffer crossed in the transfer list (a move), and the worker read every byte.
+		expect(transferLists).toEqual([[3]]);
+		expect(entries).toEqual([{ level: "info", message: "bytes", meta: { length: 3 } }]);
+	});
+
 	test("passes a main-thread function to a callback and runs it when the plugin calls it", async () => {
 		const steps: string[] = [];
 		let around: ((input: { value: number }, next: () => Promise<{ value: number }>) => Promise<{ value: number }>) | undefined;
