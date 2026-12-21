@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { systemSettingsStore } from "@/config/system-settings.store";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { verifyCastLink } from "@/modules/streaming/cast/cast-token.utils";
 import { diagnosticsService } from "@/modules/streaming/diagnostics/diagnostics.service";
 import { playlistService } from "@/modules/streaming/playlist/playlist.service";
@@ -35,9 +36,9 @@ function requestCastUrl(): Promise<Response> {
 	);
 }
 
-/** Session-1 as the lifecycle service reports it: live, on `media-file-1`, owned by `profileId`. */
-function sessionOwnedBy(profileId: string): MethodStub {
-	return stubMethod(sessionLifecycleService, "getSessionAccess", () => ({ mediaFileId: "media-file-1", profileId }));
+/** Session-1 as the lifecycle service reports it: live, on `mediaFileId`, owned by `profileId`. */
+function sessionOwnedBy(profileId: string, mediaFileId = "media-file-1"): MethodStub {
+	return stubMethod(sessionLifecycleService, "getSessionAccess", () => ({ mediaFileId, profileId }));
 }
 
 test("mints a cast URL that a cast receiver can open for the owned session", async () => {
@@ -273,9 +274,10 @@ test("serves the init segment with the mp4 content type", async () => {
 	expect(await response.text()).toBe("init-bytes");
 });
 
-function stubCreatedSession(): MethodStub {
+function stubCreatedSession(metadataId = "meta-1"): MethodStub {
 	const created = stubMethod(sessionLifecycleService, "createPlaybackSession", () =>
 		Promise.resolve({
+			metadataId,
 			operationId: "operation-1",
 			mode: "direct-stream",
 			sessionId: "session-1",
@@ -363,7 +365,7 @@ test("playback session creation has no chapters field when the file has none", a
 	expect("chapters" in ((await response.json()) as Record<string, unknown>)).toBe(false);
 });
 
-test("playback session creation does not re-check the media file for a chapterless file", async () => {
+test("playback session creation reads the media file once after creation already loaded it", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 	const mediaFileId = await insertMovieMediaFile(client(), "/movie-session-counted.mkv");
 	stubCreatedSession();
@@ -375,9 +377,9 @@ test("playback session creation does not re-check the media file for a chapterle
 	const response = await app.handle(createSessionRequest(mediaFileId, "count-measured-key"));
 
 	expect(response.status).toBe(201);
-	// Creation read the file row: without skipExistsCheck the empty chapter
-	// fragment adds its media_files PK select back (2 -> 3 statements).
-	expect(statements()).toBe(2);
+	// Creation read the file row and hands its title id to the delay lookup:
+	// without that id the lookup adds its media_files PK select back (1 -> 2 statements).
+	expect(statements()).toBe(1);
 });
 
 test("playback session creation rejects a missing idempotency key", async () => {
@@ -400,9 +402,24 @@ test("playback session creation carries the effective subtitle delay", async () 
 	stubCreatedSession();
 
 	const response = await app.handle(createSessionRequest(mediaFileId, "delay-key-1"));
+	const body = (await response.json()) as { subtitleDelayMs: number };
 
 	expect(response.status).toBe(201);
-	expect(((await response.json()) as { subtitleDelayMs: number }).subtitleDelayMs).toBe(1_200);
+	expect(body.subtitleDelayMs).toBe(1_200);
+	// The title id threaded into the delay lookup is internal, never a response field.
+	expect(body).not.toHaveProperty("metadataId");
+});
+
+test("playback session creation inherits the series subtitle delay through the created session's title", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const mediaFileId = await insertMovieMediaFile(client(), "/movie-session-series-delay.mkv");
+	await subtitleDelayService.setSeries("movie-1", -1_500, "profile-1");
+	stubCreatedSession("movie-1");
+
+	const response = await app.handle(createSessionRequest(mediaFileId, "series-delay-key-1"));
+
+	expect(response.status).toBe(201);
+	expect(((await response.json()) as { subtitleDelayMs: number }).subtitleDelayMs).toBe(-1_500);
 });
 
 test("playback session creation hands the signed-in auth session id to the lifecycle as its caller", async () => {
@@ -625,12 +642,12 @@ test("switch accepts a 255-character idempotency key", async () => {
 });
 
 /** The stored session and creation context the read route rebuilds its core from. */
-function stubStoredSession(): void {
-	stubs.push(sessionOwnedBy("profile-1"));
+function stubStoredSession(mediaFileId = "media-file-1"): void {
+	stubs.push(sessionOwnedBy("profile-1", mediaFileId));
 	stubs.push(
 		stubMethod(streamingManager, "getSession", () => ({
 			id: "session-1",
-			mediaFileId: "media-file-1",
+			mediaFileId,
 			profileId: "profile-1",
 			decision: {
 				mode: "direct-stream",
@@ -843,6 +860,43 @@ test("the diagnostics include on a session read equals the standalone diagnostic
 	const body = (await response.json()) as { diagnostics: Record<string, unknown> };
 	expect(Object.keys(body).toSorted()).toEqual([...CORE_KEYS, "diagnostics"].toSorted());
 	expect(body.diagnostics).toEqual(await standalone.json());
+});
+
+test("the combined include reads the session's file once for both fragments", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const mediaFileId = await insertMovieMediaFile(client(), "/movie-combined-include.mkv");
+	// The diagnostics projection hydrates stream relations; a file without any reads as absent.
+	await client()
+		.insert(schema.mediaFileVideoStreams)
+		.values({ mediaFileId, index: 0, isDefault: true, codecName: "h264", width: 1920, height: 1080 });
+	stubStoredSession(mediaFileId);
+	// The diagnostics service resolves the session from the runtime directly.
+	stubs.push(stubMethod(streamingManager, "getSessionAccess", () => ({ mediaFileId, profileId: "profile-1" })));
+
+	// Warm the profile policy so the measured request counts only its own reads.
+	await (await requestPlaybackSession("")).text();
+	resetStatements();
+	const response = await requestPlaybackSession("?include=transcode,diagnostics");
+
+	expect(response.status).toBe(200);
+	// Four statements: the diagnostics projection (row + video + audio + library).
+	// Asked separately, transcode progress reads the same file twice more
+	// (duration row + its library), so the pair is six (4 -> 6 without the fix).
+	expect(statements()).toBe(4);
+
+	const body = (await response.json()) as { transcode: unknown; diagnostics: unknown };
+	const standaloneTranscode = await app.handle(
+		new Request("http://localhost/playback-sessions/session-1/transcode-progress", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+	const standaloneDiagnostics = await app.handle(
+		new Request("http://localhost/playback-sessions/session-1/diagnostics", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+	expect(JSON.stringify(body.transcode)).toBe(JSON.stringify(await standaloneTranscode.json()));
+	expect(JSON.stringify(body.diagnostics)).toBe(JSON.stringify(await standaloneDiagnostics.json()));
 });
 
 test("a session read refuses an unknown include", async () => {

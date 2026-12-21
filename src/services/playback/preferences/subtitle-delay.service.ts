@@ -90,10 +90,18 @@ export class SubtitleDelayService {
 		});
 	}
 
-	async getForFile(mediaFileId: string, profileId?: string): Promise<MediaSubtitleDelay> {
+	/**
+	 * The file's effective shift. `metadataId` is the title of a file row the
+	 * caller already loaded (playback start, the 1.6 view): passing it skips the
+	 * identity read this lookup would otherwise do for the series fallback.
+	 */
+	async getForFile(mediaFileId: string, profileId?: string, metadataId?: string): Promise<MediaSubtitleDelay> {
 		return await runSafely(this, "getForFile", async () => {
 			assertProfileId(profileId);
-			const [file, delays] = await Promise.all([this.findFile(mediaFileId), this.repository.getSubtitleDelays({ profileId })]);
+			const [file, delays] = await Promise.all([
+				metadataId === undefined ? this.findFile(mediaFileId) : Promise.resolve({ metadataId }),
+				this.repository.getSubtitleDelays({ profileId }),
+			]);
 
 			return { mediaFileId, subtitleDelayMs: resolveSubtitleDelay(delays, mediaFileId, file.metadataId) };
 		});

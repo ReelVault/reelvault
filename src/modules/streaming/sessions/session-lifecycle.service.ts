@@ -44,6 +44,13 @@ import { applyBeforeStreamInit } from "./stream-init.hooks";
 
 export type SessionWithSegmentModes = PlaybackSession & { segmentModes: SegmentModes; queue: SessionQueue; hdrStatus: HdrStatus };
 
+/**
+ * A created session plus the title id of its media file. Creation already read
+ * the file row, so callers that need the title (the subtitle-delay fallback)
+ * thread this id instead of reading the same identity again.
+ */
+export type CreatedPlaybackSession = SessionWithSegmentModes & { metadataId: string };
+
 /** A replacement session plus the fields the player needs to reload HLS at the same position. */
 export type SwitchedPlaybackSession = SessionWithSegmentModes & {
 	playlistUrl: string;
@@ -107,7 +114,7 @@ export class SessionLifecycleService {
 	readonly serviceName = "SessionLifecycleService";
 	readonly logger = createLogger("SessionLifecycleService");
 
-	private readonly playbackSessionIdempotency = new PlaybackSessionIdempotencyRegistry<SessionWithSegmentModes>();
+	private readonly playbackSessionIdempotency = new PlaybackSessionIdempotencyRegistry<CreatedPlaybackSession>();
 	private readonly switchIdempotency = new PlaybackSessionIdempotencyRegistry<SwitchedPlaybackSession>();
 	private readonly creationGuard = new SessionCreationGuard();
 	private readonly dependencies: ServiceDependencies;
@@ -121,7 +128,7 @@ export class SessionLifecycleService {
 		profileId: string | undefined,
 		idempotencyKey: string,
 		caller?: SessionCaller & { network?: NetworkQualityProfile | undefined },
-	): Promise<SessionWithSegmentModes> {
+	): Promise<CreatedPlaybackSession> {
 		if (!profileId)
 			throw new DomainError("unauthorized", "An active profile is required to create a streaming session", {
 				code: "auth.profile_required",
@@ -398,7 +405,7 @@ export class SessionLifecycleService {
 		capabilitiesQuery: PlaybackSessionInput,
 		profileId: string,
 		caller: SessionCaller | undefined,
-	): Promise<SessionWithSegmentModes> {
+	): Promise<CreatedPlaybackSession> {
 		return await runSafely(this, "createPlaybackSession", async () => {
 			const { runtime } = this.dependencies;
 			this.dependencies.assertEnvironment();
@@ -424,7 +431,9 @@ export class SessionLifecycleService {
 			const softwareTranscode = await this.authorizeAndReserveSoftware(sessionId, selected.file.id, decision, profileId, caller?.userId);
 
 			try {
-				return await this.createSessionEntity({ sessionId, profileId, caller, input, selected });
+				const session = await this.createSessionEntity({ sessionId, profileId, caller, input, selected });
+
+				return { ...session, metadataId: selected.file.metadataId };
 			} finally {
 				// Registration turns the reservation into an active session; on any
 				// earlier failure this drops the pending slot.

@@ -70,11 +70,11 @@ async function loadPlaybackOverview(
 		.catch(() => null);
 }
 
-/** The saved subtitle shift, read only when `subtitleDelayMs` was asked for. */
-async function loadSubtitleDelay(wanted: boolean, mediaFileId: string, profileId: string | undefined) {
+/** The saved subtitle shift, read only when `subtitleDelayMs` was asked for. The file row is already loaded, so its title id is threaded instead of re-read. */
+async function loadSubtitleDelay(wanted: boolean, mediaFileId: string, metadataId: string, profileId: string | undefined) {
 	if (!wanted) return null;
 
-	return await subtitleDelayService.getForFile(mediaFileId, profileId);
+	return await subtitleDelayService.getForFile(mediaFileId, profileId, metadataId);
 }
 
 /**
@@ -156,7 +156,7 @@ export async function getApi16PlaybackView(
 				episode,
 			),
 			profilePreferencesRepository.getEffective({ profileId }),
-			loadSubtitleDelay(wantsSection(include, "subtitleDelayMs"), mediaFileId, profileId),
+			loadSubtitleDelay(wantsSection(include, "subtitleDelayMs"), mediaFileId, mediaFile.metadataId, profileId),
 			legacyLibrary(mediaFile.library),
 		]);
 

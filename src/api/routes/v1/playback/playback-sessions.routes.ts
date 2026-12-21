@@ -12,6 +12,7 @@ import {
 	PLAYBACK_SESSION_INCLUDES,
 	PlaybackCommandResponseSchema,
 	PlaybackCommandSchema,
+	type PlaybackDiagnostics,
 	PlaybackSessionByIdResponseSchema,
 	SessionHdrStatusSchema,
 	SessionQueueResponseSchema,
@@ -21,6 +22,7 @@ import {
 	SubtitleDelayFieldSchema,
 	SwitchPlaybackSessionBodySchema,
 	SwitchPlaybackSessionResponseSchema,
+	type TranscodeProgressResponse,
 	TranscodeProgressResponseSchema,
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
@@ -92,17 +94,22 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 			await assertRouteMediaAccess({ user, profile }, body.mediaFileId);
 
 			const network = classifyNetwork(getStampedClientIp(request.headers));
-			// awaits: sequential — the session is created before its chapters and timing are read, so a replay sees current values
-			const session = await sessionLifecycleService.createPlaybackSession(body, profile?.id, headers["idempotency-key"], {
-				userId: user?.id,
-				network,
-				authSessionId: authSession?.id,
-				apiKeyId: apiKey?.id,
-			});
+			const { metadataId, ...session } = await sessionLifecycleService.createPlaybackSession(
+				body,
+				profile?.id,
+				headers["idempotency-key"],
+				{
+					userId: user?.id,
+					network,
+					authSessionId: authSession?.id,
+					apiKeyId: apiKey?.id,
+				},
+			);
 			const [chapters, delay] = await Promise.all([
 				// A fresh create read the file row (selectPlayback asserts it); an idempotent replay returns the cached session, so an empty chapter list must not re-check it either way.
 				mediaService.listChapters(body.mediaFileId, { skipExistsCheck: true }),
-				subtitleDelayService.getForFile(body.mediaFileId, requireProfileId(profile)),
+				// The same create resolved the file's title; pass it instead of reading the identity again.
+				subtitleDelayService.getForFile(body.mediaFileId, requireProfileId(profile), metadataId),
 			]);
 
 			return status(201, { ...session, subtitleDelayMs: delay.subtitleDelayMs, ...(chapters.length > 0 ? { chapters } : {}) });
@@ -288,10 +295,17 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 				throw new DomainError("not_found", `Playback session not found: ${params.sessionId}`, { code: "stream.session_not_found" });
 			}
 
-			const [transcode, diagnostics] = await Promise.all([
-				included.has("transcode") ? diagnosticsService.getTranscodeProgress(params.sessionId) : Promise.resolve(),
-				included.has("diagnostics") ? diagnosticsService.getDiagnostics(params.sessionId) : Promise.resolve(),
-			]);
+			const wantsTranscode = included.has("transcode");
+			const wantsDiagnostics = included.has("diagnostics");
+			let transcode: TranscodeProgressResponse | undefined;
+			let diagnostics: PlaybackDiagnostics | undefined;
+			if (wantsTranscode && wantsDiagnostics) {
+				({ transcode, diagnostics } = await diagnosticsService.getDiagnosticsWithTranscode(params.sessionId));
+			} else if (wantsTranscode) {
+				transcode = await diagnosticsService.getTranscodeProgress(params.sessionId);
+			} else if (wantsDiagnostics) {
+				diagnostics = await diagnosticsService.getDiagnostics(params.sessionId);
+			}
 
 			return {
 				...core,

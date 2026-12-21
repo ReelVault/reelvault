@@ -2,8 +2,11 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { mediaChaptersRepository } from "@/repositories/media/media-chapters.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { toResourceActionContext } from "@/services/auth/permissions/resource-actions.service";
+import { subtitleDelayService } from "@/services/playback/preferences/subtitle-delay.service";
 import { insertMovieMediaFile, insertSeriesEpisode } from "../../../tests/helpers/media.fixture";
+import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import {
 	insertMediaFiles,
 	insertMediaMarkers,
@@ -379,5 +382,22 @@ describe("playback view stream flags", () => {
 
 		expect(view.mediaFile.audioStreams[0]).toMatchObject({ isCommentary: false, isVisualImpaired: true });
 		expect(view.subtitles?.[0]).toMatchObject({ machineTranslated: true, foreignPartsOnly: false, fps: 24 });
+	});
+
+	test("resolves the subtitle delay from the loaded file row without an identity re-read", async () => {
+		const mediaFileId = await insertMovieMediaFile(db.client(), "/movie-delay-loaded.mkv");
+		await subtitleDelayService.setSeries("movie-1", -2_500, "profile-1");
+		const identityRead = stubMethod(mediaRepository, "findIdentity", () => {
+			throw new Error("the loaded title id must be threaded, not re-read");
+		});
+
+		try {
+			const view = await getApi16PlaybackView(mediaFileId, "profile-1", undefined, new Set(["subtitleDelayMs"]));
+
+			expect(view.subtitleDelayMs).toBe(-2_500);
+			expect(identityRead.calls).toHaveLength(0);
+		} finally {
+			identityRead.restore();
+		}
 	});
 });

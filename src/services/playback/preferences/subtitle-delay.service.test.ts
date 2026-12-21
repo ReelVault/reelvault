@@ -6,7 +6,7 @@ import { insertEpisodes, insertProfiles, insertSeasons, insertUsers } from "../.
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { SubtitleDelayService } from "./subtitle-delay.service";
 
-useTestDatabase();
+const db = useTestDatabase({ queryStats: true });
 
 const service = new SubtitleDelayService(profilePreferencesRepository);
 
@@ -52,6 +52,17 @@ describe("subtitle delay precedence", () => {
 		expect(await service.getForFile("file-1", "p-1")).toEqual({ mediaFileId: "file-1", subtitleDelayMs: -1_500 });
 		expect(await service.getForFile("file-2", "p-1")).toEqual({ mediaFileId: "file-2", subtitleDelayMs: -1_500 });
 		expect(await service.getForFile("file-3", "p-1")).toEqual({ mediaFileId: "file-3", subtitleDelayMs: 0 });
+	});
+
+	test("a caller-supplied title id resolves the series fallback without re-reading the file identity", async () => {
+		await service.setSeries("series-1", -1_500, "p-1");
+		profilePreferencesRepository.invalidateAll();
+		db.resetStatements();
+
+		// One read: the profile's delay overrides. The identity read the lookup
+		// would do on its own is skipped because the caller already knows the title.
+		expect(await service.getForFile("file-1", "p-1", "series-1")).toEqual({ mediaFileId: "file-1", subtitleDelayMs: -1_500 });
+		expect(db.statements()).toBe(1);
 	});
 
 	test("resetting a file returns it to the series fallback", async () => {

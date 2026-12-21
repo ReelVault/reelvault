@@ -7,7 +7,7 @@ import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { DiagnosticsService, type ServiceDependencies } from "./diagnostics.service";
 
-const db = useTestDatabase();
+const db = useTestDatabase({ queryStats: true });
 
 /** One movie file with a video and two audio streams, as the library stores them after a probe. */
 async function seedMediaFile(duration: number | null): Promise<string> {
@@ -57,6 +57,7 @@ async function createService(
 	} = {},
 ) {
 	const mediaFileId = await seedMediaFile(options.duration === undefined ? 600 : options.duration);
+	let bufferReads = 0;
 	const buffer: HlsBufferAnalysis | null =
 		options.buffer === null
 			? null
@@ -77,7 +78,11 @@ async function createService(
 		requireSession: () => ({ mediaFileId, profileId: "profile-1" }),
 		findForStreamingDiagnostics: (fileId) => mediaRepository.findForStreamingDiagnostics(fileId),
 		findForStreamingDuration: (fileId) => mediaRepository.findForStreamingDuration(fileId),
-		getBuffer: async () => buffer,
+		getBuffer: () => {
+			bufferReads++;
+
+			return Promise.resolve(buffer);
+		},
 		getSessionDiagnostics: () =>
 			options.sessionDiagnostics === undefined
 				? {
@@ -111,7 +116,7 @@ async function createService(
 		segmentDurationSeconds: 4,
 	};
 
-	return { service: new DiagnosticsService(dependencies), mediaFileId };
+	return { service: new DiagnosticsService(dependencies), mediaFileId, bufferReads: () => bufferReads };
 }
 
 describe("diagnostics service", () => {
@@ -212,5 +217,31 @@ describe("diagnostics service", () => {
 
 		expect(progress.remainingSeconds).toBeNull();
 		expect(progress.progressPercent).toBeNull();
+	});
+});
+
+describe("diagnostics with transcode", () => {
+	test("the transcode and diagnostics fragments come from one file read and one playlist analysis", async () => {
+		const { service, mediaFileId, bufferReads } = await createService({ bufferComplete: false });
+
+		db.resetStatements();
+		const both = await service.getDiagnosticsWithTranscode("s1");
+
+		// The diagnostics projection is four statements (row + video + audio +
+		// library); the transcode fragment adds none, where the standalone pair
+		// reads the same file a fifth time. The playlist is analyzed once.
+		expect(db.statements()).toBe(4);
+		expect(bufferReads()).toBe(1);
+		expect(both.diagnostics.mediaFileId).toBe(mediaFileId);
+		expect(both.diagnostics.buffer).toMatchObject({ state: "transcoding", active: true, bufferedSeconds: 42.45, segments: 3 });
+		expect(both.transcode).toMatchObject({
+			sessionId: "s1",
+			mediaFileId,
+			state: "transcoding",
+			active: true,
+			segments: 3,
+			duration: 600,
+			remainingSeconds: 479.56,
+		});
 	});
 });

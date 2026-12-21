@@ -167,6 +167,12 @@ function bufferDiagnostics(
 	};
 }
 
+/** The two `GET /playback-sessions/:id` fragments, built from one file read and one playlist analysis. */
+export interface DiagnosticsWithTranscode {
+	diagnostics: DiagnosticsWithColorRange;
+	transcode: TranscodeProgressResponse;
+}
+
 export class DiagnosticsService {
 	readonly serviceName = "DiagnosticsService";
 	readonly logger = createLogger("DiagnosticsService");
@@ -178,17 +184,69 @@ export class DiagnosticsService {
 	}
 
 	async getDiagnostics(sessionId: string): Promise<DiagnosticsWithColorRange> {
-		const { requireSession, findForStreamingDiagnostics, getBuffer, getSessionDiagnostics, isSessionActive, segmentDurationSeconds } =
-			this.dependencies;
+		const { getSessionDiagnostics, isSessionActive, segmentDurationSeconds } = this.dependencies;
+		const { file, bufferAnalysis } = await this.loadDiagnosticsSource(sessionId);
+
+		return this.diagnosticsFrom(file, bufferAnalysis, getSessionDiagnostics(sessionId), isSessionActive(sessionId), segmentDurationSeconds);
+	}
+
+	async getTranscodeProgress(sessionId: string): Promise<TranscodeProgressResponse> {
+		const { requireSession, findForStreamingDuration, getBuffer, isSessionActive, segmentDurationSeconds } = this.dependencies;
+		const access = requireSession(sessionId);
+		const [file, buffer] = await Promise.all([findForStreamingDuration(access.mediaFileId), getBuffer(sessionId)]);
+
+		return this.transcodeFrom({
+			sessionId,
+			mediaFileId: access.mediaFileId,
+			buffer,
+			active: isSessionActive(sessionId),
+			duration: file?.duration ?? null,
+			segmentDurationSeconds,
+		});
+	}
+
+	/**
+	 * Both fragments of `GET /playback-sessions/:id?include=transcode,diagnostics`
+	 * from one file read and one playlist analysis: the diagnostics projection
+	 * already carries the duration the transcode progress reports, and both
+	 * fragments describe the same buffer.
+	 */
+	async getDiagnosticsWithTranscode(sessionId: string): Promise<DiagnosticsWithTranscode> {
+		const { getSessionDiagnostics, isSessionActive, segmentDurationSeconds } = this.dependencies;
+		const { access, file, bufferAnalysis } = await this.loadDiagnosticsSource(sessionId);
+		const active = isSessionActive(sessionId);
+
+		return {
+			diagnostics: this.diagnosticsFrom(file, bufferAnalysis, getSessionDiagnostics(sessionId), active, segmentDurationSeconds),
+			transcode: this.transcodeFrom({
+				sessionId,
+				mediaFileId: access.mediaFileId,
+				buffer: bufferAnalysis,
+				active,
+				duration: file.duration ?? null,
+				segmentDurationSeconds,
+			}),
+		};
+	}
+
+	/** The live session, its file row and the current playlist analysis, read once for one or both fragments. */
+	private async loadDiagnosticsSource(sessionId: string) {
+		const { requireSession, findForStreamingDiagnostics, getBuffer } = this.dependencies;
 		const access = requireSession(sessionId);
 		const [file, bufferAnalysis] = await Promise.all([findForStreamingDiagnostics(access.mediaFileId), getBuffer(sessionId)]);
 		assertFound(file, "MediaFile", access.mediaFileId);
 
-		const sessionDiag = getSessionDiagnostics(sessionId);
-		let bufferProgress: ReturnType<typeof toBufferProgress> | null = null;
-		if (bufferAnalysis) {
-			bufferProgress = toBufferProgress(bufferAnalysis, isSessionActive(sessionId), file.duration ?? null);
-		}
+		return { access, file, bufferAnalysis };
+	}
+
+	private diagnosticsFrom(
+		file: DiagnosticsMediaFile,
+		bufferAnalysis: HlsBufferAnalysis | null,
+		sessionDiag: SessionDiagnostics,
+		active: boolean,
+		segmentDurationSeconds: number,
+	): DiagnosticsWithColorRange {
+		const bufferProgress = bufferAnalysis ? toBufferProgress(bufferAnalysis, active, file.duration ?? null) : null;
 
 		return {
 			mediaFileId: file.id,
@@ -198,23 +256,25 @@ export class DiagnosticsService {
 		};
 	}
 
-	async getTranscodeProgress(sessionId: string): Promise<TranscodeProgressResponse> {
-		const { requireSession, findForStreamingDuration, getBuffer, isSessionActive, segmentDurationSeconds } = this.dependencies;
-		const access = requireSession(sessionId);
-		const [file, buffer] = await Promise.all([findForStreamingDuration(access.mediaFileId), getBuffer(sessionId)]);
+	private transcodeFrom({
+		sessionId,
+		mediaFileId,
+		buffer,
+		active,
+		duration,
+		segmentDurationSeconds,
+	}: {
+		sessionId: string;
+		mediaFileId: string;
+		buffer: HlsBufferAnalysis | null;
+		active: boolean;
+		duration: number | null;
+		segmentDurationSeconds: number;
+	}): TranscodeProgressResponse {
 		// No playlist means no progress (the same zeros as analyzing a missing playlist).
 		const analysis: HlsBufferAnalysis = buffer ?? { complete: false, segments: [], ranges: [], bufferedSeconds: 0, bufferedUntil: 0 };
-		const active = isSessionActive(sessionId);
-		const duration = file?.duration ?? null;
 
-		return buildTranscodeProgressResponse({
-			sessionId,
-			mediaFileId: access.mediaFileId,
-			analysis,
-			active,
-			duration,
-			segmentDurationSeconds,
-		});
+		return buildTranscodeProgressResponse({ sessionId, mediaFileId, analysis, active, duration, segmentDurationSeconds });
 	}
 }
 
