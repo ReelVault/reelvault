@@ -117,6 +117,10 @@ describe("buildHwaccelInputArgs", () => {
 		expect(buildHwaccelInputArgs(sdrDecision, hw("videotoolbox"), toneMap("none"))).toEqual(["-hwaccel", "videotoolbox", "-allow_sw", "1"]);
 	});
 
+	test("decodes AMF sessions through d3d11va into system memory", () => {
+		expect(buildHwaccelInputArgs(sdrDecision, hw("amf"), toneMap("tonemapx"))).toEqual(["-hwaccel", "d3d11va"]);
+	});
+
 	test("adds no decode flags for the software encoder", () => {
 		expect(buildHwaccelInputArgs(sdrDecision, hw("none"), toneMap("tonemapx"))).toEqual([]);
 	});

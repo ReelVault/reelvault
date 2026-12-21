@@ -10,6 +10,7 @@ import { systemResourcesService } from "@/config/system-resources.service";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { CORE_ARTIFACTS_OWNER } from "@/integrations/drizzle-orm/constants/media-artifacts.constants";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import type { DetectedHwaccel } from "@/integrations/ffmpeg/capabilities/hwaccel.utils";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import { mediaArtifactsRepository } from "@/repositories/artifacts/media-artifacts.repository";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
@@ -1143,5 +1144,74 @@ describe("trickplay storage budget warnings", () => {
 
 		expect(warnings).toHaveLength(2);
 		expect(warnings).toMatchObject([{ skipped: 2 }, { skipped: 1 }]);
+	});
+});
+
+const VAAPI_HWACCEL: DetectedHwaccel = {
+	type: "vaapi",
+	device: "/dev/dri/renderD128",
+	h264Encoder: "h264_vaapi",
+	hevcEncoder: "hevc_vaapi",
+};
+
+/** A service pinned to a VAAPI host, so the decode-path assertions do not depend on the test machine. */
+function vaapiTrickplayService(): TrickplayService {
+	return new TrickplayService(undefined, () => VAAPI_HWACCEL);
+}
+
+async function seedVideoStream(mediaFileId: string, stream: { codecName: string; width: number; pixelFormat: string }): Promise<void> {
+	await db
+		.client()
+		.insert(schema.mediaFileVideoStreams)
+		.values({ mediaFileId, index: 0, height: 1080, isDefault: true, ...stream });
+}
+
+/** Commands that seek frames: the hardware-decode gate only applies to these. */
+function frameBatchCommands(): string[][] {
+	return ffmpegCommands.filter((command) => command.includes("-map"));
+}
+
+describe("trickplayService hardware decode", () => {
+	test("decodes a 1080p 10-bit HEVC source with the host accelerator", async () => {
+		const mediaFileId = await seedMediaFile("movie", DURATION_SECONDS);
+		await seedVideoStream(mediaFileId, { codecName: "hevc", width: 1920, pixelFormat: "yuv420p10le" });
+
+		await vaapiTrickplayService().generateForMediaFile(mediaFileId);
+
+		const [firstBatch] = frameBatchCommands();
+		expect(firstBatch).toContain("-hwaccel");
+		expect(firstBatch?.[firstBatch.indexOf("-hwaccel") + 1]).toBe("vaapi");
+	});
+
+	test("keeps an H.264 source in software on a hardware host", async () => {
+		const mediaFileId = await seedMediaFile("movie", DURATION_SECONDS);
+		await seedVideoStream(mediaFileId, { codecName: "h264", width: 1920, pixelFormat: "yuv420p" });
+
+		await vaapiTrickplayService().generateForMediaFile(mediaFileId);
+
+		// 60 frames in batches of five: 12 frame commands, none of them hardware.
+		expect(frameBatchCommands()).toHaveLength(12);
+		expect(frameBatchCommands().every((command) => !command.includes("-hwaccel"))).toBe(true);
+	});
+
+	test("retries a failed hardware batch with software decode", async () => {
+		const mediaFileId = await seedMediaFile("movie", 60);
+		await seedVideoStream(mediaFileId, { codecName: "hevc", width: 1920, pixelFormat: "yuv420p10le" });
+		activeStubs.push(
+			stubMethod(ffMpegService, "runToCompletion", async (args: string[]) => {
+				ffmpegCommands.push(args);
+				if (args.includes("-hwaccel")) return { exitCode: 1, stderr: "hardware decode failed" };
+				for (const path of webpOutputs(args)) await Bun.write(path, new Uint8Array(SPRITE_BYTES));
+
+				return { exitCode: 0, stderr: "" };
+			}),
+		);
+
+		const result = await vaapiTrickplayService().generateForMediaFile(mediaFileId);
+
+		expect(result).toEqual({ mediaFileId, frames: 6, sprites: 1 });
+		// Two batches (five frames and one), each attempted with hardware once and retried in software.
+		expect(frameBatchCommands().filter((command) => command.includes("-hwaccel"))).toHaveLength(2);
+		expect(frameBatchCommands().filter((command) => !command.includes("-hwaccel"))).toHaveLength(2);
 	});
 });

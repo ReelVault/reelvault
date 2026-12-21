@@ -495,6 +495,7 @@
 
 ### Performance
 
+- **Trickplay decodes on the GPU for 10-bit HEVC** - 1080p sprite batches drop from 861 to 531 ms and 4K from 3.7 to 1.9 s; H.264 stays in software because the measured difference flips sign per source.
 - **Artwork manifest updates read and write the file once** - a warm write drops from 93 to 48 µs and an unchanged manifest is no longer rewritten.
 - **Continue-watching pin sweeps batch their statements** - pruning 10 pins takes 2 statements instead of 21 (498 -> 62 µs).
 - **Unused sidecar directories are removed concurrently** - 8 folders take 20.5 ms instead of 81.3 ms.

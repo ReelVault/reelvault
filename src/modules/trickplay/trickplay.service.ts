@@ -8,6 +8,8 @@ import { MINUTE } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { CORE_ARTIFACTS_OWNER } from "@/integrations/drizzle-orm/constants/media-artifacts.constants";
 import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
+import { getEffectiveHwaccel } from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";
+import type { DetectedHwaccel } from "@/integrations/ffmpeg/capabilities/hwaccel.utils";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import {
 	buildBatchedFrameExtractionCommand,
@@ -16,8 +18,10 @@ import {
 	FRAME_BATCH_SIZE,
 } from "@/integrations/ffmpeg/output/ffmpeg.frame-extract";
 import { isStorageBudgetError, resolveCoreArtifactsBudgetBytes } from "@/modules/artifacts/artifacts-budget.utils";
+import { selectDefaultOrFirstStream } from "@/modules/streaming/utils/stream-selection.utils";
 import { listCoreTrickplayArtifacts, TRICKPLAY_ARTIFACT_KIND } from "@/modules/trickplay/trickplay-artifacts.utils";
 import { StorageBudgetTracker } from "@/modules/trickplay/trickplay-budget.tracker";
+import { resolveTrickplayHwDecodeArgs } from "@/modules/trickplay/trickplay-decode.utils";
 import { resolveTrickplayLayout, type TrickplayLayout, writeFillerFrames } from "@/modules/trickplay/trickplay-layout.utils";
 import { scaleTrickplayConcurrency } from "@/modules/trickplay/trickplay-limits.utils";
 import {
@@ -47,8 +51,14 @@ import { createLogger } from "@/utils/logging/logger.utils";
 import { clamp } from "@/utils/math/math.utils";
 
 const CONTENT_TYPE_WEBP = "image/webp";
-/** The media file fields the preview generator reads: identity, location and duration. */
-const SOURCE_FIELDS = parseFields({ fields: "id,filePath,duration,size,sourceMtimeMs,libraryId" });
+/**
+ * The media file fields the preview generator reads: identity, location, duration
+ * and the default video stream's class (the hardware-decode gate).
+ */
+const SOURCE_FIELDS = parseFields({
+	fields:
+		"id,filePath,duration,size,sourceMtimeMs,libraryId,videoStreams.index,videoStreams.isDefault,videoStreams.codecName,videoStreams.width,videoStreams.pixelFormat",
+});
 const CONTENT_TYPE_VTT = "text/vtt";
 
 const TRICKPLAY_FRAME_ATTEMPTS = 2;
@@ -87,6 +97,8 @@ interface TrickplayJob {
 	durationSeconds: number;
 	effectiveInterval: number;
 	peakChildRssBytes: number;
+	/** Decode flags for this job's frame seeks: the gated hardware path, or none for software. */
+	hwDecodeArgs: string[];
 	placeholder?: Promise<Uint8Array> | undefined;
 	/** The old previews this run replaces; the budget may count their bytes as reclaimed. */
 	previousArtifactIds: string[];
@@ -125,13 +137,16 @@ export class TrickplayService {
 	readonly logger = createLogger("TrickplayService");
 
 	private readonly budget: StorageBudgetTracker;
+	/** The host accelerator, read per job; a seam so tests can pin the decode path of a class. */
+	private readonly getHwaccel: () => DetectedHwaccel;
 
-	constructor(budget?: StorageBudgetTracker) {
+	constructor(budget?: StorageBudgetTracker, getHwaccel: () => DetectedHwaccel = getEffectiveHwaccel) {
 		this.budget =
 			budget ??
 			new StorageBudgetTracker((skipped, details) =>
 				this.logger.warn("Trickplay generation skipped: artifact storage budget exhausted", { skipped, ...details }),
 			);
+		this.getHwaccel = getHwaccel;
 	}
 
 	recordStorageBudgetSkip(details: Record<string, number> = {}): void {
@@ -225,6 +240,9 @@ export class TrickplayService {
 			throw new DomainError("internal", "Trickplay temp directory could not be created", { code: "trickplay_temp_dir_failed" });
 		}
 
+		const sourceVideo = selectDefaultOrFirstStream(source.videoStreams);
+		const hwDecodeArgs = resolveTrickplayHwDecodeArgs(sourceVideo, this.getHwaccel());
+
 		const job: TrickplayJob = {
 			mediaFileId,
 			filePath,
@@ -238,6 +256,7 @@ export class TrickplayService {
 			durationSeconds,
 			effectiveInterval,
 			peakChildRssBytes: 0,
+			hwDecodeArgs,
 			previousArtifactIds,
 			previousArtifactBytes,
 			writtenArtifacts: [],
@@ -543,13 +562,14 @@ export class TrickplayService {
 	}
 
 	/** The batched command for one set of frame seeks: one process, one output per seek. */
-	private buildFrameBatchCommand(job: TrickplayJob, batch: readonly TrickplayFrame[]): string[] {
+	private buildFrameBatchCommand(job: TrickplayJob, batch: readonly TrickplayFrame[], hwDecodeArgs: string[]): string[] {
 		return buildBatchedFrameExtractionCommand({
 			inputPath: job.filePath,
 			frames: batch.map(({ timeMs, framePath }) => ({ timeMs, outputPath: framePath })),
 			width: job.layout.tileWidth,
 			height: job.layout.tileHeight,
 			format: "webp",
+			hwDecodeArgs,
 		});
 	}
 
@@ -557,7 +577,7 @@ export class TrickplayService {
 	private async extractFrameBatch(job: TrickplayJob, batch: readonly TrickplayFrame[], signal: AbortSignal): Promise<boolean[]> {
 		const extracted: boolean[] = batch.map(() => false);
 		try {
-			const command = this.buildFrameBatchCommand(job, batch);
+			const command = this.buildFrameBatchCommand(job, batch, job.hwDecodeArgs);
 			const timeoutMs = systemResourcesService.scaledTimeoutMs(serverConfig.trickplay.frameTimeoutMs * batch.length);
 			await this.runFfmpeg(job, command, timeoutMs, signal);
 			// One failing output makes ffmpeg exit non-zero while its siblings are
@@ -587,8 +607,21 @@ export class TrickplayService {
 			extracted[index] === true ? [] : [{ ...frame, index, reason: "frame_error" }],
 		);
 
+		// A failed hardware attempt retries in software: the accelerator may refuse
+		// a source or profile the CPU decoder still reads (the plugin sprite path's
+		// pattern). Every later retry stays software.
+		let retryDecodeArgs: string[] = job.hwDecodeArgs;
+		if (retryDecodeArgs.length > 0 && pending.length > 0) {
+			this.logger.warn("Hardware decode failed for trickplay frames — retrying with software decode", {
+				mediaFileId: job.mediaFileId,
+				frames: pending.length,
+			});
+			retryDecodeArgs = [];
+		}
+
 		for (let attempt = 2; attempt <= TRICKPLAY_FRAME_ATTEMPTS && pending.length > 0; attempt++) {
-			for (const retryChunk of chunk(pending, FRAME_BATCH_SIZE)) await this.retryFrameChunk(job, retryChunk, extracted, signal);
+			for (const retryChunk of chunk(pending, FRAME_BATCH_SIZE))
+				await this.retryFrameChunk(job, retryChunk, extracted, signal, retryDecodeArgs);
 			pending = pending.filter(({ index }) => extracted[index] !== true);
 		}
 
@@ -601,11 +634,17 @@ export class TrickplayService {
 	}
 
 	/** One batched retry spawn over a chunk of still-failed frames; successes land in `extracted`, failures keep their reason. */
-	private async retryFrameChunk(job: TrickplayJob, retryChunk: readonly RetryFrame[], extracted: boolean[], signal: AbortSignal) {
+	private async retryFrameChunk(
+		job: TrickplayJob,
+		retryChunk: readonly RetryFrame[],
+		extracted: boolean[],
+		signal: AbortSignal,
+		hwDecodeArgs: string[],
+	) {
 		throwIfAborted(signal);
 		try {
 			const timeoutMs = systemResourcesService.scaledTimeoutMs(serverConfig.trickplay.frameTimeoutMs * retryChunk.length);
-			const result = await this.runFfmpeg(job, this.buildFrameBatchCommand(job, retryChunk), timeoutMs, signal);
+			const result = await this.runFfmpeg(job, this.buildFrameBatchCommand(job, retryChunk, hwDecodeArgs), timeoutMs, signal);
 			for (const frame of retryChunk) {
 				// One failing output makes the whole process exit non-zero while its siblings
 				// are still written, so multi-frame chunks judge each output by its file. A

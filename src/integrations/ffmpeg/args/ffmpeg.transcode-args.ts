@@ -127,6 +127,9 @@ const ZERO_COPY_OUTPUT_FORMAT: Partial<Record<DetectedHwaccel["type"], string>> 
  * GPU memory (zero-copy path). Without it FFmpeg copies every frame to system
  * RAM on decode and back to GPU on encode — negating the hardware advantage.
  *
+ * AMF has no zero-copy output format in this path: it still decodes through
+ * d3d11va, with the frames downloaded to system RAM for the software filters.
+ *
  * VideoToolbox needs `-allow_sw 1` so FFmpeg can fall back to a software
  * decoder when the hardware VTB session limit is reached, instead of erroring.
  *
@@ -146,7 +149,9 @@ export function buildHwaccelInputArgs(
 	if (effectiveHw.type === "videotoolbox") return [...hardwareDecodeArgs(effectiveHw), "-allow_sw", "1"];
 
 	const zeroCopyFormat = ZERO_COPY_OUTPUT_FORMAT[effectiveHw.type];
-	if (zeroCopyFormat === undefined) return [];
+	// Families without a zero-copy format (AMF, software) keep the RAM-download
+	// decode instead of dropping hardware decode entirely.
+	if (zeroCopyFormat === undefined) return hardwareDecodeArgs(effectiveHw);
 
 	// Drop the zero-copy output format when a software tone-map filter will run.
 	// NVENC always drops it: its encoder args force `-pix_fmt yuv420p`, which inserts
