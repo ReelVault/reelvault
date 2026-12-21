@@ -1,6 +1,7 @@
 import type { FieldsQuery, SelectFields, UpdateMediaFile } from "@reelvault/sdk/common";
-import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
+
 import type { LocalMediaFileWithRelation } from "@/repositories/media/media-files.utils";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { auditBeforeFields, recordAuditSafe, recordUpdateAudit } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { invalidateCatalogLists, runBulkItems } from "@/services/catalog/catalog.utils";
@@ -49,8 +50,8 @@ export async function refresh(mediaFileId: string, context?: AdminAuditContext) 
 			type: "media-file-refresh",
 			reference: { type: "media-file", id: mediaFileId },
 			label: "media file refresh",
-			enqueue: async (operationId) => {
-				const queued = await mediaFileRefreshService.queue(mediaFileId, { operationId }, mediaFile.metadataId);
+			enqueue: async (operationId, intakeOptions) => {
+				const queued = await mediaFileRefreshService.queue(mediaFileId, { operationId }, mediaFile.metadataId, intakeOptions);
 
 				return { operationId: queued.technicalTask.operationId };
 			},
@@ -87,7 +88,7 @@ export async function refreshAll(context?: AdminAuditContext) {
 			type: "media-files-refresh",
 			reference: { type: "media-files", id: "all" },
 			label: "all media files refresh",
-			enqueue: (operationId) => enqueueAllMediaFilesRefresh({ operationId }),
+			enqueue: (operationId, intakeOptions) => enqueueAllMediaFilesRefresh({ operationId }, intakeOptions),
 			onDeduped: () => mediaFilesLog.logger.info("Media refresh-all is already running — the request was folded into the active sweep"),
 		});
 

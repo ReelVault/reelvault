@@ -5,11 +5,15 @@ import type { MetadataResolutionFilter } from "@reelvault/sdk/common";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { buildWhereConditions } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 
+import { explainQueryPlan } from "../../../tests/helpers/query-plan.helper";
 import {
+	insertGenres,
 	insertLibraries,
 	insertMediaFiles,
 	insertMetadata,
+	insertMetadataCast,
 	insertMovies,
+	insertPeople,
 	insertPlaybackProgress,
 	insertProfiles,
 	insertUsers,
@@ -489,5 +493,71 @@ describe("title search filter", () => {
 
 		expect(plan).toContain("metadata_title_trigram");
 		expect(plan).not.toMatch(METADATA_SCAN_PLAN);
+	});
+});
+
+/**
+ * The relation-filter shape is a measured decision, not a semantic one: both
+ * shapes return the same rows. These plans pin which shape each filter keeps,
+ * so flipping one back without new numbers fails the build.
+ */
+describe("relation filter shape", () => {
+	function planFor(filter: MetadataRepositoryFilters): string {
+		const query = db
+			.client()
+			.select({ id: schema.metadata.id })
+			.from(schema.metadata)
+			.where(buildWhereConditions(filter, metadataQueryMap.filters))
+			.orderBy(schema.metadata.titleKey, schema.metadata.id)
+			.limit(24)
+			.toSQL();
+
+		return explainQueryPlan(db.sqlite(), query.sql, query.params);
+	}
+
+	async function seedRelationRows(): Promise<void> {
+		await seedCatalog();
+		const client = db.client();
+		await insertGenres(client, { id: "g-1", stableKey: "drama", name: "Drama" });
+		await client.insert(schema.metadataGenres).values([
+			{ metadataId: "m-other", genreId: "g-1" },
+			{ metadataId: "m-480", genreId: "g-1" },
+		]);
+		await insertPeople(client, { id: "p-1", stableKey: "p-1", name: "Person One" });
+		await insertMetadataCast(client, { metadataId: "m-other", personId: "p-1", role: "actor" });
+	}
+
+	test("a genre filter probes the junction per row instead of materializing it", async () => {
+		await seedRelationRows();
+
+		const plan = planFor({ genreIds: "g-1" });
+		expect(plan).toContain("metadata_genres EXISTS");
+		expect(plan).not.toContain("LIST SUBQUERY");
+	});
+
+	test("a library filter probes media files per row instead of materializing them", async () => {
+		await seedRelationRows();
+
+		const plan = planFor({ libraryIds: "lib-1" });
+		expect(plan).toContain("media_files EXISTS");
+		expect(plan).not.toContain("LIST SUBQUERY");
+	});
+
+	test("a cast filter keeps the materialized list", async () => {
+		await seedRelationRows();
+
+		expect(planFor({ castIds: "p-1" })).toContain("LIST SUBQUERY");
+	});
+
+	test("a watched filter keeps the materialized list", async () => {
+		await seedWatchedCatalog();
+
+		expect(planFor({ watchedStatus: { profileId: "p1", status: "watched" } })).toContain("LIST SUBQUERY");
+	});
+
+	test("an unwatched filter keeps the materialized NOT IN list", async () => {
+		await seedWatchedCatalog();
+
+		expect(planFor({ watchedStatus: { profileId: "p1", status: "unwatched" } })).toContain("LIST SUBQUERY");
 	});
 });

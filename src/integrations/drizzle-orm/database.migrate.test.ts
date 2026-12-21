@@ -88,4 +88,33 @@ describe("DatabaseFactory.migrate", () => {
 			scanTimeoutMinutes: 30,
 		});
 	});
+
+	test("upgrades a legacy v0 migrations journal instead of failing the boot pre-checks", () => {
+		const factory = migratedFactory("legacy-journal");
+		// The pre-v1 drizzle journal a 2023 database carries: no `name`/`applied_at`.
+		const rows = factory.sqlite.query("SELECT id, hash, created_at FROM __drizzle_migrations ORDER BY id").all() as Array<{
+			id: number;
+			hash: string;
+			created_at: number;
+		}>;
+		factory.sqlite.run("DROP TABLE __drizzle_migrations");
+		factory.sqlite.run("CREATE TABLE __drizzle_migrations (id INTEGER PRIMARY KEY, hash text NOT NULL, created_at numeric)");
+		for (const row of rows) {
+			factory.sqlite.run("INSERT INTO __drizzle_migrations (id, hash, created_at) VALUES (?, ?, ?)", [row.id, row.hash, row.created_at]);
+		}
+
+		// The boot pre-checks read a legacy journal as "no tags" instead of throwing.
+		expect(factory.getAppliedMigrationTags()).toEqual([]);
+		factory.assertSchemaCompatible(migrationsFolder);
+
+		// The migrator upgrades the journal in place and applies no migration twice.
+		const reapplied = factory.migrate(migrationsFolder);
+
+		expect(reapplied.applied).toBe(rows.length);
+		const columns = (
+			factory.sqlite.query("SELECT name FROM pragma_table_info('__drizzle_migrations')").all() as Array<{ name: string }>
+		).map((column) => column.name);
+		expect(columns).toEqual(["id", "hash", "created_at", "name", "applied_at"]);
+		expect(factory.getAppliedMigrationTags()).toEqual(Object.keys(FIXTURE_MIGRATIONS).toSorted());
+	});
 });
