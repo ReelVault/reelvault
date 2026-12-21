@@ -159,6 +159,7 @@
 
 ### Fixes
 
+- **A failed plugin can be updated, configured or retried again** - the admin actions no longer refuse every lifecycle action for a plugin whose load failed; its record is status-only and the next load replaces it, so the update that fixes a broken plugin is no longer blocked (only a plugin that is no longer loaded stays incompatible).
 - **Changing the ffmpeg hardware device applies immediately** - the detected DRM device was memoized for the process lifetime, so a refreshed capability probe and the admin view kept the boot-time device until restart; it is now read live on each call (the memo was removed, not re-keyed).
 - **A rolled-back metadata write no longer logs a provider link it never stored** - the link record is emitted after the write transaction commits, so a failed write leaves no misleading log line.
 - **Queued sidecar rewrites finish before shutdown** - the metadata sidecar sync drains its in-flight and queued keyed writes before the database closes, so a rewrite requested just before shutdown is no longer lost until the next mutation.

@@ -60,8 +60,19 @@ test("a pinned plugin refuses install and uninstall", () => {
 	expect(actions.delete).toEqual({ allowed: false, code: "plugin.pinned" });
 });
 
-test("a failed plugin refuses every lifecycle action as incompatible", () => {
+test("a failed plugin stays actionable because every action retries its load", () => {
 	const actions = pluginActions({ permissions: adminPermissions, status: { state: "failed", errorCode: "plugin.manifest_invalid" } });
+
+	expect(actions).toEqual({
+		install: { allowed: true },
+		edit: { allowed: true },
+		manage: { allowed: true },
+		delete: { allowed: true },
+	});
+});
+
+test("an unloaded plugin refuses lifecycle actions as incompatible", () => {
+	const actions = pluginActions({ permissions: adminPermissions, status: { state: "unloaded" } });
 
 	expect(actions.install).toEqual({ allowed: false, code: "plugin.incompatible" });
 	expect(actions.edit).toEqual({ allowed: false, code: "plugin.incompatible" });

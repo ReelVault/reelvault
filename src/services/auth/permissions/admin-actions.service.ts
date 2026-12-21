@@ -77,12 +77,15 @@ export interface PluginActionsInput {
 /**
  * Plugin policy mapped onto the SDK action fields: `install` installs or updates
  * the package, `edit` configures it, `manage` enables or disables it, and
- * `delete` uninstalls it. A failed or unloaded plugin cannot be operated on.
+ * `delete` uninstalls it. A failed plugin stays actionable because every action
+ * retries its load (its record is status-only and the next load replaces it);
+ * only a plugin that is no longer loaded cannot be operated on.
  */
 export function pluginActions({ permissions, status }: PluginActionsInput): ResourceActions {
 	const hasPermission = permissions.includes("plugin.manage");
-	const incompatible = status.state === "failed" || status.state === "unloaded";
-	const disabled = status.state !== "enabled";
+	const incompatible = status.state === "unloaded";
+	const failed = status.state === "failed";
+	const disabled = status.state !== "enabled" && !failed;
 
 	if (!hasPermission) {
 		const code: ErrorCode = "permission.denied";
