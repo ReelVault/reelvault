@@ -23,6 +23,7 @@ import {
 	PluginValidationResultSchema,
 	ResetPluginConfigBodySchema,
 	ResetPluginOperationBodySchema,
+	UninstallPluginPreviewSchema,
 	UpdatePluginBodySchema,
 	UpdatePluginConfigBodySchema,
 	UpdatePluginRepositoryBodySchema,
@@ -61,12 +62,6 @@ import { DomainError } from "@/utils/errors/domain.errors";
 
 /** A preview needs no options; a real uninstall must echo the plugin id back. */
 const UninstallPluginBodySchema = t.Optional(t.Object({ dryRun: t.Optional(t.Boolean()), confirm: t.Optional(t.String()) }));
-const UninstallPluginPreviewSchema = t.Object({
-	pluginId: t.String(),
-	dryRun: t.Literal(true),
-	directories: t.Array(t.String()),
-	dataKeys: t.Array(t.String()),
-});
 
 const PLUGIN_INCLUDE_NAMES: ReadonlySet<string> = new Set(PLUGIN_INCLUDES);
 

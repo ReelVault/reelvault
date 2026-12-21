@@ -88646,6 +88646,7 @@
 								"schema": {
 									"anyOf": [
 										{
+											"$id": "UninstallPluginPreview",
 											"type": "object",
 											"required": ["pluginId", "dryRun", "directories", "dataKeys"],
 											"properties": {
