@@ -355,6 +355,9 @@ export class NotificationDeliveryWorker {
 	}
 
 	private async drainPass(now: Date): Promise<boolean> {
+		// One covering-index probe: a tick with nothing due skips every due-page query instead of
+		// asking digest, queue, webhook (and push) separately. A due row of any channel opens the tick.
+		if (!(await notificationDeliveriesRepository.hasDue(now))) return false;
 		let progressed = false;
 		if (await this.drainDelayed("digest", now)) progressed = true;
 		if (await this.drainDelayed("queue", now)) progressed = true;

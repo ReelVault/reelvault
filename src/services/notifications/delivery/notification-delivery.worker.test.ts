@@ -97,6 +97,15 @@ function stubTerminalCompletes(shouldFail: (ids: readonly string[]) => boolean):
 	return stub;
 }
 
+/** Records every due page query while delegating to the real repository. */
+function stubListDue(): MethodStub {
+	const realListDue = notificationDeliveriesRepository.listDue;
+	const stub = stubMethod(notificationDeliveriesRepository, "listDue", (input: Parameters<typeof realListDue>[0]) => realListDue(input));
+	stubs.push(stub);
+
+	return stub;
+}
+
 async function deliveries() {
 	return await selectNotificationDeliveries(client());
 }
@@ -562,6 +571,115 @@ describe("notification delivery worker delayed groups", () => {
 
 		expect(handledCounts).toEqual([1_000, 1]);
 		expect(new Set((await deliveries()).map((row) => row.status))).toEqual(new Set(["delivered"]));
+	});
+});
+
+describe("notification delivery worker idle probe", () => {
+	/** One pending digest row whose window ends exactly at `at`. */
+	async function seedPendingDigest(at: Date): Promise<void> {
+		await insertNotifications(client(), [
+			{
+				id: "notification-1",
+				userId: "user-1",
+				profileId: "profile-1",
+				type: "new_episode",
+				title: "Episode",
+				message: null,
+				data: {},
+				link: null,
+				sourcePluginId: null,
+			},
+		]);
+		await notificationDeliveriesRepository.insertBatch([
+			{
+				id: "delivery-1",
+				notificationId: "notification-1",
+				channel: "digest",
+				target: "group-1",
+				payload: null,
+				attempt: 0,
+				nextAttemptAt: at,
+				status: "pending",
+				lastErrorCode: null,
+			},
+		]);
+	}
+
+	/**
+	 * One tick with a future pending row plus delivered and failed rows whose next attempt passed:
+	 * the probe must stay closed. Mutations caught: dropping the probe runs the page queries;
+	 * dropping `next_attempt_at <= now` opens on the future row; dropping `status = pending`
+	 * opens on the terminal rows.
+	 */
+	test("a tick with no due pending row runs no due page query", async () => {
+		await seedNotification(EVENT, { action: "digest", delayMs: 60_000 }, {});
+		await notificationDeliveriesRepository.insertBatch([
+			{
+				notificationId: EVENT.id,
+				channel: "webhook",
+				target: "done",
+				payload: null,
+				attempt: 1,
+				nextAttemptAt: T0,
+				status: "delivered",
+				lastErrorCode: null,
+			},
+			{
+				notificationId: EVENT.id,
+				channel: "webhook",
+				target: "parked",
+				payload: null,
+				attempt: 5,
+				nextAttemptAt: T0,
+				status: "failed",
+				lastErrorCode: "notifications.webhook_delivery_failed",
+			},
+		]);
+		const listDue = stubListDue();
+
+		await externalWorker().drainDue(T0);
+
+		expect(listDue.calls).toHaveLength(0);
+	});
+
+	/** Boundary is inclusive: a row due exactly at the shared `now` is drained. Mutation: `lt` instead of `lte` skips it. */
+	test("a pending delivery due exactly at now is drained", async () => {
+		await seedPendingDigest(T0);
+		const handled: number[] = [];
+		const worker = new NotificationDeliveryWorker({
+			publishDigestGroup: async (_items, deliveryIds) => {
+				handled.push(deliveryIds.length);
+				await notificationDeliveriesRepository.complete(deliveryIds, T0);
+			},
+			publishQueuedItems: () => Promise.reject(new Error("queued items drained unexpectedly")),
+		});
+
+		await worker.drainDue(T0);
+
+		expect(handled).toEqual([1]);
+		expect((await deliveries()).map((row) => [row.channel, row.status])).toEqual([["digest", "delivered"]]);
+	});
+
+	/** A due row of any channel opens the tick for the others. Mutation: a channel-restricted probe never drains the webhook. */
+	test("a due webhook opens the tick while a later digest stays pending", async () => {
+		systemSettingsStore.setRuntimeValue(WEBHOOK_URL_KEY, "https://hooks.example.com/notify");
+		systemSettingsStore.setRuntimeValue(WEBHOOK_TYPES_KEY, "new_episode");
+		await seedNotification(EVENT, { action: "digest", delayMs: 60_000 }, {});
+		await seedNotification({ ...EVENT, id: "notification-2" }, { action: "deliver", delayMs: 0 }, { webhookRouted: true });
+		const listDue = stubListDue();
+		stubs.push(stubMethod(webhookTransport, "fetch", () => Promise.resolve(new Response("ok", { status: 200 }))));
+
+		await externalWorker().drainDue(T0);
+
+		expect(listDue.calls.length).toBeGreaterThan(0);
+		expect(
+			(await deliveries())
+				.map((row): [string, string] => [row.channel, row.status])
+				.toSorted((left, right) => (left[0] < right[0] ? -1 : 1)),
+		).toEqual([
+			["digest", "pending"],
+			["webhook", "delivered"],
+		]);
 	});
 });
 

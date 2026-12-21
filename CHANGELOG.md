@@ -82,7 +82,7 @@
 - **The discover lists are core by default** - their rows carry the title core and add images, genres or state only when `include` asks for them.
 - **Transcode progress arrives over the socket** - `playback:transcode:progress` carries the same payload as the REST read, so the player stops polling.
 - **Notification types are one read** - `notifications.getTypes` returns the distinct types of the caller's notifications instead of paging the list.
-- **Notification delivery survives a restart** - push, webhook, digest and quiet-hours deliveries are queued in the database with the notification and retried with backoff when a send fails, instead of being lost when the server stops or a request fails. A delivery that still fails after five attempts stays marked as failed and can be replayed.
+- **Notification delivery survives a restart** - push, webhook, digest and quiet-hours deliveries are queued in the database with the notification and retried with backoff when a send fails, instead of being lost when the server stops or a request fails. A delivery that still fails after five attempts stays marked as failed and can be replayed; an idle poll costs one index probe instead of a due-page query per channel.
 - **The watchlist reports its per-type totals** - `GET /me/watchlist` carries `counts` with the movie and show totals of the filtered list.
 - **A playback session reports its media duration** - `PlaybackSessionSummary` carries nullable `durationSeconds` next to the position.
 - **A playback session is read as a resource** - `GET /playback-sessions/:id` returns the stored session and adds transcode progress or diagnostics with `include`.

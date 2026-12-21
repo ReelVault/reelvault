@@ -31,6 +31,19 @@ export function dueDeliveriesQuery(
 }
 
 /**
+ * The idle-tick probe, shared with the plan test so it pins the SQL that runs:
+ * `notification_deliveries_status_next_idx` starts with `(status, next_attempt_at)`,
+ * so the first index entry answers it without reading the table.
+ */
+export function dueDeliveriesExistsQuery(client: DatabaseTransaction, now: Date) {
+	return client
+		.select({ one: sql`1` })
+		.from(deliveries)
+		.where(and(eq(deliveries.status, "pending"), lte(deliveries.nextAttemptAt, now)))
+		.limit(1);
+}
+
+/**
  * The delayed-group page query, shared with the plan test so it pins the SQL that runs:
  * `notification_deliveries_channel_target_idx` carries `created_at` and `id`, so the
  * arrival order is read straight from the index instead of a temp B-tree.
@@ -89,6 +102,13 @@ export const notificationDeliveriesRepository = {
 			await insertRows(values, tx);
 			await completeRows(completeIds, at, null, tx);
 		});
+	},
+
+	/** Whether any pending delivery is due at `now`: the one covering-index probe an idle outbox tick runs. */
+	async hasDue(now: Date): Promise<boolean> {
+		const [row] = await dueDeliveriesExistsQuery(databaseFactory.getClient(), now);
+
+		return row !== undefined;
 	},
 
 	/** Pending deliveries due at `now` on the given channels, oldest window first. */

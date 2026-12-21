@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import { explainQueryPlan } from "../../../tests/helpers/query-plan.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
-import { dueDeliveriesQuery, pendingGroupDeliveriesQuery } from "./notification-deliveries.repository";
+import { dueDeliveriesExistsQuery, dueDeliveriesQuery, pendingGroupDeliveriesQuery } from "./notification-deliveries.repository";
 
 const db = useTestDatabase();
 const NOW = new Date(2026, 0, 1, 12, 0, 0);
@@ -19,6 +19,18 @@ describe("notification delivery page plans", () => {
 
 		expect(plan).toContain("USING INDEX notification_deliveries_status_next_idx");
 		expect(plan).not.toContain("USE TEMP B-TREE");
+	});
+
+	/**
+	 * Pins the idle-tick probe under `hasDue`. Mutation: dropping the status term
+	 * makes SQLite scan the table instead of seeking the index, so this fails.
+	 */
+	test("probes due deliveries with a seek on the status/next-attempt index", () => {
+		const query = dueDeliveriesExistsQuery(db.client(), NOW).toSQL();
+		const plan = explainQueryPlan(db.sqlite(), query.sql, query.params);
+
+		expect(plan).toContain("SEARCH notification_deliveries USING");
+		expect(plan).toContain("notification_deliveries_status_next_idx");
 	});
 
 	/**
