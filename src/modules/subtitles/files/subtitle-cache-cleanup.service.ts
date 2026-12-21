@@ -205,12 +205,14 @@ export async function cleanupOrphanSubtitleCaches(options: SubtitleCacheCleanupO
 	// Only a file old enough to be an orphan is looked up, and only by its own id: loading every
 	// subtitle id into memory costs a stall and a resident-set spike that grow with the table.
 	const now = Date.now();
-	const agedRenditions = renditions.filter((file) => now - file.mtimeMs >= minAgeMs);
+	const agedRenditions = renditions
+		.filter((file) => now - file.mtimeMs >= minAgeMs)
+		.map((file) => ({ file, subtitleId: getFileNameWithoutExt(file.filePath) }));
 	const referencedIds = await findReferencedSubtitleIds(
-		agedRenditions.map((file) => getFileNameWithoutExt(file.filePath)),
+		agedRenditions.map((entry) => entry.subtitleId),
 		signal,
 	);
-	const orphanRenditions = agedRenditions.filter((file) => !referencedIds.has(getFileNameWithoutExt(file.filePath)));
+	const orphanRenditions = agedRenditions.filter((entry) => !referencedIds.has(entry.subtitleId)).map((entry) => entry.file);
 	const agedTemporaries = temporaryFiles.filter((file) => now - file.mtimeMs >= minAgeMs);
 	const orphanUploads = await findOrphanUploadArtifacts(uploadFiles, now, minAgeMs, signal);
 	const orphanFiles = [...orphanRenditions, ...agedTemporaries, ...orphanUploads];

@@ -8,10 +8,10 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { selectProfilePreferenceOverrides } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { pruneContinueWatchingPins } from "./continue-watching-pins.writer";
+import { pruneContinueWatchingPins, transferContinueWatchingPins } from "./continue-watching-pins.writer";
 import { ProfilePreferencesRepository, profilePreferencesRepository, type SmartPlayPreferences } from "./profile-preferences.repository";
 
-useTestDatabase();
+const { resetStatements, statements } = useTestDatabase({ queryStats: true });
 
 beforeEach(async () => {
 	await databaseFactory
@@ -296,6 +296,37 @@ describe("profilePreferencesRepository: continue watching pins", () => {
 		expect(await profilePreferencesRepository.getContinueWatchingPins({ profileId: "p-prune-two" })).toEqual([]);
 		expect(await pruneContinueWatchingPins({ metadataIds: ["meta-missing"] })).toEqual([]);
 		expect(await profilePreferencesRepository.getContinueWatchingPins({ profileId: "p-prune-one" })).toEqual(["meta-2"]);
+	});
+
+	test("prunes ten pins of one profile with one read and one write", async () => {
+		await seedProfile("p-batch");
+		const deleted = Array.from({ length: 10 }, (_, index) => `meta-${index}`);
+		for (const metadataId of deleted) {
+			await profilePreferencesRepository.setContinueWatchingPin({ profileId: "p-batch", metadataId, pinned: true });
+		}
+		resetStatements();
+
+		const affected = await databaseFactory.transaction(async (tx) => await pruneContinueWatchingPins({ metadataIds: deleted, tx }));
+
+		expect(affected).toEqual(["p-batch"]);
+		// One scan of the pin rows plus one write for the profile: the old per-pin path ran 21.
+		expect(statements()).toBe(2);
+		expect(await profilePreferencesRepository.listByProfileId({ profileId: "p-batch" })).toEqual({});
+	});
+
+	test("moves a pin with one read-modify-write for its profile", async () => {
+		await seedProfile("p-move");
+		await profilePreferencesRepository.setContinueWatchingPin({ profileId: "p-move", metadataId: "source", pinned: true });
+		resetStatements();
+
+		const affected = await databaseFactory.transaction(
+			async (tx) => await transferContinueWatchingPins({ sourceId: "source", targetId: "target", moveProfileIds: ["p-move"], tx }),
+		);
+
+		expect(affected).toEqual(["p-move"]);
+		// One pin scan, one read of the profile's overrides and one write: the old path ran 5.
+		expect(statements()).toBe(3);
+		expect(await profilePreferencesRepository.getContinueWatchingPins({ profileId: "p-move" })).toEqual(["target"]);
 	});
 });
 

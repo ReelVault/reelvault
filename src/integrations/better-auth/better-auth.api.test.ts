@@ -77,6 +77,54 @@ describe("the cached signed-in account lookup", () => {
 		expect(reader.calls.length).toBe(2);
 	});
 
+	test("a repeated session cookie keeps its first value as the cache key", async () => {
+		const reader = stubMethod(betterAuthApi, "getSession", () => sessionPayload(FAR_FUTURE));
+		stubs.push(reader);
+		await getOrSetSession("token-1.sig", () =>
+			betterAuthApi.getSession({ headers: headersWithCookie("token-1.sig"), query: { disableCookieCache: true } }),
+		);
+		const headers = new Headers({ cookie: `${SESSION_COOKIE}=token-1.sig; ${SESSION_COOKIE}=token-2.sig` });
+
+		expect(await betterAuthApi.getSessionUserId(headers)).toBe("user-1");
+		expect(reader.calls.length).toBe(1);
+	});
+
+	test("spaces around a session cookie's name and value do not change its cache key", async () => {
+		const reader = stubMethod(betterAuthApi, "getSession", () => sessionPayload(FAR_FUTURE));
+		stubs.push(reader);
+		await getOrSetSession("token-1.sig", () =>
+			betterAuthApi.getSession({ headers: headersWithCookie("token-1.sig"), query: { disableCookieCache: true } }),
+		);
+		const headers = new Headers({ cookie: `theme=dark;  ${SESSION_COOKIE} = token-1.sig ` });
+
+		expect(await betterAuthApi.getSessionUserId(headers)).toBe("user-1");
+		expect(reader.calls.length).toBe(1);
+	});
+
+	test("a quoted session cookie is unquoted before it keys the cache", async () => {
+		const reader = stubMethod(betterAuthApi, "getSession", () => sessionPayload(FAR_FUTURE));
+		stubs.push(reader);
+		await getOrSetSession("token-1.sig", () =>
+			betterAuthApi.getSession({ headers: headersWithCookie("token-1.sig"), query: { disableCookieCache: true } }),
+		);
+		const headers = new Headers({ cookie: `${SESSION_COOKIE}="token-1.sig"` });
+
+		expect(await betterAuthApi.getSessionUserId(headers)).toBe("user-1");
+		expect(reader.calls.length).toBe(1);
+	});
+
+	test("a percent-escaped session cookie is decoded before it keys the cache", async () => {
+		const reader = stubMethod(betterAuthApi, "getSession", () => sessionPayload(FAR_FUTURE));
+		stubs.push(reader);
+		await getOrSetSession("token-1.sig", () =>
+			betterAuthApi.getSession({ headers: headersWithCookie("token-1.sig"), query: { disableCookieCache: true } }),
+		);
+		const headers = new Headers({ cookie: `${SESSION_COOKIE}=token%2D1.sig` });
+
+		expect(await betterAuthApi.getSessionUserId(headers)).toBe("user-1");
+		expect(reader.calls.length).toBe(1);
+	});
+
 	test("the identity behind a cookie carries both the account and its auth session id", async () => {
 		stubMethod(betterAuthApi, "getSession", () => sessionPayload(FAR_FUTURE));
 		const headers = headersWithCookie("token-identity.sig");

@@ -5,8 +5,10 @@ import { dirname, join } from "node:path";
 
 import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { getFileNameWithoutExt } from "@/utils/filesystem/path.utils";
 
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { insertLibraries, insertLibraryPaths } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { cleanupOrphanSubtitleCaches, SUBTITLE_ORPHAN_MIN_AGE_MS } from "./subtitle-cache-cleanup.service";
@@ -30,9 +32,12 @@ async function writeCacheFile(path: string, content: string): Promise<void> {
 }
 
 afterEach(async () => {
+	restoreModuleMocks();
 	for (const path of createdCacheFiles.splice(0)) await rm(path, { force: true });
 	for (const root of createdRoots.splice(0)) await rm(root, { recursive: true, force: true });
 });
+
+const realGetFileNameWithoutExt = getFileNameWithoutExt;
 
 interface SeededCache {
 	readonly kept: string[];
@@ -109,6 +114,23 @@ test("a real sweep deletes the orphan caches and leaves the referenced rendition
 	expect(result.freedBytes).toBe(orphans.reduce((sum, path) => sum + (sizes.get(path) ?? 0), 0));
 	for (const path of kept) expect(await Bun.file(path).exists()).toBe(true);
 	for (const path of orphans) expect(await Bun.file(path).exists()).toBe(false);
+});
+
+test("resolves each aged rendition's subtitle id once", async () => {
+	const { kept, orphans } = await seedCaches();
+	let calls = 0;
+	mockModuleWithRealExports("@/utils/filesystem/path.utils", {
+		getFileNameWithoutExt: (path: string) => {
+			calls++;
+
+			return realGetFileNameWithoutExt(path);
+		},
+	});
+
+	const result = await cleanupOrphanSubtitleCaches({ dryRun: true, minAgeMs: 0 });
+
+	expect(result.orphanCandidates.toSorted()).toEqual([...orphans].toSorted());
+	expect(calls).toBe(kept.length + orphans.length);
 });
 
 test("an orphan younger than the grace period is not a candidate", async () => {

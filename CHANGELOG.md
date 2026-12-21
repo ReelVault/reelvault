@@ -499,6 +499,9 @@
 
 ### Performance
 
+- **Artwork manifest updates read and write the file once** - a warm write drops from 93 to 48 µs and an unchanged manifest is no longer rewritten.
+- **Continue-watching pin sweeps batch their statements** - pruning 10 pins takes 2 statements instead of 21 (498 -> 62 µs).
+- **Unused sidecar directories are removed concurrently** - 8 folders take 20.5 ms instead of 81.3 ms.
 - **Keyset list pages seek the index instead of scanning** - DESC pages are 3.1x faster at 1,000 rows and 30.1x at 15,000, ASC 20.2x at 9,000, with identical pages including NULL and tie cases.
 - **Worker backlog maintenance hands the event loop back between pages** - max event-loop gap drops from 228 to 60 ms on resume, 106 to 6.5 ms on purge, 326 to 4.3 ms on trim and 150 to 7.5 ms on terminalize (wall time +3 to +66%).
 - **Streaming ffmpeg reads are paced to realtime with an initial burst** - a 21-minute remux no longer copies the whole file in half a second: temp disk at 60 s drops from 402 to 16 MiB (remux) and 113 to 4 MiB (transcode) with byte-identical output; transcode CPU +12.9%, and FFmpeg older than 6.1 keeps the unpaced behavior.

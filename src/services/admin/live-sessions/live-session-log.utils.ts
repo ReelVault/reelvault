@@ -98,14 +98,15 @@ export async function readSessionLogFiles(segments: readonly string[]): Promise<
 			if (!(entry.isFile() && isSessionOperationLog(entry.name, segments))) continue;
 
 			const path = join(dayPath, entry.name);
-			const { size } = await bunFile(path).stat();
+			const logFile = bunFile(path);
+			const { size } = await logFile.stat();
 			if (total + size > LOG_ARCHIVE_MAX_BYTES) {
 				truncated = true;
 				continue;
 			}
 
 			total += size;
-			files.push({ name: `${day.name}/${entry.name}`, bytes: await bunFile(path).bytes() });
+			files.push({ name: `${day.name}/${entry.name}`, bytes: await logFile.bytes() });
 		}
 	}
 

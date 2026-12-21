@@ -9,7 +9,7 @@ import { KeyedMutex } from "@/utils/async/concurrency.utils";
 import { mapConcurrent } from "@/utils/async/promise.utils";
 import { createHash } from "@/utils/crypto/crypto.utils";
 import { createDirectory, listDirectoryEntries } from "@/utils/filesystem/directory.utils";
-import { getFileStats, writeFileIfChanged } from "@/utils/filesystem/file.utils";
+import { getFileStats, writeFileAtomic, writeFileIfChanged } from "@/utils/filesystem/file.utils";
 import { normalizePath } from "@/utils/filesystem/path.utils";
 import { isRecord } from "@/utils/types/type.utils";
 
@@ -102,15 +102,28 @@ export function parseImageManifest(raw: string): ImageManifest | undefined {
 	return { version: IMAGE_MANIFEST_VERSION, ownerStableKey: decoded.ownerStableKey, entries };
 }
 
-export async function readImageManifestAt(manifestPath: string): Promise<ImageManifest | undefined> {
+interface ImageManifestSource {
+	readonly manifest: ImageManifest;
+	readonly raw: string;
+}
+
+/** One stat and one text read; the raw bytes stay available for the caller's unchanged-bytes check. */
+async function readImageManifestSourceAt(manifestPath: string): Promise<ImageManifestSource | undefined> {
 	try {
 		const stats = await getFileStats(manifestPath);
 		if (!stats?.isFile() || stats.size > IMAGE_MANIFEST_MAX_BYTES) return undefined;
 
-		return parseImageManifest(await file(manifestPath).text());
+		const raw = await file(manifestPath).text();
+		const manifest = parseImageManifest(raw);
+
+		return manifest ? { manifest, raw } : undefined;
 	} catch {
 		return undefined;
 	}
+}
+
+export async function readImageManifestAt(manifestPath: string): Promise<ImageManifest | undefined> {
+	return (await readImageManifestSourceAt(manifestPath))?.manifest;
 }
 
 export async function readImageManifest(root: string, ownerStableKey: string): Promise<ImageManifest | undefined> {
@@ -128,7 +141,8 @@ const manifestWrites = new KeyedMutex();
 export async function writeImageManifest(root: string, manifest: ImageManifest): Promise<void> {
 	const manifestPath = resolveImageManifestPath(root, manifest.ownerStableKey);
 	await manifestWrites.runExclusive(manifestPath, async () => {
-		const previous = await readImageManifestAt(manifestPath);
+		const source = await readImageManifestSourceAt(manifestPath);
+		const previous = source?.manifest;
 		const entries = previous?.ownerStableKey === manifest.ownerStableKey ? [...previous.entries] : [];
 
 		for (const entry of manifest.entries) {
@@ -137,11 +151,13 @@ export async function writeImageManifest(root: string, manifest: ImageManifest):
 			entries.push(entry);
 		}
 
+		const serialized = serializeImageManifest({ ...manifest, entries: entries.slice(-MAX_IMAGE_MANIFEST_ENTRIES) });
+		// The merged bytes were just read and parsed; an unchanged manifest needs no second stat/read.
+		if (serialized === source?.raw) return;
+
 		// awaits: sequential — the directory must exist before the manifest is written
 		await createDirectory(dirname(manifestPath));
-		await writeFileIfChanged(manifestPath, serializeImageManifest({ ...manifest, entries: entries.slice(-MAX_IMAGE_MANIFEST_ENTRIES) }), {
-			durable: true,
-		});
+		await writeFileAtomic(manifestPath, serialized, { durable: true });
 	});
 }
 

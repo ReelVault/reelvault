@@ -62,12 +62,13 @@ function subtitleIdsIn(plan: MediaCleanupPlan): Set<string> {
  */
 async function removeUnusedSidecarDirectories(plan: MediaCleanupPlan): Promise<void> {
 	const directories = new Set((plan.subtitleMediaFilePaths ?? []).map((reference) => subtitleSidecarDirectory(reference.mediaFilePath)));
-	for (const directory of directories) {
-		if (!(await directoryExists(directory))) continue;
-		if (await mediaRepository.hasMediaFileInDirectory(dirname(directory))) continue;
+	// Folders are independent: a bounded fan-out keeps one slow mount from stalling the rest.
+	await mapConcurrent([...directories], serverConfig.application.cleanupConcurrency, async (directory) => {
+		if (!(await directoryExists(directory))) return;
+		if (await mediaRepository.hasMediaFileInDirectory(dirname(directory))) return;
 		suppressWatcherPath(directory);
 		await deleteDirectory(directory, { allowVideo: true });
-	}
+	});
 }
 
 /**

@@ -247,18 +247,25 @@ function readCookieValue(headers: Headers, name: string): string | null {
 	const cookie = headers.get("cookie");
 	if (!cookie) return null;
 
-	for (const part of cookie.split(";")) {
-		const pair = part.trim();
-		const separator = pair.indexOf("=");
-		if (separator < 1 || pair.slice(0, separator).trim() !== name) continue;
+	// One scan over the `;` segments: the name and value edges are trimmed in
+	// place, and only the matching segment is sliced.
+	let segmentStart = 0;
+	while (segmentStart < cookie.length) {
+		let segmentEnd = cookie.indexOf(";", segmentStart);
+		if (segmentEnd === -1) segmentEnd = cookie.length;
 
-		const raw = pair.slice(separator + 1).trim();
-		const unquoted = raw.startsWith('"') && raw.endsWith('"') && raw.length >= 2 ? raw.slice(1, -1) : raw;
-		try {
-			return decodeURIComponent(unquoted);
-		} catch {
-			return unquoted;
+		const separator = cookie.indexOf("=", segmentStart);
+		if (separator > 0 && separator < segmentEnd && cookie.slice(segmentStart, separator).trim() === name) {
+			const raw = cookie.slice(separator + 1, segmentEnd).trim();
+			const unquoted = raw.startsWith('"') && raw.endsWith('"') && raw.length >= 2 ? raw.slice(1, -1) : raw;
+			try {
+				return decodeURIComponent(unquoted);
+			} catch {
+				return unquoted;
+			}
 		}
+
+		segmentStart = segmentEnd + 1;
 	}
 
 	return null;

@@ -1,11 +1,19 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { serverConfig } from "@/config/server/server.config";
-import { subtitleVttPathFor } from "@/modules/subtitles/files/subtitle-storage.utils";
+import { sleep } from "bun";
 
-import { type MediaCleanupPlan, runMediaCleanupChunked } from "./media-cleanup.cleaner";
+import { serverConfig } from "@/config/server/server.config";
+import { systemResourcesService } from "@/config/system-resources.service";
+import { subtitleVttPathFor } from "@/modules/subtitles/files/subtitle-storage.utils";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
+import { directoryExists } from "@/utils/filesystem/directory.utils";
+
+import { stubMethod } from "../../../tests/helpers/method-stub.helper";
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
+import { type MediaCleanupPlan, runMediaCleanup, runMediaCleanupChunked } from "./media-cleanup.cleaner";
 
 const prefix = `cleanup-test-${process.pid}`;
 const createdPaths: string[] = [];
@@ -121,5 +129,56 @@ describe("runMediaCleanupChunked", () => {
 		expect(existsSync(second.subtitle)).toBe(false);
 		expect(existsSync(second.derived)).toBe(false);
 		expect(existsSync(second.pathKeyed)).toBe(false);
+	});
+});
+
+const realDirectoryExists = directoryExists;
+
+describe("runMediaCleanup sidecar folders", () => {
+	test("removes independent sidecar folders concurrently within the cleanup budget", async () => {
+		const root = mkdtempSync(join(tmpdir(), "reelvault-cleanup-sidecars-"));
+		const folders = Array.from({ length: 6 }, (_, index) => {
+			const mediaDirectory = join(root, `library-${index}`);
+			const sidecar = join(mediaDirectory, ".reelvault-subtitles");
+			mkdirSync(sidecar, { recursive: true });
+			writeFileSync(join(sidecar, `sub-${index}.vtt`), "rendition");
+
+			return { mediaDirectory, sidecar };
+		});
+		let active = 0;
+		let peak = 0;
+		mockModuleWithRealExports("@/utils/filesystem/directory.utils", {
+			directoryExists: async (path: string) => {
+				active++;
+				peak = Math.max(peak, active);
+				try {
+					await sleep(10);
+
+					return await realDirectoryExists(path);
+				} finally {
+					active--;
+				}
+			},
+		});
+		const concurrencyStub = stubMethod(systemResourcesService, "getIoConcurrency", () => 4);
+		const mediaStub = stubMethod(mediaRepository, "hasMediaFileInDirectory", async () => false);
+		try {
+			await runMediaCleanup({
+				artifactStorageKeys: [],
+				subtitleFilePaths: [],
+				subtitleMediaFilePaths: folders.map((folder, index) => ({
+					subtitleId: `sub-${index}`,
+					mediaFilePath: join(folder.mediaDirectory, "movie.mkv"),
+				})),
+			});
+		} finally {
+			mediaStub.restore();
+			concurrencyStub.restore();
+			restoreModuleMocks();
+			rmSync(root, { recursive: true, force: true });
+		}
+
+		expect(peak).toBe(4);
+		for (const folder of folders) expect(existsSync(folder.sidecar)).toBe(false);
 	});
 });

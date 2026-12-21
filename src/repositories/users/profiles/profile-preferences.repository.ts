@@ -312,20 +312,60 @@ export class ProfilePreferencesRepository {
 		pinned: boolean;
 		tx?: DatabaseTransaction | undefined;
 	}): Promise<void> {
+		await this.updateContinueWatchingPins({
+			profileId,
+			add: pinned ? [metadataId] : [],
+			remove: pinned ? [] : [metadataId],
+			tx,
+		});
+	}
+
+	/**
+	 * Applies every pin change of one profile with one read and one write: the changes commute on
+	 * the same stored list, so a batch costs what a single change did. Same transaction and cache
+	 * rules as {@link setContinueWatchingPin}.
+	 */
+	async updateContinueWatchingPins({
+		profileId,
+		add,
+		remove,
+		tx,
+	}: {
+		profileId: string;
+		add: readonly string[];
+		remove: readonly string[];
+		tx?: DatabaseTransaction | undefined;
+	}): Promise<void> {
 		if (!tx) {
 			await this.writeOverrides(
 				profileId,
-				async (innerTx) => await this.setContinueWatchingPin({ profileId, metadataId, pinned, tx: innerTx }),
+				async (innerTx) => await this.updateContinueWatchingPins({ profileId, add, remove, tx: innerTx }),
 			);
 
 			return;
 		}
 
 		const raw = await this.listByProfileId({ profileId, tx });
-		const current = continueWatchingPinsCodec.parse(raw[CONTINUE_WATCHING_PINS_KEY] ?? "") ?? [];
-		const updated = pinned ? unique([...current, metadataId]) : current.filter((id) => id !== metadataId);
+		let updated = continueWatchingPinsCodec.parse(raw[CONTINUE_WATCHING_PINS_KEY] ?? "") ?? [];
+		// The same sequential semantics as one call per pin: an unpin drops every
+		// copy of the id, a pin dedupes the list before appending.
+		for (const id of remove) updated = updated.filter((candidate) => candidate !== id);
+		for (const id of add) updated = unique([...updated, id]);
 
-		if (updated.length === 0) {
+		await this.writeContinueWatchingPins({ profileId, pins: updated, tx });
+	}
+
+	/** Writes an already computed pin list, pruning the key when it empties; the caller owns the read. */
+	async writeContinueWatchingPins({
+		profileId,
+		pins,
+		tx,
+	}: {
+		profileId: string;
+		pins: readonly string[];
+		tx?: DatabaseTransaction | undefined;
+	}): Promise<void> {
+		if (pins.length === 0) {
 			await this.deleteMany({ profileId, keys: [CONTINUE_WATCHING_PINS_KEY], tx });
 
 			return;
@@ -333,7 +373,7 @@ export class ProfilePreferencesRepository {
 
 		await this.setMany({
 			profileId,
-			entries: [{ key: CONTINUE_WATCHING_PINS_KEY, value: continueWatchingPinsCodec.serialize(updated) }],
+			entries: [{ key: CONTINUE_WATCHING_PINS_KEY, value: continueWatchingPinsCodec.serialize([...pins]) }],
 			tx,
 		});
 	}

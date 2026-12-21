@@ -1,11 +1,16 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { strFromU8, strToU8, unzipSync } from "fflate";
+
+import { serverConfig } from "@/config/server/server.config";
 
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import {
 	buildSessionLogArchive,
 	isSessionOperationLog,
+	readSessionLogFiles,
 	sessionLogArchiveName,
 	type SessionLogFile,
 	sessionLogSegments,
@@ -58,6 +63,40 @@ describe("isSessionOperationLog", () => {
 
 	test("ignores files that are not operation logs", () => {
 		expect(isSessionOperationLog("reelvault-2026-10-09.log", ["reelvault-2026-10-09"])).toBe(false);
+	});
+});
+
+describe("readSessionLogFiles", () => {
+	test("reads a log file's size and bytes through one BunFile", async () => {
+		const dayDirectory = join(serverConfig.paths.logs, "ffmpeg", "2026-10-09");
+		mkdirSync(dayDirectory, { recursive: true });
+		const logPath = join(dayDirectory, "FFmpeg.Transcode-2026-10-09_18-01-51_sess-1.log");
+		writeFileSync(logPath, "mode: transcode\n");
+		const prototype = Object.getPrototypeOf(Bun.file(logPath));
+		const realStat = prototype.stat;
+		const realBytes = prototype.bytes;
+		const statReceivers: unknown[] = [];
+		const bytesReceivers: unknown[] = [];
+		const statSpy = spyOn(prototype, "stat").mockImplementation(function (this: unknown, ...args: unknown[]) {
+			statReceivers.push(this);
+			return realStat.apply(this, args);
+		});
+		const bytesSpy = spyOn(prototype, "bytes").mockImplementation(function (this: unknown, ...args: unknown[]) {
+			bytesReceivers.push(this);
+			return realBytes.apply(this, args);
+		});
+		try {
+			const { files } = await readSessionLogFiles(["sess-1"]);
+
+			expect(files.map((entry) => entry.name)).toEqual(["2026-10-09/FFmpeg.Transcode-2026-10-09_18-01-51_sess-1.log"]);
+			expect(statReceivers.length).toBe(1);
+			expect(bytesReceivers.length).toBe(1);
+			expect(statReceivers[0]).toBe(bytesReceivers[0]);
+		} finally {
+			statSpy.mockRestore();
+			bytesSpy.mockRestore();
+			rmSync(dayDirectory, { recursive: true, force: true });
+		}
 	});
 });
 

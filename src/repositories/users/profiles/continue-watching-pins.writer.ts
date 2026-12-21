@@ -56,12 +56,18 @@ export async function transferContinueWatchingPins({
 	const sourcePins = await findContinueWatchingPinsByMetadata([sourceId], tx);
 	const moveProfiles = new Set(moveProfileIds);
 	const affected: string[] = [];
+	const changesByProfile = new Map<string, { add: string[]; remove: string[] }>();
 	for (const pin of sourcePins) {
-		await profilePreferencesRepository.setContinueWatchingPin({ profileId: pin.profileId, metadataId: sourceId, pinned: false, tx });
-		if (moveProfiles.has(pin.profileId)) {
-			await profilePreferencesRepository.setContinueWatchingPin({ profileId: pin.profileId, metadataId: targetId, pinned: true, tx });
-		}
+		const change = changesByProfile.get(pin.profileId) ?? { add: [], remove: [] };
+		change.remove.push(sourceId);
+		if (moveProfiles.has(pin.profileId)) change.add.push(targetId);
+		changesByProfile.set(pin.profileId, change);
 		affected.push(pin.profileId);
+	}
+
+	// One read-modify-write per profile instead of one per pin: the unpin and the pin commute on the same row.
+	for (const [profileId, change] of changesByProfile) {
+		await profilePreferencesRepository.updateContinueWatchingPins({ profileId, ...change, tx });
 	}
 
 	return affected;
@@ -69,9 +75,9 @@ export async function transferContinueWatchingPins({
 
 /**
  * Drops deleted titles from every profile's pins and returns the changed profile ids. With
- * `tx` the unpins join the caller's transaction and the caller drops the returned profiles'
- * caches (`invalidateProfile`) after it commits; without one each unpin commits (and drops
- * its cache) on its own through the repository.
+ * `tx` the writes join the caller's transaction and the caller drops the returned profiles'
+ * caches (`invalidateProfile`) after it commits; without one the sweep runs in its own
+ * immediate transaction and drops each changed profile's cache after it commits.
  */
 export async function pruneContinueWatchingPins({
 	metadataIds,
@@ -82,6 +88,17 @@ export async function pruneContinueWatchingPins({
 }): Promise<string[]> {
 	if (metadataIds.length === 0) return [];
 
+	if (!tx) {
+		// One transaction for the sweep: every profile's pins are rewritten from the same snapshot,
+		// and each changed profile's cache drops only after it commits.
+		const affected = await databaseFactory.transaction(async (innerTx) => await pruneContinueWatchingPins({ metadataIds, tx: innerTx }), {
+			immediate: true,
+		});
+		for (const profileId of affected) profilePreferencesRepository.invalidateProfile(profileId);
+
+		return affected;
+	}
+
 	const removed = new Set(metadataIds);
 	const overrides = schema.profilePreferenceOverrides;
 	const rows = await databaseFactory
@@ -91,13 +108,13 @@ export async function pruneContinueWatchingPins({
 		.where(eq(overrides.key, CONTINUE_WATCHING_PINS_KEY));
 	const affected: string[] = [];
 	for (const row of rows) {
-		const stale = (continueWatchingPinsCodec.parse(row.value) ?? []).filter((id) => removed.has(id));
-		if (stale.length === 0) continue;
+		const current = continueWatchingPinsCodec.parse(row.value) ?? [];
+		const remaining = current.filter((id) => !removed.has(id));
+		if (remaining.length === current.length) continue;
 
 		affected.push(row.profileId);
-		for (const metadataId of stale) {
-			await profilePreferencesRepository.setContinueWatchingPin({ profileId: row.profileId, metadataId, pinned: false, tx });
-		}
+		// The row was read above: write the filtered list instead of re-reading it per pin.
+		await profilePreferencesRepository.writeContinueWatchingPins({ profileId: row.profileId, pins: remaining, tx });
 	}
 
 	return affected;

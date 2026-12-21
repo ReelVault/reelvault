@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { removeTree } from "@/utils/filesystem/directory.utils";
+import { getFileStats } from "@/utils/filesystem/file.utils";
 
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
 import {
 	type ImageManifest,
 	ImageManifestBatch,
@@ -140,6 +142,8 @@ const persistedFor = (input: { type: string; key: string; hash: string; size: nu
 	stableKey: input.key,
 });
 
+const realGetFileStats = getFileStats;
+
 describe("image manifest", () => {
 	let root: string;
 
@@ -159,6 +163,26 @@ describe("image manifest", () => {
 		await writeImageManifest(root, MANIFEST);
 
 		expect(await readImageManifest(root, OWNER)).toEqual(MANIFEST);
+	});
+
+	test("merges a changed manifest with one stat of the existing bytes", async () => {
+		await writeImageManifest(root, MANIFEST);
+		let stats = 0;
+		mockModuleWithRealExports("@/utils/filesystem/file.utils", {
+			getFileStats: async (manifestPath: string) => {
+				stats++;
+
+				return await realGetFileStats(manifestPath);
+			},
+		});
+		try {
+			await writeImageManifest(root, { ...MANIFEST, entries: [{ ...ENTRY, stableKey: "v1:local:next" }] });
+		} finally {
+			restoreModuleMocks();
+		}
+
+		expect(stats).toBe(1);
+		expect((await readImageManifest(root, OWNER))?.entries.map((entry) => entry.stableKey)).toEqual(["v1:local:next"]);
 	});
 
 	test("replacing an image type keeps one entry for that slot", async () => {
