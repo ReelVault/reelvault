@@ -255,4 +255,30 @@ describe("enqueueMany caller-created operations", () => {
 		expect(await workerJobRepository.enqueueMany([], { knownOperationIds: ["op-known"] })).toEqual([]);
 		expect(db.statements()).toBe(0);
 	});
+
+	test("inserts a handed operation in the batch transaction, so a failed batch leaves neither", async () => {
+		await expect(
+			workerJobRepository.enqueueMany([{ ...enqueueInput("job-rolled", "op-handed"), dependsOnJobId: "missing-parent" }], {
+				createOperation: { id: "op-handed", type: "test" },
+				knownOperationIds: ["op-handed"],
+			}),
+		).rejects.toMatchObject({ category: "not_found", code: "worker.dependency_not_found" });
+
+		expect(await workerOperationRepository.findById("op-handed")).toBeUndefined();
+		expect(await workerJobRepository.findItem("job-rolled")).toBeUndefined();
+	});
+
+	test("a repeated page under the same handed operation keeps one row", async () => {
+		const createOperation = { id: "op-page", type: "test" };
+		await workerJobRepository.enqueueMany([enqueueInput("job-page-1", "op-page")], {
+			createOperation,
+			knownOperationIds: ["op-page"],
+		});
+		await workerJobRepository.enqueueMany([enqueueInput("job-page-2", "op-page")], {
+			createOperation,
+			knownOperationIds: ["op-page"],
+		});
+
+		expect((await workerOperationRepository.findById("op-page"))?.totalItems).toBe(2);
+	});
 });

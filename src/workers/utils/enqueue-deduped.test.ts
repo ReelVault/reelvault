@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { EnqueueManyOptions } from "@/repositories/workers/worker-jobs/intake.repository";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
@@ -10,19 +11,22 @@ useTestDatabase();
 const WORKER_ID = "library-scan";
 const DEDUPE_KEY = "lib-1:all";
 
-function enqueueScanJob(operationId: string) {
-	return workerJobRepository.enqueue({
-		id: Bun.randomUUIDv7(),
-		workerId: WORKER_ID,
-		operationId,
-		dedupeKey: DEDUPE_KEY,
-		data: "{}",
-		priority: 0,
-		maxAttempts: 1,
-		backoffType: "fixed",
-		backoffDelayMs: 1_000,
-		runAt: new Date(),
-	});
+function enqueueScanJob(operationId: string, intakeOptions?: EnqueueManyOptions) {
+	return workerJobRepository.enqueue(
+		{
+			id: Bun.randomUUIDv7(),
+			workerId: WORKER_ID,
+			operationId,
+			dedupeKey: DEDUPE_KEY,
+			data: "{}",
+			priority: 0,
+			maxAttempts: 1,
+			backoffType: "fixed",
+			backoffDelayMs: 1_000,
+			runAt: new Date(),
+		},
+		intakeOptions,
+	);
 }
 
 /** Seeds a pending job for the dedupe key under its own operation, as an earlier scan trigger left it. */
@@ -65,8 +69,8 @@ describe("enqueueDeduped", () => {
 			type: "library-scanning",
 			reference: { type: "library", id: "lib-1" },
 			label: "library scan",
-			enqueue: async (operationId) => {
-				const job = await enqueueScanJob(operationId);
+			enqueue: async (operationId, intakeOptions) => {
+				const job = await enqueueScanJob(operationId, intakeOptions);
 
 				return { operationId: job.operationId };
 			},
@@ -94,9 +98,9 @@ describe("enqueueDeduped repeated triggers", () => {
 			type: "library-scanning",
 			reference: { type: "library", id: "lib-1" },
 			label: "library scan",
-			enqueue: async (operationId: string) => {
+			enqueue: async (operationId: string, intakeOptions?: EnqueueManyOptions) => {
 				enqueued.push(operationId);
-				const job = await enqueueScanJob(operationId);
+				const job = await enqueueScanJob(operationId, intakeOptions);
 
 				return { operationId: job.operationId };
 			},

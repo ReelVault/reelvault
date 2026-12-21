@@ -1,4 +1,5 @@
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
+import type { EnqueueManyOptions } from "@/repositories/workers/worker-jobs/intake.repository";
 import type { ActiveWorkerItem } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { metadataRefreshCoordinator } from "@/services/catalog/metadata/refresh/metadata-refresh.coordinator";
 import { DomainError, toDomainError } from "@/utils/errors/domain.errors";
@@ -13,10 +14,11 @@ import { workerService } from "@/workers/worker.service";
 export interface MediaFileRefreshOperationDependencies {
 	findById(mediaFileId: string): Promise<{ id: string; metadataId: string } | undefined>;
 	findActive(workerId: string, dedupeKey: string): Promise<ActiveWorkerItem | undefined>;
-	scheduleTechnical(mediaFileId: string, options: TaskSchedulingOptions): Promise<ActiveWorkerItem>;
+	scheduleTechnical(mediaFileId: string, options: TaskSchedulingOptions, intakeOptions?: EnqueueManyOptions): Promise<ActiveWorkerItem>;
 	scheduleMetadata(
 		data: { metadataId: string; trigger?: "scan" | "scheduled" | "bulk" },
 		options: TaskSchedulingOptions,
+		intakeOptions?: EnqueueManyOptions,
 	): Promise<ActiveWorkerItem>;
 	/** Records a full refresh behind the active metadata job reused below, so its scope is not dropped by the reuse. */
 	primeMetadata?(metadataId: string): void;
@@ -26,7 +28,7 @@ const defaultDependencies: MediaFileRefreshOperationDependencies = {
 	findById: async (mediaFileId) => await mediaRepository.findIdentity(mediaFileId),
 	findActive: (workerId, dedupeKey) => workerService.findActiveItem(workerId, dedupeKey),
 	scheduleTechnical: enqueueMediaFileTechnicalRefresh,
-	scheduleMetadata: (data, options) => enqueueMetadataRefresh(data, options),
+	scheduleMetadata: (data, options, intakeOptions) => enqueueMetadataRefresh(data, options, intakeOptions),
 	primeMetadata: (metadataId) => {
 		metadataRefreshCoordinator.prime(metadataId, "all", (scope) => refreshMetadataTask({ metadataId, scope, trigger: "scan" }), "refresh");
 	},
@@ -46,6 +48,7 @@ export class MediaFileRefreshService {
 		mediaFileId: string,
 		options: TaskSchedulingOptions = {},
 		knownMetadataId?: string,
+		intakeOptions?: EnqueueManyOptions,
 	): Promise<{ technicalTask: ActiveWorkerItem; metadataTask: ActiveWorkerItem }> {
 		return await runSafely(
 			this,
@@ -58,7 +61,7 @@ export class MediaFileRefreshService {
 
 				const activeTechnical = await this.dependencies.findActive("media-file-technical-refresh", mediaFileId);
 				assertOperationCompatibility(activeTechnical ? [activeTechnical] : [], options.operationId, "technical media refresh");
-				const technicalTask = activeTechnical ?? (await this.dependencies.scheduleTechnical(mediaFileId, options));
+				const technicalTask = activeTechnical ?? (await this.dependencies.scheduleTechnical(mediaFileId, options, intakeOptions));
 
 				// A metadata refresh already running (under any operation) is reused:
 				// the caller's refresh still needs the technical part, but scheduling a
@@ -74,6 +77,7 @@ export class MediaFileRefreshService {
 							...options,
 							dependsOnTaskIds: [technicalTask.id],
 						},
+						intakeOptions,
 					));
 
 				return { technicalTask, metadataTask };

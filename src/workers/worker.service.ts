@@ -5,6 +5,7 @@ import type {
 	WorkerJob as WorkerItemContract,
 	WorkerQueueStats,
 } from "@reelvault/sdk/common";
+import type { EnqueueManyOptions } from "@/repositories/workers/worker-jobs/intake.repository";
 import type { ActiveWorkerItem, WorkerItem } from "@/repositories/workers/worker-jobs.types";
 import type { WorkerOperationRecord, WorkerOperationStatus } from "@/repositories/workers/worker-operation.types";
 import { serverRescueService } from "@/system/server-rescue.service";
@@ -148,12 +149,16 @@ class WorkerService {
 		return this.registry.getAll();
 	}
 
-	addItem(workerId: string, data: unknown, options: AddWorkerItemOptions = {}): Promise<WorkerItem> {
-		return this.queue.enqueue(workerId, data, options);
+	addItem(workerId: string, data: unknown, options: AddWorkerItemOptions = {}, intakeOptions?: EnqueueManyOptions): Promise<WorkerItem> {
+		return this.queue.enqueue(workerId, data, options, intakeOptions);
 	}
 
-	addItems(workerId: string, entries: Array<{ data: unknown; options?: AddWorkerItemOptions }>): Promise<WorkerItem[]> {
-		return this.queue.enqueueMany(workerId, entries);
+	addItems(
+		workerId: string,
+		entries: Array<{ data: unknown; options?: AddWorkerItemOptions }>,
+		intakeOptions?: EnqueueManyOptions,
+	): Promise<WorkerItem[]> {
+		return this.queue.enqueueMany(workerId, entries, {}, intakeOptions);
 	}
 
 	findActiveItem(workerId: string, dedupeKey: string): Promise<ActiveWorkerItem | undefined> {

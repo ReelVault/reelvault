@@ -1,5 +1,6 @@
 import { and, asc, eq, inArray, isNotNull, isNull, lt, lte, ne, notInArray, or, type SQL, sql } from "drizzle-orm";
 import type { SQLiteUpdateSetSource } from "drizzle-orm/sqlite-core";
+
 import { MINUTE } from "@/config/server/server.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -11,6 +12,7 @@ import { type WorkerExecutionRecord, workerSchedulesRepository } from "@/reposit
 import { errorMessage } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { isNotNullish } from "@/utils/types/type.utils";
+
 import { cancelPendingIds, cascadeCancel, terminalizeRunning } from "./cancellation.writer";
 import { loadParentStatuses } from "./intake.repository";
 
@@ -260,23 +262,42 @@ export async function releaseClaimed(claims: ReadonlyArray<Pick<WorkerItem, "id"
 	return released;
 }
 
-/**
- * Records a task's progress on its job row and on the operation that groups it.
- * Both rows move in one transaction: two independent writes let a crash between
- * them leave the operation's progress behind the job's.
- */
-export async function updateProgress(id: string, progressPercent: number, claimToken?: string, operationId?: string): Promise<void> {
-	await databaseFactory.transaction(async (tx) => {
-		// The operation row follows only when this attempt still owns the job: a
-		// stale handler from a force-released attempt must not move the
-		// operation's percentage backwards after a newer attempt started.
-		const updated = await tx
-			.update(items)
-			.set({ progressPercent, updatedAt: new Date() })
-			.where(and(eq(items.id, id), ...(claimToken ? [eq(items.claimToken, claimToken)] : [])))
-			.returning({ id: items.id });
+/** One execution's latest progress, as the pool batches them. */
+export interface ProgressUpdate {
+	id: string;
+	progressPercent: number;
+	claimToken?: string | undefined;
+	operationId?: string | undefined;
+}
 
-		if (updated.length > 0 && operationId) await workerOperationRepository.updateProgress(operationId, progressPercent, tx);
+/** The job fields a report carries; nullable columns are normalized by the batcher. */
+export type ProgressReport = Pick<ProgressUpdate, "id"> & {
+	claimToken?: string | null | undefined;
+	operationId?: string | null | undefined;
+};
+
+/**
+ * The batched form of a progress write: every entry's job and operation
+ * rows move in one transaction, applied in entry order so the operation ends on
+ * the same percent a sequence of single writes would leave.
+ */
+export async function updateProgressBatch(entries: readonly ProgressUpdate[]): Promise<void> {
+	if (entries.length === 0) return;
+
+	await databaseFactory.transaction(async (tx) => {
+		for (const entry of entries) {
+			// The operation row follows only when this attempt still owns the job: a
+			// stale handler from a force-released attempt must not move the
+			// operation's percentage backwards after a newer attempt started.
+			const updated = await tx
+				.update(items)
+				.set({ progressPercent: entry.progressPercent, updatedAt: new Date() })
+				.where(and(eq(items.id, entry.id), ...(entry.claimToken ? [eq(items.claimToken, entry.claimToken)] : [])))
+				.returning({ id: items.id });
+
+			if (updated.length > 0 && entry.operationId)
+				await workerOperationRepository.updateProgress(entry.operationId, entry.progressPercent, tx);
+		}
 	});
 }
 

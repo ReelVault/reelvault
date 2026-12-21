@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { realtimeService } from "@/modules/realtime/realtime.service";
+import type { EnqueueManyOptions } from "@/repositories/workers/worker-jobs/intake.repository";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
@@ -11,18 +12,21 @@ import { workerOperationsService } from "./worker-operations.service";
 useTestDatabase();
 
 /** Inserts one pending job under the operation, as a batch enqueue does before it fails. */
-function insertJob(operationId: string) {
-	return workerJobRepository.enqueue({
-		id: Bun.randomUUIDv7(),
-		workerId: "w-enqueue",
-		operationId,
-		data: "{}",
-		priority: 0,
-		maxAttempts: 1,
-		backoffType: "exponential",
-		backoffDelayMs: 1_000,
-		runAt: new Date(),
-	});
+function insertJob(operationId: string, intakeOptions?: EnqueueManyOptions) {
+	return workerJobRepository.enqueue(
+		{
+			id: Bun.randomUUIDv7(),
+			workerId: "w-enqueue",
+			operationId,
+			data: "{}",
+			priority: 0,
+			maxAttempts: 1,
+			backoffType: "exponential",
+			backoffDelayMs: 1_000,
+			runAt: new Date(),
+		},
+		intakeOptions,
+	);
 }
 
 describe("enqueueWithOperation failure cleanup", () => {
@@ -32,9 +36,9 @@ describe("enqueueWithOperation failure cleanup", () => {
 		let jobId = "";
 
 		await expect(
-			enqueueWithOperation({ type: "test-worker" }, async (id) => {
+			enqueueWithOperation({ type: "test-worker" }, async (id, intakeOptions) => {
 				operationId = id;
-				jobId = (await insertJob(id)).id;
+				jobId = (await insertJob(id, intakeOptions)).id;
 
 				throw failure;
 			}),
@@ -66,13 +70,26 @@ describe("enqueueWithOperation failure cleanup", () => {
 	});
 
 	test("returns the enqueue result with its operation id and keeps the operation on success", async () => {
-		const { operationId, result } = await enqueueWithOperation({ type: "test-worker" }, async (id) => {
-			await insertJob(id);
+		const { operationId, result } = await enqueueWithOperation({ type: "test-worker" }, async (id, intakeOptions) => {
+			await insertJob(id, intakeOptions);
 
 			return "queued-job";
 		});
 
 		expect(result).toBe("queued-job");
+		expect(await workerOperationRepository.findById(operationId)).toMatchObject({ id: operationId, type: "test-worker" });
+	});
+
+	test("does not commit the operation before its first job", async () => {
+		let visibleDuringEnqueue: unknown;
+		const { operationId } = await enqueueWithOperation({ type: "test-worker" }, async (id, intakeOptions) => {
+			// The row rides the intake transaction, so a read before that
+			// transaction starts must not see it (the old insert committed first).
+			visibleDuringEnqueue = await workerOperationRepository.findById(id);
+			await insertJob(id, intakeOptions);
+		});
+
+		expect(visibleDuringEnqueue).toBeUndefined();
 		expect(await workerOperationRepository.findById(operationId)).toMatchObject({ id: operationId, type: "test-worker" });
 	});
 
@@ -87,8 +104,8 @@ describe("enqueueWithOperation failure cleanup", () => {
 		);
 
 		try {
-			const { operationId } = await enqueueWithOperation({ type: "test-worker" }, async (id) => {
-				await insertJob(id);
+			const { operationId } = await enqueueWithOperation({ type: "test-worker" }, async (id, intakeOptions) => {
+				await insertJob(id, intakeOptions);
 			});
 
 			expect(await workerOperationRepository.findById(operationId)).toMatchObject({

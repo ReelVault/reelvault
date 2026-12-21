@@ -735,6 +735,9 @@ describe("worker execution pool: progress reporting", () => {
 		setSystemTime(new Date(BASE));
 		await insertPendingJob(3);
 		const item = await claimJob();
+		// Short coalescing window: the test observes the batched write without waiting a second.
+		const progressPool = new WorkerExecutionPoolService(undefined, { progress: { flushWindowMs: 20 } });
+		progressPool.setRunnerId(RUNNER_ID);
 		let progressFrames = 0;
 		activeStubs.push(
 			stubMethod(realtimeService, "broadcastToAdmins", (event: string) => {
@@ -755,18 +758,21 @@ describe("worker execution pool: progress reporting", () => {
 			// 100 bypasses the throttle window.
 			setSystemTime(new Date(BASE + 3_200));
 			await updateProgress?.(100);
+			// The report is batched: its row lands with the next flush, not on return.
+			await waitFor(async () => (await jobRow())?.progressPercent === 100);
 			percentAtHundred = (await jobRow())?.progressPercent ?? -1;
 
 			return { ok: true };
 		};
 
-		// Three progress writes (42, 43, 100) plus the one terminal transaction.
+		// Two progress batches (the report pending when the drain starts, then the
+		// final 100) plus the one terminal transaction: the reports coalesce.
 		const { count } = await withTopLevelTransactionCount(async () => {
-			pool.start(makeDefinition(handler, 60_000), item);
-			await pool.drain();
+			progressPool.start(makeDefinition(handler, 60_000), item);
+			await progressPool.drain();
 		});
 
-		expect(count).toBe(4);
+		expect(count).toBe(3);
 		expect(progressFrames).toBe(3);
 		expect(percentAtHundred).toBe(100);
 		expect(await jobRow()).toMatchObject({ status: "completed", progressPercent: 100 });

@@ -6,6 +6,7 @@ import { serverConfig } from "@/config/server/server.config";
 import { MINUTE } from "@/config/server/server.constants";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
+import type { EnqueueManyOptions } from "@/repositories/workers/worker-jobs/intake.repository";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { workerSchedulesRepository } from "@/repositories/workers/worker-schedules.repository";
 import { backupManifestPath, writeBackupManifest } from "@/services/admin/database/backup-manifest.utils";
@@ -567,11 +568,15 @@ describe("WorkerSchedulerService.runWorkerCategoryManually order and failure out
 			["w-e", 30],
 		]);
 		activeStubs.push(
-			stubMethod(queue, "enqueue", async (workerId: string, data: unknown, options?: AddWorkerItemOptions) => {
-				await Bun.sleep(delays.get(workerId) ?? 0);
+			stubMethod(
+				queue,
+				"enqueue",
+				async (workerId: string, data: unknown, options?: AddWorkerItemOptions, intakeOptions?: EnqueueManyOptions) => {
+					await Bun.sleep(delays.get(workerId) ?? 0);
 
-				return originalEnqueue(workerId, data, options);
-			}),
+					return originalEnqueue(workerId, data, options, intakeOptions);
+				},
+			),
 		);
 
 		const result = await scheduler.runWorkerCategoryManually("database_optimization");
@@ -605,8 +610,8 @@ describe("WorkerSchedulerService.runWorkerCategoryManually order and failure out
 		const queue = getWorkerRuntime().queue;
 		const originalEnqueue = queue.enqueue.bind(queue);
 		activeStubs.push(
-			stubMethod(queue, "enqueue", (workerId: string, data: unknown, options?: AddWorkerItemOptions) =>
-				workerId === "f-b" ? Promise.reject(new Error("enqueue boom")) : originalEnqueue(workerId, data, options),
+			stubMethod(queue, "enqueue", (workerId: string, data: unknown, options?: AddWorkerItemOptions, intakeOptions?: EnqueueManyOptions) =>
+				workerId === "f-b" ? Promise.reject(new Error("enqueue boom")) : originalEnqueue(workerId, data, options, intakeOptions),
 			),
 		);
 

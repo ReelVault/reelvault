@@ -7,6 +7,7 @@ import type {
 	WorkerQueueStats,
 	WorkerSummary,
 } from "@reelvault/sdk/common";
+
 import { serverConfig } from "@/config/server/server.config";
 import { MINUTE } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
@@ -267,7 +268,7 @@ export class WorkerSchedulerService {
 			// operation when the job attached to the winner's row instead.
 			await enqueueWithOperation(
 				{ type: workerId, reference: { type: "worker", id: workerId } },
-				(opId) => getWorkerRuntime().queue.enqueue(workerId, data, { dedupeKey, operationId: opId }),
+				(opId, intakeOptions) => getWorkerRuntime().queue.enqueue(workerId, data, { dedupeKey, operationId: opId }, intakeOptions),
 				{ operationId, isAttached: attachedToOperation },
 			);
 
@@ -359,13 +360,18 @@ export class WorkerSchedulerService {
 		// with its own operation, so drop the freshly created one.
 		const { operationId, result: job } = await enqueueWithOperation(
 			{ type: workerId, reference: { type: "worker", id: workerId } },
-			(opId) =>
-				getWorkerRuntime().queue.enqueue(workerId, data, {
-					dedupeKey: `manual:${workerId}`,
-					// Negative = highest priority (claim sorts ascending).
-					priority: -10,
-					operationId: opId,
-				}),
+			(opId, intakeOptions) =>
+				getWorkerRuntime().queue.enqueue(
+					workerId,
+					data,
+					{
+						dedupeKey: `manual:${workerId}`,
+						// Negative = highest priority (claim sorts ascending).
+						priority: -10,
+						operationId: opId,
+					},
+					intakeOptions,
+				),
 			{ isAttached: attachedToOperation },
 		);
 

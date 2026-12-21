@@ -1,5 +1,6 @@
 import { serverConfig } from "@/config/server/server.config";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
+import type { EnqueueManyOptions } from "@/repositories/workers/worker-jobs/intake.repository";
 import { workerSchedulesRepository } from "@/repositories/workers/worker-schedules.repository";
 import { catalogChangedSinceAudit, type MediaAuditRunResult, runMediaFileAudit } from "@/services/media/media-files/media-file-audit.utils";
 import { withDomainError } from "@/utils/errors/domain.errors";
@@ -66,8 +67,9 @@ const mediaFileAuditReportEnqueue = defineWorkerEnqueue<MediaFileAuditReportData
 export function enqueueMediaFileAuditReport(
 	options: WorkerEnqueueOptions = {},
 	data: MediaFileAuditReportData = {},
+	intakeOptions?: EnqueueManyOptions,
 ): ReturnType<typeof mediaFileAuditReportEnqueue.enqueue> {
-	return mediaFileAuditReportEnqueue.enqueue(data, options);
+	return mediaFileAuditReportEnqueue.enqueue(data, options, intakeOptions);
 }
 
 // ─── Task Functions ───────────────────────────────────────────────────────────

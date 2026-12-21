@@ -8,6 +8,7 @@ import {
 	type PluginJobHandle,
 	type PluginJobRegistration,
 } from "@reelvault/sdk/plugin";
+
 import { resourceAllocator } from "@/system/resource-allocator.service";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
@@ -125,7 +126,7 @@ async function enqueuePluginJob(pluginId: string, name: string, data: unknown, o
 	const namespacedName = namespacedId(pluginId, name);
 	const { result: queuedItem } = await enqueueWithOperation(
 		{ type: namespacedName, reference: normalizedOptions?.reference ?? { type: "plugin", id: pluginId } },
-		(opId) => workerService.addItem(namespacedName, data, { ...normalizedOptions, operationId: opId }),
+		(opId, intakeOptions) => workerService.addItem(namespacedName, data, { ...normalizedOptions, operationId: opId }, intakeOptions),
 		{
 			operationId: normalizedOptions?.operationId,
 			// A dedupe hit keeps the existing row (and its operation) — drop the
@@ -163,7 +164,7 @@ async function enqueueManyPluginJobs(
 	const namespacedName = namespacedId(pluginId, name);
 	const { result: queuedItems } = await enqueueWithOperation(
 		{ type: namespacedName, reference: commonOptions?.reference ?? { type: "plugin", id: pluginId } },
-		(opId) =>
+		(opId, intakeOptions) =>
 			workerService.addItems(
 				namespacedName,
 				normalizedItems.map((item) => ({
@@ -173,6 +174,7 @@ async function enqueueManyPluginJobs(
 						operationId: item.options?.operationId ?? opId,
 					},
 				})),
+				intakeOptions,
 			),
 		{
 			operationId: commonOptions?.operationId,

@@ -1,4 +1,5 @@
 import type { AddWorkerItemOptions, WorkerDefinition } from "@reelvault/sdk/common";
+import type { EnqueueManyOptions } from "@/repositories/workers/worker-jobs/intake.repository";
 import type { ActiveWorkerItem, WorkerItem } from "@/repositories/workers/worker-jobs.types";
 import { DomainError } from "@/utils/errors/domain.errors";
 
@@ -18,11 +19,12 @@ export interface WorkerRuntimePool {
 }
 
 export interface WorkerRuntimeQueue {
-	enqueue(workerId: string, data: unknown, options?: AddWorkerItemOptions): Promise<WorkerItem>;
+	enqueue(workerId: string, data: unknown, options?: AddWorkerItemOptions, intakeOptions?: EnqueueManyOptions): Promise<WorkerItem>;
 	enqueueMany(
 		workerId: string,
 		entries: Array<{ data: unknown; options?: AddWorkerItemOptions }>,
-		options?: { countOperationTotals?: boolean },
+		options?: EnqueueManyOptions,
+		intakeOptions?: EnqueueManyOptions,
 	): Promise<WorkerItem[]>;
 	findActive(workerId: string, dedupeKey: string): Promise<ActiveWorkerItem | undefined>;
 	cancelAllPending(workerId: string): Promise<number>;

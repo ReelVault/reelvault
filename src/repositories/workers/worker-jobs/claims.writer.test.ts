@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { countStatements } from "../../../../tests/helpers/statement-count.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { cancelRunningWithSchedule, complete, postponePending, type ScheduleFold, updateProgress } from "./claims.writer";
+import { cancelRunningWithSchedule, complete, postponePending, type ScheduleFold, updateProgressBatch } from "./claims.writer";
 
 const { sqlite } = useTestDatabase();
 
@@ -73,12 +73,12 @@ describe("progress writes", () => {
 		seedRunningJobs(2);
 		sqlite().run("UPDATE worker_operations SET progress_percent = 40 WHERE id = 'op-1'");
 
-		await updateProgress("job-0", 90, "stale-token", "op-1");
+		await updateProgressBatch([{ id: "job-0", progressPercent: 90, claimToken: "stale-token", operationId: "op-1" }]);
 
 		expect(jobProgressPercent("job-0")).toBeNull();
 		expect(operationProgressPercent()).toBe(40);
 
-		await updateProgress("job-0", 75, "token-0", "op-1");
+		await updateProgressBatch([{ id: "job-0", progressPercent: 75, claimToken: "token-0", operationId: "op-1" }]);
 
 		expect(jobProgressPercent("job-0")).toBe(75);
 		expect(operationProgressPercent()).toBe(75);

@@ -1,4 +1,5 @@
 import { and, desc, eq, inArray, type SQL, sql } from "drizzle-orm";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { filterLike } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
@@ -9,6 +10,7 @@ import type { WorkerItemSummary } from "@/repositories/workers/worker-jobs/worke
 import type { WorkerOperation, WorkerOperationRecord, WorkerOperationStatus } from "@/repositories/workers/worker-operation.types";
 import { ACTIVE_STATUSES, jobs, operations } from "@/repositories/workers/worker-operation.utils";
 import { unique } from "@/utils/array/array.utils";
+
 import { EMPTY_SCAN_PROGRESS, type ScanProgress } from "./scan-progress.types";
 
 const operationsAccess = defineTableAccess("workerOperations", { primaryKeyColumn: "id" });
@@ -223,6 +225,9 @@ export async function listOperationItems(
 		offset: options.offset ?? 0,
 		findMany: async (page) => await readWorkerJobSummaryPage(client, page),
 		count: () => jobsAccess.count({ where }),
+		// Only filter values key the total; the admin page polls the same
+		// operation page every few seconds and must not rescan 100k jobs each time.
+		countKey: { operationId, status: options.status ?? null, search: options.search ?? null },
 	});
 
 	return { items: rows, total };

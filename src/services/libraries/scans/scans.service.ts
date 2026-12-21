@@ -9,6 +9,7 @@ import { assertFound } from "@/utils/errors/domain.errors";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { enqueueLibraryScan } from "@/workers/definitions/libraries/library-scan.worker";
 import { enqueueDeduped } from "@/workers/utils/enqueue-deduped.utils";
+
 import { buildLibraryScanDedupeKey, LIBRARY_SCAN_CATCH_UP_SUFFIX } from "./scan-dedupe.utils";
 
 interface ScanRequest {
@@ -25,7 +26,7 @@ async function triggerLibraryScan(data: ScanRequest, dedupeKey: string) {
 		type: "library-scanning",
 		reference: { type: "library", id: data.libraryId },
 		label: "library scan",
-		enqueue: (operationId) => enqueueLibraryScan(data, { operationId }),
+		enqueue: (operationId, intakeOptions) => enqueueLibraryScan(data, { operationId }, undefined, intakeOptions),
 		onDeduped: (operationId) => queueCatchUpScan(data, dedupeKey, operationId),
 	});
 }

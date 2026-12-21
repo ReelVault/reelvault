@@ -1,4 +1,5 @@
 import type { AddWorkerItemOptions, AdminWorkerJobsQuery, WorkerDefinition } from "@reelvault/sdk/common";
+import type { EnqueueManyOptions } from "@/repositories/workers/worker-jobs/intake.repository";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import type { ActiveWorkerItem, EnqueueWorkerItemInput, WorkerItem } from "@/repositories/workers/worker-jobs.types";
 import { DomainError } from "@/utils/errors/domain.errors";
@@ -23,20 +24,22 @@ export class WorkerQueueService {
 		this.onEnqueueCallback = callback;
 	}
 
-	async enqueue(workerId: string, data: unknown, options: AddWorkerItemOptions = {}): Promise<WorkerItem> {
+	async enqueue(
+		workerId: string,
+		data: unknown,
+		options: AddWorkerItemOptions = {},
+		intakeOptions: EnqueueManyOptions = {},
+	): Promise<WorkerItem> {
 		const definition = getWorkerRuntime().registry.get(workerId);
 		if (!definition) throw new DomainError("not_found", `Worker "${workerId}" is not registered`, { code: "worker.not_found" });
 
 		const { result } = await enqueueWithOperation(
 			{ type: workerId, reference: { type: "worker", id: workerId } },
-			(operationId) =>
-				workerJobRepository.enqueue(
-					this.buildWorkerItemInput(workerId, data, { ...options, operationId }, definition),
-					// No caller-supplied operation: the helper just created this one,
-					// so the intake transaction need not re-select it. A supplied id
-					// keeps the full existence/cancellation validation.
-					options.operationId === undefined ? { knownOperationIds: [operationId] } : undefined,
-				),
+			(operationId, operationOptions) =>
+				workerJobRepository.enqueue(this.buildWorkerItemInput(workerId, data, { ...options, operationId }, definition), {
+					...intakeOptions,
+					...operationOptions,
+				}),
 			{
 				operationId: options.operationId,
 				// A dedupe hit returns the *existing* row with its own operation.
@@ -52,7 +55,8 @@ export class WorkerQueueService {
 	async enqueueMany(
 		workerId: string,
 		entries: Array<{ id?: string; data: unknown; options?: AddWorkerItemOptions }>,
-		enqueueOptions: { countOperationTotals?: boolean } = {},
+		enqueueOptions: EnqueueManyOptions = {},
+		intakeOptions: EnqueueManyOptions = {},
 	): Promise<WorkerItem[]> {
 		if (entries.length === 0) return [];
 
@@ -68,14 +72,13 @@ export class WorkerQueueService {
 		if (entries.some((entry) => !entry.options?.operationId)) {
 			({ result: items } = await enqueueWithOperation(
 				{ type: workerId, reference: { type: "worker", id: workerId } },
-				// The shared operation was just created by the helper; entries that
-				// carry their own operation id are still validated inside the intake.
-				(operationId) => workerJobRepository.enqueueMany(buildInputs(operationId), { ...enqueueOptions, knownOperationIds: [operationId] }),
+				(operationId, operationOptions) =>
+					workerJobRepository.enqueueMany(buildInputs(operationId), { ...enqueueOptions, ...intakeOptions, ...operationOptions }),
 				// Every entry losing the dedupe race leaves the shared operation with no items.
 				{ isAttached: anyAttachedToOperation },
 			));
 		} else {
-			items = await workerJobRepository.enqueueMany(buildInputs(), enqueueOptions);
+			items = await workerJobRepository.enqueueMany(buildInputs(), { ...enqueueOptions, ...intakeOptions });
 		}
 
 		this.onEnqueueCallback?.();

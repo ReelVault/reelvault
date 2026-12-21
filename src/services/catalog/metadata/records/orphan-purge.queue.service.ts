@@ -14,10 +14,11 @@ export async function queueMetadataOrphanPurge(context?: AdminAuditContext): Pro
 	return await runSafely(metadataLog, "queueDeleteOrphans", async () => {
 		const { operationId } = await enqueueWithOperation(
 			{ type: "metadata-orphans-purge", reference: { type: "metadata-orphans", id: "all" } },
-			async (opId) => {
+			async (opId, intakeOptions) => {
 				const job = await enqueueMetadataOrphanPurge(
 					{ actorUserId: context?.actorUserId, requestId: context?.requestId },
 					{ operationId: opId },
+					intakeOptions,
 				);
 				// A concurrent request dedupes onto the running sweep; without this
 				// guard the fresh operation would linger pending with zero jobs.

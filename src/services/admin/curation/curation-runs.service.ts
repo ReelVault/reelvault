@@ -1,4 +1,5 @@
 import type { OperationQueuedResponse } from "@reelvault/sdk/common";
+
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { getLibraryForScan } from "@/services/libraries/crud.service";
@@ -10,6 +11,7 @@ import {
 } from "@/workers/definitions/libraries/library-errors-check.worker";
 import { enqueueMediaFileAuditReport } from "@/workers/definitions/media/media-file-audit.worker";
 import { enqueueDeduped } from "@/workers/utils/enqueue-deduped.utils";
+
 import { curatorLog } from "./curator.logger";
 
 /** Queues the metadata match audit over the whole catalog; suspect files become `audit` findings. */
@@ -20,7 +22,7 @@ export async function queueCurationAudit(context?: AdminAuditContext): Promise<O
 			type: "media-files-audit",
 			reference: { type: "media-files", id: "all" },
 			label: "media file audit",
-			enqueue: (operationId) => enqueueMediaFileAuditReport({ operationId }),
+			enqueue: (operationId, intakeOptions) => enqueueMediaFileAuditReport({ operationId }, {}, intakeOptions),
 			onDeduped: () => curatorLog.logger.info("Media audit is already running — the request was folded into the active sweep"),
 		});
 
@@ -53,7 +55,7 @@ export async function queueCurationDecodeCheck(
 			type: "library-errors-check",
 			reference: { type: "library-errors", id: dedupeKey },
 			label: "library error check",
-			enqueue: (operationId) => enqueueLibraryErrorsCheck(data, { operationId }),
+			enqueue: (operationId, intakeOptions) => enqueueLibraryErrorsCheck(data, { operationId }, intakeOptions),
 			onDeduped: () => curatorLog.logger.info("Decode check is already running — the request was folded into it", { dedupeKey }),
 		});
 

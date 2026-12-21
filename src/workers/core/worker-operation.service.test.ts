@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import type { EnqueueManyOptions } from "@/repositories/workers/worker-jobs/intake.repository";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { seededRandom } from "../../../tests/helpers/random.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
@@ -13,19 +14,22 @@ const STEPS = ["enqueue", "duplicate", "failing", "cancel"] as const;
 
 type Step = (typeof STEPS)[number];
 
-function enqueueUnder(operationId: string, key: string) {
-	return workerJobRepository.enqueue({
-		id: Bun.randomUUIDv7(),
-		workerId: WORKER_ID,
-		operationId,
-		dedupeKey: key,
-		data: "{}",
-		priority: 0,
-		maxAttempts: 1,
-		backoffType: "exponential",
-		backoffDelayMs: 1_000,
-		runAt: new Date(),
-	});
+function enqueueUnder(operationId: string, key: string, intakeOptions?: EnqueueManyOptions) {
+	return workerJobRepository.enqueue(
+		{
+			id: Bun.randomUUIDv7(),
+			workerId: WORKER_ID,
+			operationId,
+			dedupeKey: key,
+			data: "{}",
+			priority: 0,
+			maxAttempts: 1,
+			backoffType: "exponential",
+			backoffDelayMs: 1_000,
+			runAt: new Date(),
+		},
+		intakeOptions,
+	);
 }
 
 /** Returns the change in the number of active operations; `activeKeys` is the script's own state. */
@@ -43,8 +47,8 @@ async function runStep(step: Step, key: string, activeKeys: Set<string>): Promis
 	if (step === "failing") {
 		const failure = new Error("scripted enqueue failure");
 		await expect(
-			enqueueWithOperation({ type: WORKER_ID }, async (operationId) => {
-				await enqueueUnder(operationId, key);
+			enqueueWithOperation({ type: WORKER_ID }, async (operationId, intakeOptions) => {
+				await enqueueUnder(operationId, key, intakeOptions);
 				throw failure;
 			}),
 		).rejects.toBe(failure);
@@ -52,7 +56,7 @@ async function runStep(step: Step, key: string, activeKeys: Set<string>): Promis
 		return 0;
 	}
 
-	await enqueueWithOperation({ type: WORKER_ID }, (operationId) => enqueueUnder(operationId, key), {
+	await enqueueWithOperation({ type: WORKER_ID }, (operationId, intakeOptions) => enqueueUnder(operationId, key, intakeOptions), {
 		isAttached: attachedToOperation,
 	});
 	if (step === "enqueue") {

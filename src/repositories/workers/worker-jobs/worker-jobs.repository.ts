@@ -1,5 +1,6 @@
 import type { WorkerItemStats } from "@/repositories/workers/worker-jobs.types";
 import { MemoryCache } from "@/utils/cache/memory.cache";
+
 import {
 	cancelAllPending,
 	cancelAllRunning,
@@ -23,7 +24,6 @@ import {
 	releaseClaimed,
 	requeueRunning,
 	retry,
-	updateProgress,
 } from "./claims.writer";
 import {
 	enqueue,
@@ -70,7 +70,6 @@ class WorkerJobRepository {
 	readonly findPendingWorkerIdsAmong = findPendingWorkerIdsAmong;
 	readonly claimNextBatch = claimNextBatch;
 	readonly claimNextBatchMany = claimNextBatchMany;
-	readonly updateProgress = updateProgress;
 	readonly complete = complete;
 	readonly retry = retry;
 	readonly fail = fail;

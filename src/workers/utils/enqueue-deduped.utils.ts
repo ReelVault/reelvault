@@ -1,3 +1,4 @@
+import type { EnqueueManyOptions } from "@/repositories/workers/worker-jobs/intake.repository";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { attachedToOperation, enqueueWithOperation } from "@/workers/core/worker-operation.service";
 
@@ -38,7 +39,7 @@ export async function enqueueDeduped(options: {
 	reference: { type: string; id: string };
 	/** Human-readable trigger name for the inconsistency error, e.g. `"library scan"`. */
 	label: string;
-	enqueue: (operationId: string) => Promise<{ operationId?: string | null | undefined }>;
+	enqueue: (operationId: string, intakeOptions: EnqueueManyOptions) => Promise<{ operationId?: string | null | undefined }>;
 	/** Called when an equivalent task is already active and this enqueue was skipped. */
 	onDeduped?: ((operationId: string) => Promise<void> | void) | undefined;
 }): Promise<DedupedEnqueue> {
@@ -66,8 +67,8 @@ export async function enqueueDeduped(options: {
 	try {
 		const { result } = await enqueueWithOperation(
 			{ type: options.type, reference: options.reference },
-			async (enqueuedOperationId) => {
-				const enqueued = await options.enqueue(enqueuedOperationId);
+			async (enqueuedOperationId, intakeOptions) => {
+				const enqueued = await options.enqueue(enqueuedOperationId, intakeOptions);
 				if (!enqueued.operationId)
 					throw new DomainError("internal", `${options.label} operation was not attached to its task`, { code: "worker.enqueue_failed" });
 

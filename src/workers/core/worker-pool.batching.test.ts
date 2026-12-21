@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+
 import type { WorkerDefinition } from "@reelvault/sdk/common";
+
 import { type WorkerItem, workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
+
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { withTopLevelTransactionCount } from "../../../tests/helpers/transaction-count.helper";
 import { waitFor } from "../../../tests/helpers/wait.helper";
@@ -62,6 +65,14 @@ function jobRow(id: string): { id: string; status: string; result: string | null
 		status: string;
 		result: string | null;
 	};
+}
+
+function reportedJobs(operationId: string): number {
+	const row = sqlite()
+		.query("SELECT count(*) AS reported FROM worker_jobs WHERE operation_id = ? AND progress_percent = 50")
+		.get(operationId) as { reported: number };
+
+	return row.reported;
 }
 
 function counters(operationId: string): Counters {
@@ -135,6 +146,97 @@ describe("worker execution pool: terminal batching", () => {
 			cancelled: 0,
 			status: "completed",
 		});
+	});
+});
+
+describe("worker execution pool: progress batching", () => {
+	/** Reports 50 once, then parks until the gate opens, so only progress writes happen in the window. */
+	function reportingDefinition(gate: Promise<void>): WorkerDefinition {
+		return {
+			id: WORKER_ID,
+			handler: async ({ updateProgress }) => {
+				await updateProgress(50);
+				await gate;
+
+				return {};
+			},
+		};
+	}
+
+	function gatedPool(batching: { progress?: { flushWindowMs?: number; maxSize?: number } }): WorkerExecutionPoolService {
+		const target = new WorkerExecutionPoolService(10_000, batching);
+		target.setRunnerId(RUNNER_ID);
+
+		return target;
+	}
+
+	async function countProgressTransactions(target: WorkerExecutionPoolService, jobs: readonly WorkerItem[], gate: Promise<void>) {
+		return await withTopLevelTransactionCount(async () => {
+			const definition = reportingDefinition(gate);
+			for (const job of jobs) target.start(definition, job);
+			await waitFor(() => reportedJobs("op-progress") === jobs.length);
+		});
+	}
+
+	test("writes 32 executions' progress reports in at most three transactions", async () => {
+		seedOperation("op-progress", 32);
+		const jobs = await claimJobs(32);
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const target = gatedPool({ progress: { flushWindowMs: 20 } });
+		try {
+			const { count } = await countProgressTransactions(target, jobs, gate);
+
+			expect(count).toBeLessThanOrEqual(3);
+		} finally {
+			release();
+			await target.drain();
+		}
+	});
+
+	test("reports the per-report baseline as 32 transactions for the same burst", async () => {
+		seedOperation("op-progress", 32);
+		const jobs = await claimJobs(32);
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const target = gatedPool({ progress: { flushWindowMs: LONG_FLUSH_WINDOW_MS, maxSize: 1 } });
+		try {
+			const { count } = await countProgressTransactions(target, jobs, gate);
+
+			expect(count).toBe(32);
+		} finally {
+			release();
+			await target.drain();
+		}
+	});
+
+	test("commits the last progress report before its terminal outcome", async () => {
+		seedOperation("op-progress", 1);
+		const jobs = await claimJobs(1);
+		sqlite().run(
+			"CREATE TRIGGER require_progress_before_completion BEFORE UPDATE ON worker_jobs WHEN NEW.status = 'completed' BEGIN SELECT CASE WHEN (SELECT progress_percent FROM worker_jobs WHERE id = NEW.id) = 42 THEN 1 ELSE RAISE(ABORT, 'progress not committed') END; END",
+		);
+		const target = gatedPool({ progress: { flushWindowMs: LONG_FLUSH_WINDOW_MS } });
+		target.start(
+			{
+				id: WORKER_ID,
+				handler: async ({ updateProgress }) => {
+					await updateProgress(42);
+
+					return {};
+				},
+			},
+			jobs[0] as WorkerItem,
+		);
+		await target.drain();
+
+		// The terminal write itself sets progress 100; the trigger proved 42 was
+		// committed first, and the completion landed instead of failing.
+		expect(jobRow("job-0")).toMatchObject({ status: "completed" });
 	});
 });
 

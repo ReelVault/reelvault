@@ -1,11 +1,13 @@
 import { serverConfig } from "@/config/server/server.config";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
+import type { EnqueueManyOptions } from "@/repositories/workers/worker-jobs/intake.repository";
 import { withDomainError } from "@/utils/errors/domain.errors";
 import type { ApplicationContext } from "@/utils/safe-execute/task-context.types";
 import { type ScanAndEnqueueResult, scanAndEnqueueTask } from "@/workers/utils/scan-and-enqueue.service";
 import { toApplicationContext } from "@/workers/utils/task-context.mapper";
 import { defineWorkerEnqueue } from "@/workers/utils/worker-enqueue.utils";
 import { createWorkerDefinition, type WorkerEnqueueOptions } from "@/workers/worker.types";
+
 import { enqueueMediaFileRefreshBatch } from "./media-file-refresh-batch.service";
 
 export interface MediaFilesRefreshAllTaskDependencies {
@@ -56,6 +58,6 @@ const allMediaFilesRefreshEnqueue = defineWorkerEnqueue<Record<string, never>>(m
 	reference: { type: "media-files", id: "all" },
 }));
 
-export function enqueueAllMediaFilesRefresh(options: WorkerEnqueueOptions = {}) {
-	return allMediaFilesRefreshEnqueue.enqueue({}, options);
+export function enqueueAllMediaFilesRefresh(options: WorkerEnqueueOptions = {}, intakeOptions?: EnqueueManyOptions) {
+	return allMediaFilesRefreshEnqueue.enqueue({}, options, intakeOptions);
 }

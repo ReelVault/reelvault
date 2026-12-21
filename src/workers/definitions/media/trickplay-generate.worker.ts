@@ -66,11 +66,12 @@ export const trickplayGenerateWorker = withClaimPacing(
 export async function enqueueTrickplayGeneration(mediaFileId: string, options: WorkerEnqueueOptions = {}) {
 	const { result } = await enqueueWithOperation(
 		{ type: trickplayGenerateWorker.id, reference: { type: "media-file", id: mediaFileId } },
-		(operationId) =>
+		(operationId, intakeOptions) =>
 			workerService.addItem(
 				trickplayGenerateWorker.id,
 				{ mediaFileId },
 				{ ...options, ...trickplayQueueOptions(mediaFileId), operationId },
+				intakeOptions,
 			),
 		// A dedupe hit keeps the existing job (and its operation) — drop the fresh one.
 		{ isAttached: attachedToOperation },
@@ -104,8 +105,13 @@ export async function enqueueTrickplayGenerationForLibrary(mediaFileId: string, 
 		// helper drops a freshly created operation that ended up with zero items.
 		const { result } = await enqueueWithOperation(
 			{ type: trickplayGenerateWorker.id, reference: { type: "library", id: libraryId } },
-			(operationId) =>
-				workerService.addItem(trickplayGenerateWorker.id, { mediaFileId }, { ...trickplayQueueOptions(mediaFileId), operationId }),
+			(operationId, intakeOptions) =>
+				workerService.addItem(
+					trickplayGenerateWorker.id,
+					{ mediaFileId },
+					{ ...trickplayQueueOptions(mediaFileId), operationId },
+					intakeOptions,
+				),
 			{ operationId: existing?.id, isAttached: attachedToOperation },
 		);
 
@@ -124,13 +130,14 @@ export async function enqueueTrickplayGenerationMany(
 
 	const { operationId, result: items } = await enqueueWithOperation(
 		{ type: trickplayGenerateWorker.id, reference: { type: "media-file", id: "all" } },
-		(opId) =>
+		(opId, intakeOptions) =>
 			workerService.addItems(
 				trickplayGenerateWorker.id,
 				mediaFileIds.map((mediaFileId) => ({
 					data: { mediaFileId },
 					options: { ...trickplayQueueOptions(mediaFileId), operationId: opId },
 				})),
+				intakeOptions,
 			),
 		{ isAttached: anyAttachedToOperation },
 	);

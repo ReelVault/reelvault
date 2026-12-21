@@ -10,6 +10,7 @@ import { scanBlockedPathsRepository } from "@/repositories/libraries/scan-blocke
 import { scanFindingsRepository } from "@/repositories/libraries/scan-findings.repository";
 import { scanStateRepository } from "@/repositories/libraries/scan-state.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
+import type { EnqueueManyOptions } from "@/repositories/workers/worker-jobs/intake.repository";
 import { EMPTY_SCAN_PROGRESS, type ScanProgress } from "@/repositories/workers/worker-operation/scan-progress.types";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { buildLibraryScanDedupeKey } from "@/services/libraries/scans/scan-dedupe.utils";
@@ -286,13 +287,19 @@ export async function enqueueLibraryScan(
 	options: WorkerEnqueueOptions = {},
 	/** Override for catch-up scans that must not collide with the primary scan's key. */
 	dedupeKey?: string,
+	intakeOptions?: EnqueueManyOptions,
 ): Promise<LibraryScanSchedule> {
-	const task = await workerService.addItem(libraryScanWorker.id, data, {
-		...options,
-		priority: options.priority ?? LIBRARY_SCAN_PRIORITY,
-		dedupeKey: dedupeKey ?? buildLibraryScanDedupeKey(data.libraryId, data.pathId),
-		reference: { type: "library", id: data.libraryId },
-	});
+	const task = await workerService.addItem(
+		libraryScanWorker.id,
+		data,
+		{
+			...options,
+			priority: options.priority ?? LIBRARY_SCAN_PRIORITY,
+			dedupeKey: dedupeKey ?? buildLibraryScanDedupeKey(data.libraryId, data.pathId),
+			reference: { type: "library", id: data.libraryId },
+		},
+		intakeOptions,
+	);
 
 	return { operationId: task.operationId ?? undefined, taskId: task.id };
 }

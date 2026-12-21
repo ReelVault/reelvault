@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+
 import type { DatabaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
+
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { workerOperationRepository } from "./worker-operation.repository";
 
@@ -176,6 +178,44 @@ describe("workerOperationRepository resume accounting", () => {
 			},
 		]);
 		expect((db.query("SELECT total_items AS total FROM worker_operations WHERE id = 'op-1'").get() as { total: number }).total).toBe(4);
+	});
+});
+
+describe("workerOperationRepository operation jobs page", () => {
+	test("reuses the polled total for the same filters and recounts when a filter changes", async () => {
+		const db = testDb.sqlite();
+		const now = Math.floor(Date.now() / 1000);
+		insertOperation(db, "op-page", "running", null, now);
+		for (const [id, data] of [
+			["job-1", '{"tag":"alpha"}'],
+			["job-2", '{"tag":"beta"}'],
+		] as const) {
+			db.run(
+				"INSERT INTO worker_jobs (id, worker_id, operation_id, data, status, run_at, created_at, updated_at) VALUES (?, 'w-1', 'op-page', ?, 'pending', ?, ?, ?)",
+				[id, data, now, now, now],
+			);
+		}
+
+		const first = await workerOperationRepository.listItems("op-page");
+		expect(first.total).toBe(2);
+
+		// The admin page polls every few seconds: the fresh row must appear in the
+		// page, while the total stays the cached one until the TTL expires.
+		db.run(
+			"INSERT INTO worker_jobs (id, worker_id, operation_id, data, status, run_at, created_at, updated_at) VALUES ('job-3', 'w-1', 'op-page', '{\"tag\":\"alpha\"}', 'pending', ?, ?, ?)",
+			[now, now, now],
+		);
+		const second = await workerOperationRepository.listItems("op-page");
+		expect(second.items).toHaveLength(3);
+		expect(second.total).toBe(2);
+
+		// A different filter is a different count, not the cached all-jobs total.
+		const filtered = await workerOperationRepository.listItems("op-page", { status: "pending" });
+		expect(filtered.total).toBe(3);
+
+		// ... and the search term is part of that key too.
+		const searched = await workerOperationRepository.listItems("op-page", { search: "beta" });
+		expect(searched.total).toBe(1);
 	});
 });
 

@@ -1,7 +1,8 @@
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import type { TerminalRowsPurgeOptions } from "@/repositories/workers/worker-jobs.types";
 import type { CreateWorkerOperationInput } from "@/repositories/workers/worker-operation.types";
-import { createOperation, markResumed, removeOperation, requestCancel } from "./lifecycle.writer";
+
+import { createOperation, ensureOperation, markResumed, removeOperation, requestCancel } from "./lifecycle.writer";
 import {
 	incrementTotalItems,
 	markJobFinished,
@@ -26,7 +27,6 @@ import {
 import { cleanupExpiredOperations, countTerminalOperations, finalizeTerminalOperations, purgeTerminalOperations } from "./retention.writer";
 import type { ScanProgress } from "./scan-progress.types";
 import { writeScanProgress } from "./scan-progress.writer";
-
 import { completeStreamSlot, markStreamAttached, releaseStreamSlot } from "./streams.writer";
 
 export type { ActiveLibraryScan } from "./reads.reader";
@@ -34,6 +34,11 @@ export type { ActiveLibraryScan } from "./reads.reader";
 export const workerOperationRepository = {
 	create(input: CreateWorkerOperationInput) {
 		return createOperation(input);
+	},
+
+	/** Inserts the operation inside the caller's transaction unless its row already exists. */
+	ensure(input: CreateWorkerOperationInput, tx?: DatabaseTransaction) {
+		return ensureOperation(input, tx);
 	},
 
 	findById(id: string) {

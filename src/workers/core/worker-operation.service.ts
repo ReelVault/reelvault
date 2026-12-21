@@ -1,8 +1,9 @@
 import { realtimeService } from "@/modules/realtime/realtime.service";
+import type { EnqueueManyOptions } from "@/repositories/workers/worker-jobs/intake.repository";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
-import type { WorkerOperationRecord } from "@/repositories/workers/worker-operation.types";
 import { unprimeCancelledMetadataRefreshes } from "@/workers/utils/metadata-refresh-cancel.utils";
+
 import { workerOperationsService } from "./worker-operations.service";
 
 interface WorkerOperationInput {
@@ -69,9 +70,15 @@ export function anyAttachedToOperation(results: ReadonlyArray<{ operationId?: st
 /**
  * Creates a worker operation when the caller does not supply one, runs the
  * enqueue with the effective operation id, and best-effort removes a freshly
- * created operation that ended up orphaned — either the enqueue failed (after
+ * created operation that ended up orphaned — the enqueue failed (after
  * cancelling any jobs it managed to insert) or the result deduped onto an
  * existing row, so nothing references the new operation.
+ *
+ * The fresh operation is not inserted up front: the enqueue callback receives
+ * `EnqueueManyOptions` carrying the row spec, and the first intake transaction
+ * inserts it together with the jobs it owns. Otherwise every enqueue paid an
+ * extra autocommit commit before its job transaction; a dedupe hit still
+ * removes the row, but now with one delete instead of an insert plus a delete.
  *
  * Lives next to `worker-runtime` (not on `worker.service`) so the queue and
  * scheduler services can use it without importing `worker.service` back — that
@@ -79,21 +86,25 @@ export function anyAttachedToOperation(results: ReadonlyArray<{ operationId?: st
  */
 export async function enqueueWithOperation<T>(
 	input: WorkerOperationInput,
-	enqueue: (operationId: string) => Promise<T>,
+	enqueue: (operationId: string, enqueueOptions: EnqueueManyOptions) => Promise<T>,
 	options: EnqueueWithOperationOptions<T> = {},
 ): Promise<{ operationId: string; result: T }> {
 	const created = options.operationId === undefined;
-	let createdOperation: WorkerOperationRecord | undefined;
-	let operationId: string;
-	if (options.operationId === undefined) {
-		createdOperation = await workerOperationsService.create(input);
-		operationId = createdOperation.id;
-	} else {
-		operationId = options.operationId;
-	}
+	const operationId = options.operationId ?? Bun.randomUUIDv7();
+	const enqueueOptions: EnqueueManyOptions = created
+		? {
+				knownOperationIds: [operationId],
+				createOperation: {
+					id: operationId,
+					type: input.type,
+					referenceType: input.reference?.type,
+					referenceId: input.reference?.id,
+				},
+			}
+		: {};
 
 	try {
-		const result = await enqueue(operationId);
+		const result = await enqueue(operationId, enqueueOptions);
 
 		let orphaned = false;
 		if (created && options.isAttached && !options.isAttached(result, operationId)) {
@@ -102,11 +113,11 @@ export async function enqueueWithOperation<T>(
 		}
 
 		// The row (and its jobs) are committed, so an admin refetching on this frame finds them.
-		if (createdOperation && !orphaned) {
+		if (created && !orphaned) {
 			realtimeService.broadcastToAdmins("worker:operation:created", {
-				operationId: createdOperation.id,
-				type: createdOperation.type,
-				status: createdOperation.status,
+				operationId,
+				type: input.type,
+				status: "pending",
 			});
 		}
 

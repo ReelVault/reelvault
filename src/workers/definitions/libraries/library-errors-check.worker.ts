@@ -1,4 +1,5 @@
 import { basename, resolve } from "node:path";
+
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { FFMPEG_FILE_INPUT_ARGS } from "@/integrations/ffmpeg/args/ffmpeg.args";
@@ -6,6 +7,7 @@ import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import { fileScannerService } from "@/modules/scanner/disk/file.scanner";
 import { scanFindingsRepository } from "@/repositories/libraries/scan-findings.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
+import type { EnqueueManyOptions } from "@/repositories/workers/worker-jobs/intake.repository";
 import { trimAndFilter, unique } from "@/utils/array/array.utils";
 import { mapConcurrent } from "@/utils/async/promise.utils";
 import { createHash } from "@/utils/crypto/crypto.utils";
@@ -137,6 +139,10 @@ const libraryErrorsCheckEnqueue = defineWorkerEnqueue<LibraryErrorsCheckData>(li
 	return { dedupeKey, reference: { type: "library-errors", id: dedupeKey } };
 });
 
-export function enqueueLibraryErrorsCheck(data: LibraryErrorsCheckData, options: WorkerEnqueueOptions = {}) {
-	return libraryErrorsCheckEnqueue.enqueue(data, options);
+export function enqueueLibraryErrorsCheck(
+	data: LibraryErrorsCheckData,
+	options: WorkerEnqueueOptions = {},
+	intakeOptions?: EnqueueManyOptions,
+) {
+	return libraryErrorsCheckEnqueue.enqueue(data, options, intakeOptions);
 }

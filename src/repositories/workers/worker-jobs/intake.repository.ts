@@ -1,5 +1,6 @@
 import type { AdminWorkerJobsQuery } from "@reelvault/sdk/common";
 import { and, eq, exists, gte, inArray, lte, or, sql } from "drizzle-orm";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { anyOf, filterInArray, filterLike, parseIdList } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
@@ -13,6 +14,7 @@ import { readWorkerJobSummaryPage } from "@/repositories/workers/worker-job.proj
 import type { ActiveWorkerItem, EnqueueWorkerItemInput, WorkerItem, WorkerItemSummary } from "@/repositories/workers/worker-jobs.types";
 import { activeJobStatusWhere, applyOperationCounts, items, operations, toOperationCounts } from "@/repositories/workers/worker-jobs.utils";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
+import type { CreateWorkerOperationInput } from "@/repositories/workers/worker-operation.types";
 import { toMap, unique } from "@/utils/array/array.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { parseDateBound } from "@/utils/time/time.utils";
@@ -57,6 +59,15 @@ export const workerJobQueryMap: QueryMap<WorkerJobFilters, WorkerJobSorting> = {
 export interface EnqueueManyOptions {
 	countOperationTotals?: boolean;
 	/**
+	 * Operation row to insert in this same transaction before the jobs: the
+	 * caller just minted the id and nothing else can reference it yet. One
+	 * commit for the operation and its first jobs instead of two; a dedupe hit
+	 * still deletes the row afterwards, but pays one delete instead of an
+	 * insert plus a delete. A repeated page inserts the same id and the insert
+	 * is a no-op.
+	 */
+	createOperation?: CreateWorkerOperationInput | undefined;
+	/**
 	 * Operation ids the caller created in this same call and already knows:
 	 * the batch validation does not re-select them. Only pass ids whose
 	 * existence and non-cancelled state this call established itself — an
@@ -80,6 +91,8 @@ export async function enqueueMany(inputs: EnqueueWorkerItemInput[], options: Enq
 
 	return await databaseFactory.transaction(
 		async (tx) => {
+			// Before validation: the row is what a known operation id promises exists.
+			if (options.createOperation) await workerOperationRepository.ensure(options.createOperation, tx);
 			await validateBatchRelations(inputs, tx, options.knownOperationIds);
 
 			const values = inputs.map((input) => ({

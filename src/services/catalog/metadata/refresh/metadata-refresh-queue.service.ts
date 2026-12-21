@@ -1,4 +1,5 @@
 import { sleep } from "bun";
+
 import { collectKeysetPages } from "@/integrations/drizzle-orm/query/keyset/keyset-pages.utils";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
@@ -14,6 +15,7 @@ import {
 } from "@/workers/definitions/metadata/metadata-refresh.worker";
 import { batchChunks } from "@/workers/utils/batch-chunker.utils";
 import { enqueueDeduped } from "@/workers/utils/enqueue-deduped.utils";
+
 import { metadataRefreshCoordinator } from "./metadata-refresh.coordinator";
 
 const logger = createLogger("MetadataRefreshQueueService");
@@ -62,7 +64,7 @@ class MetadataRefreshQueueService {
 				type: "metadata-refresh",
 				reference: { type: "metadata", id: metadataId },
 				label: "metadata refresh",
-				enqueue: (operationId) => enqueueMetadataRefresh({ metadataId, scope: input.scope }, { operationId }),
+				enqueue: (operationId, intakeOptions) => enqueueMetadataRefresh({ metadataId, scope: input.scope }, { operationId }, intakeOptions),
 				// A dedupe hit used to drop this request's scope with the enqueue.
 				// Priming the coordinator keeps it: the queued job's run unions
 				// the primed scope, or the primed batch trails a running job.
@@ -94,7 +96,7 @@ class MetadataRefreshQueueService {
 		// held the SQLite write lock and allocated hundreds of MB on large libraries.
 		const { operationId, result: count } = await enqueueWithOperation(
 			{ type: "metadata-refresh-all", reference: { type: "metadata-all", id: "all" } },
-			async (opId) => {
+			async (opId, intakeOptions) => {
 				// A concurrent "refresh all" dedupes every item onto its operation;
 				// without this flag the fresh operation would linger empty and the
 				// client would poll an operation that never receives jobs. A boxed
@@ -107,6 +109,7 @@ class MetadataRefreshQueueService {
 						const stored = await enqueueManyMetadataRefresh(
 							rows.map(({ id }) => ({ metadataId: id, trigger: "bulk" as const })),
 							{ operationId: opId },
+							intakeOptions,
 						);
 						if (stored.some((item) => item.operationId === opId)) attachment.attached = true;
 
@@ -158,13 +161,14 @@ class MetadataRefreshQueueService {
 
 		const { operationId } = await enqueueWithOperation(
 			{ type: "metadata-refresh-all", reference: { type: "metadata-all", id: "batch" } },
-			async (opId) => {
+			async (opId, intakeOptions) => {
 				let enqueued = 0;
 				let attached = false;
 				for (const { items: page } of batchChunks(ids, METADATA_REFRESH_ENQUEUE_PAGE_SIZE)) {
 					const stored = await enqueueManyMetadataRefresh(
 						page.map((metadataId) => ({ metadataId })),
 						{ operationId: opId },
+						intakeOptions,
 					);
 					attached ||= stored.some((item) => item.operationId === opId);
 					primeDedupedBulkRefresh(stored, opId);

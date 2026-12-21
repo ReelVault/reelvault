@@ -1,5 +1,6 @@
 import type { ErrorCode, WorkerDefinition, WorkerHandlerContext } from "@reelvault/sdk/common";
 import { computePluginJobRetryDelay } from "@reelvault/sdk/plugin";
+
 import { MINUTE } from "@/config/server/server.constants";
 import { workerConfig } from "@/config/server/workers.config";
 import { RESTART_CAPPED_WORKER_IDS } from "@/config/worker-ids.utils";
@@ -15,26 +16,9 @@ import { createLogger } from "@/utils/logging/logger.utils";
 import { safeParseJson } from "@/utils/text/json.utils";
 import { unprimeCancelledMetadataRefreshes } from "@/workers/utils/metadata-refresh-cancel.utils";
 import { buildAbandonedWorkerFailureDetails, buildWorkerFailureDetails } from "@/workers/utils/worker-failure.utils";
+import type { ActiveExecution, BatchingOptions, ExecutionAbortReason } from "./worker-pool.types";
+import { WorkerProgressBatcher } from "./worker-progress.writer";
 import { WorkerTerminalBatcher } from "./worker-terminal.writer";
-
-interface ActiveExecution {
-	workerId: string;
-	/** The claimed row — used to finalize the DB state if the handler ignores its abort. */
-	item: WorkerItem;
-	controller: AbortController;
-	timeoutTimer?: Timer | undefined;
-	graceTimer?: Timer | undefined;
-	startedAt: number;
-	promise: Promise<void>;
-	/** Why the execution was aborted — decides whether the task is requeued, cancelled or retried. */
-	abortReason?: ExecutionAbortReason | undefined;
-	/** Last time updateProgress actually hit the database (throttle window anchor). */
-	lastProgressWriteAt?: number | undefined;
-	/** Floored percent of the last progress write; an unchanged percent skips the write entirely. */
-	lastProgressPercent?: number | undefined;
-}
-
-type ExecutionAbortReason = "cancel" | "rescue" | "shutdown" | "timeout";
 
 /** Stable job-failure codes for the four ways the pool can stop a running job. */
 const ABORT_ERRORS: Record<ExecutionAbortReason, { category: DomainErrorCategory; code: ErrorCode }> = {
@@ -49,11 +33,6 @@ const DEFAULT_DRAIN_TIMEOUT_MS = 10_000;
 const DEFAULT_WORKER_TIMEOUT_MS = 5 * MINUTE;
 /** Handlers report progress per processed item; DB writes are throttled to this cadence. */
 const PROGRESS_WRITE_MIN_INTERVAL_MS = 1_000;
-
-interface TerminalBatchingOptions {
-	maxSize?: number | undefined;
-	flushWindowMs?: number | undefined;
-}
 
 export class WorkerExecutionPoolService {
 	readonly serviceName = "WorkerExecutionPoolService";
@@ -71,11 +50,16 @@ export class WorkerExecutionPoolService {
 	private onSlotFreedCallback?: (() => void) | undefined;
 	private readonly graceOverride: number | undefined;
 	private readonly terminalBatcher: WorkerTerminalBatcher;
+	private readonly progressBatcher: WorkerProgressBatcher;
 
 	/** The grace period and batch limits are injectable so both can be verified without waiting. */
-	constructor(forceReleaseGraceMs?: number, batching: TerminalBatchingOptions = {}) {
+	constructor(forceReleaseGraceMs?: number, batching: BatchingOptions = {}) {
 		this.graceOverride = forceReleaseGraceMs;
 		this.terminalBatcher = new WorkerTerminalBatcher((message, error, context) => this.logger.error(message, error, context), batching);
+		this.progressBatcher = new WorkerProgressBatcher(
+			(message, error, context) => this.logger.error(message, error, context),
+			batching.progress,
+		);
 	}
 
 	/** How long a handler may ignore the abort signal before its slot is reclaimed — live for an injected override. */
@@ -200,22 +184,18 @@ export class WorkerExecutionPoolService {
 			attempt: item.attempts,
 			signal: controller.signal,
 			logger: this.logger,
-			updateProgress: async (percent: number) => {
+			updateProgress: (percent: number) => {
 				// Handlers that report floor(done*100/total) repeat the same integer
 				// percent for long stretches; rewriting it every throttle window only
 				// churns the WAL and the admin sockets. 100 always lands.
 				const flooredPercent = Math.floor(percent);
-				if (percent !== 100 && flooredPercent === exec.lastProgressPercent) return;
-
 				const now = Date.now();
-				if (percent < 100 && now - (exec.lastProgressWriteAt ?? 0) < PROGRESS_WRITE_MIN_INTERVAL_MS) return;
-
+				const repeats = percent !== 100 && flooredPercent === exec.lastProgressPercent;
+				const throttled = percent < 100 && now - (exec.lastProgressWriteAt ?? 0) < PROGRESS_WRITE_MIN_INTERVAL_MS;
+				if (repeats || throttled) return Promise.resolve();
 				exec.lastProgressWriteAt = now;
 				exec.lastProgressPercent = flooredPercent;
-				// The job row and the operation row move together: two independent
-				// writes let a crash between them leave the operation's progress
-				// behind the job's.
-				await workerJobRepository.updateProgress(item.id, percent, item.claimToken ?? undefined, item.operationId ?? undefined);
+				this.progressBatcher.enqueue(item, percent);
 				// Same 1s throttle as the DB write — a small WS frame instead of the
 				// client polling operations every few seconds.
 				realtimeService.broadcastToAdmins("worker:progress", {
@@ -224,6 +204,8 @@ export class WorkerExecutionPoolService {
 					workerId: item.workerId,
 					percent,
 				});
+
+				return Promise.resolve();
 			},
 			// Bound to this execution: a late handler must not extend a newer attempt.
 			// extendTimeout itself refuses once this execution has been aborted.
@@ -240,8 +222,9 @@ export class WorkerExecutionPoolService {
 		durationMs: number,
 		result: unknown,
 	): Promise<void> {
+		// The last progress report must land before the terminal write clears the claim token.
+		await this.progressBatcher.flush();
 		if (await this.handleAbortAfterCompletion(item, exec, startedAt, durationMs)) return;
-
 		const outcome = {
 			workerId: item.workerId,
 			execution: { status: "completed" as const, startedAt, completedAt: new Date(), durationMs },
@@ -276,8 +259,8 @@ export class WorkerExecutionPoolService {
 	): Promise<void> {
 		const errorMsg = errorMessage(error);
 		const details = buildWorkerFailureDetails(error, item);
+		await this.progressBatcher.flush();
 		if (await this.handleAbortAfterCompletion(item, exec, startedAt, durationMs, errorMsg)) return;
-
 		if (item.attempts < item.maxAttempts) {
 			// A requeue is a terminal-kind boundary: earlier completions of this
 			// operation must not share a transaction with it.
@@ -425,6 +408,8 @@ export class WorkerExecutionPoolService {
 		const { id } = exec.item;
 		const claimToken = exec.item.claimToken ?? undefined;
 		try {
+			// awaits: sequential — the progress batch must commit before the terminal write it belongs to.
+			await this.progressBatcher.flush();
 			await this.terminalBatcher.flush(exec.item.operationId ?? undefined);
 			if (exec.abortReason === "cancel") {
 				await workerJobRepository.cancelRunning(id, claimToken);
@@ -618,8 +603,9 @@ export class WorkerExecutionPoolService {
 		// Intake stops first: pending outcomes are committed before the shutdown
 		// deadline starts, and any outcome that settles during the drain is
 		// committed again below.
+		// awaits: sequential — progress commits before its terminal outcome.
+		await this.progressBatcher.flush();
 		await this.terminalBatcher.flush();
-
 		const ids = workerIds ? new Set(workerIds) : null;
 		const inflight: Array<Promise<void>> = [];
 		for (const exec of this.running.values()) {
@@ -639,9 +625,9 @@ export class WorkerExecutionPoolService {
 		}
 
 		// awaits: sequential — claim the buffered outcomes before waiting on flushes a timer already started.
+		await this.progressBatcher.flush();
 		await this.terminalBatcher.flush();
 		await Promise.allSettled(this.terminalBatcher.activeFlushes);
-
 		// A flush that could not persist its outcomes re-queues them for a later
 		// retry; the drain must not report success over outcomes still pending.
 		const unpersistedOutcomes = this.terminalBatcher.pendingCount;

@@ -1,27 +1,38 @@
 import { eq } from "drizzle-orm";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
+import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import type { CreateWorkerOperationInput, WorkerOperationRecord } from "@/repositories/workers/worker-operation.types";
 import { operations, updateOperation } from "@/repositories/workers/worker-operation.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 
 /** Creates an operation; one created with an `error` is born failed. */
-export async function createOperation(input: CreateWorkerOperationInput): Promise<WorkerOperationRecord> {
-	const [operation] = await databaseFactory
-		.getClient()
-		.insert(operations)
-		.values({
-			id: input.id,
-			type: input.type,
-			referenceType: input.referenceType,
-			referenceId: input.referenceId,
-			error: input.error,
-			status: input.error ? "failed" : "pending",
-			scanPhase: input.type === "library-scanning" ? "queued" : null,
-		})
-		.returning();
+export async function createOperation(input: CreateWorkerOperationInput, tx?: DatabaseTransaction): Promise<WorkerOperationRecord> {
+	const [operation] = await databaseFactory.getClient({ tx }).insert(operations).values(operationValues(input)).returning();
 	if (!operation) throw new DomainError("internal", "Failed to create worker operation", { code: "worker.operation_create_failed" });
 
 	return operation;
+}
+
+/**
+ * Inserts the operation unless its row already exists. The intake transaction
+ * of a multi-page enqueue hands the same operation to every page, so a repeat
+ * insert must be a no-op instead of a unique-key failure.
+ */
+export async function ensureOperation(input: CreateWorkerOperationInput, tx?: DatabaseTransaction): Promise<void> {
+	await databaseFactory.getClient({ tx }).insert(operations).values(operationValues(input)).onConflictDoNothing();
+}
+
+function operationValues(input: CreateWorkerOperationInput) {
+	return {
+		id: input.id,
+		type: input.type,
+		referenceType: input.referenceType,
+		referenceId: input.referenceId,
+		error: input.error,
+		status: input.error ? ("failed" as const) : ("pending" as const),
+		scanPhase: input.type === "library-scanning" ? ("queued" as const) : null,
+	};
 }
 
 export async function removeOperation(id: string): Promise<void> {
