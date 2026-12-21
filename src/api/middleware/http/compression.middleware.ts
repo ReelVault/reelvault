@@ -52,8 +52,9 @@ type ResponseBody =
  * route did not set one. Text bodies stay strings until compression is
  * certain, so size/type skips never pay for the UTF-8 copy or a byte count:
  * a text body's code-unit count bounds its UTF-8 length from below.
- * Undefined for values that are not a body (streams, records of no known
- * shape).
+ * Undefined for values that are not a JSON body (streams, primitives, null).
+ * A top-level array is a JSON body like a record: it serializes the same way
+ * and the serialized-body cache keys it as an object too.
  */
 function responseBody(responseValue: unknown): ResponseBody | undefined {
 	if (typeof responseValue === "string") {
@@ -72,7 +73,7 @@ function responseBody(responseValue: unknown): ResponseBody | undefined {
 		return { kind: "bytes", bytes, byteLength: bytes.byteLength, defaultContentType: "application/octet-stream" };
 	}
 
-	if (!isRecord(responseValue)) return undefined;
+	if (!isRecord(responseValue) && !Array.isArray(responseValue)) return undefined;
 
 	const serialized = serializedBodyCache.get(responseValue) ?? JSON.stringify(responseValue);
 

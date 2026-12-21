@@ -884,6 +884,31 @@ describe("webStaticPlugin boot-enumerated routes: prebuilt header sets", () => {
 		expect(await response?.text()).toBe("");
 	});
 
+	test("serves every request from an independent clone of the memoized representation", async () => {
+		const root = seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: true });
+		utimesSync(join(root, "assets", "app-Q1W2E3.css"), FIXED_MTIME, FIXED_MTIME);
+		const handler = enumeratedHandler(buildWebStaticRoutes(root), "/assets/app-Q1W2E3.css");
+		const etag = `W/"${FIXED_MTIME_MS}-${Buffer.byteLength(CSS)}"`;
+
+		const first = handler(new Request("http://localhost/assets/app-Q1W2E3.css"));
+		const second = handler(new Request("http://localhost/assets/app-Q1W2E3.css"));
+		// A clone per request: mutating one response's headers must not reach the next.
+		first?.headers.set("ETag", '"mutated"');
+		expect(second?.headers.get("ETag")).toBe(etag);
+		// Two bodies readable at once - an uncloned shared body fails the second read.
+		const [firstBody, secondBody] = await Promise.all([first?.text(), second?.text()]);
+		expect(firstBody).toBe(CSS);
+		expect(secondBody).toBe(CSS);
+
+		const notModified = () => handler(new Request("http://localhost/assets/app-Q1W2E3.css", { headers: { "If-None-Match": etag } }));
+		const firstNotModified = notModified();
+		const secondNotModified = notModified();
+		firstNotModified?.headers.set("ETag", '"mutated"');
+		expect(firstNotModified?.status).toBe(304);
+		expect(secondNotModified?.status).toBe(304);
+		expect(secondNotModified?.headers.get("ETag")).toBe(etag);
+	});
+
 	test("serves HEAD on an enumerated asset with the GET header set", () => {
 		const root = seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: true });
 		utimesSync(join(root, "assets", "app-Q1W2E3.css"), FIXED_MTIME, FIXED_MTIME);

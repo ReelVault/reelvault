@@ -8,6 +8,26 @@ import { FAST_GZIP_MAX_BYTES } from "@/utils/http/compression.utils";
 
 import { compressionMiddleware } from "./compression.middleware";
 
+test("compresses a top-level JSON array exactly like the same payload wrapped in an object", async () => {
+	const items = Array.from({ length: 400 }, (_, i) => ({ id: `m-${i}`, title: `Metadata item ${i}`, year: 1900 + (i % 120) }));
+	const app = new Elysia()
+		.use(compressionMiddleware)
+		.get("/array", () => items)
+		.get("/object", () => ({ items }));
+
+	const arrayResponse = await app.handle(new Request("http://localhost/array", { headers: { "accept-encoding": "gzip" } }));
+	const objectResponse = await app.handle(new Request("http://localhost/object", { headers: { "accept-encoding": "gzip" } }));
+
+	expect(arrayResponse.status).toBe(200);
+	expect(arrayResponse.headers.get("content-encoding")).toBe("gzip");
+	expect(arrayResponse.headers.get("content-type")).toContain("application/json");
+	expect(objectResponse.headers.get("content-encoding")).toBe("gzip");
+
+	const decodedArray = JSON.parse(gunzipSync(Buffer.from(await arrayResponse.arrayBuffer())).toString("utf-8"));
+	expect(decodedArray).toEqual(items);
+	expect(JSON.parse(gunzipSync(Buffer.from(await objectResponse.arrayBuffer())).toString("utf-8"))).toEqual({ items });
+});
+
 test("compresses large JSON responses with brotli when it is accepted", async () => {
 	const items = Array.from({ length: 200 }, (_, i) => ({ id: i, payload: `Item ${i} `.repeat(100) }));
 	const app = new Elysia().use(compressionMiddleware).get("/large-json", () => ({ items }));

@@ -25,7 +25,11 @@ const PATCHED_BUILDS = [
 	},
 	{
 		files: ["dist/compose.mjs", "dist/compose.js"],
-		markers: ['r.method==="HEAD"&&!router.find("HEAD",p)'],
+		markers: [
+			'r.method==="HEAD"&&!router.find("HEAD",p)',
+			"_res.status<200||_res.status===204||_res.status===304",
+			"_ht.status<200||_ht.status===204||_ht.status===304",
+		],
 	},
 ] as const;
 

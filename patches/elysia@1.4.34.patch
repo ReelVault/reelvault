@@ -1,5 +1,5 @@
 diff --git a/dist/compose.js b/dist/compose.js
-index eee3371b9903a3cdd75c5e3a67a87967b0d2ea41..a000fa0e50814b6a75e021e02c27dcbfbb56f2f3 100644
+index eee3371b9903a3cdd75c5e3a67a87967b0d2ea41..6c7af5f7e50497c95a2c1e7728faea0a6a724d32 100644
 --- a/dist/compose.js
 +++ b/dist/compose.js
 @@ -1060,7 +1060,7 @@ c.defs=definitions
@@ -7,12 +7,24 @@ index eee3371b9903a3cdd75c5e3a67a87967b0d2ea41..a000fa0e50814b6a75e021e02c27dcbf
    findDynamicRoute += router.http.root.ALL ? `??router.find('ALL',p)
  ` : `
 -`, isWebstandard && (findDynamicRoute += 'if(r.method==="HEAD"){const route=router.find("GET",p);if(route){c.params=route.params;const _res=route.store.handler?route.store.handler(c):route.store.compile()(c);if(_res)return Promise.resolve(_res).then((_res)=>{if(!_res.headers)_res.headers=new Headers();return getResponseLength(_res).then((length)=>{_res.headers.set("content-length", length);return new Response(null,{status:_res.status,statusText:_res.statusText,headers:_res.headers});})});}}');
-+`, isWebstandard && (findDynamicRoute += 'if(r.method==="HEAD"&&!router.find("HEAD",p)){const route=router.find("GET",p);if(route){c.params=route.params;const _res=route.store.handler?route.store.handler(c):route.store.compile()(c);if(_res)return Promise.resolve(_res).then((_res)=>{if(!_res.headers)_res.headers=new Headers();return getResponseLength(_res).then((length)=>{_res.headers.set("content-length", length);return new Response(null,{status:_res.status,statusText:_res.statusText,headers:_res.headers});})});}}');
++`, isWebstandard && (findDynamicRoute += 'if(r.method==="HEAD"&&!router.find("HEAD",p)){const route=router.find("GET",p);if(route){c.params=route.params;const _res=route.store.handler?route.store.handler(c):route.store.compile()(c);if(_res)return Promise.resolve(_res).then((_res)=>{if(!_res.headers)_res.headers=new Headers();if(_res.status<200||_res.status===204||_res.status===304)return new Response(null,{status:_res.status,statusText:_res.statusText,headers:_res.headers});return getResponseLength(_res).then((length)=>{_res.headers.set("content-length", length);return new Response(null,{status:_res.status,statusText:_res.statusText,headers:_res.headers});})});}}');
    let afterResponse = `c.error=notFound
  `;
    if (app.event.afterResponse?.length && !app.event.error) {
+@@ -1100,9 +1100,9 @@ return route.store.compile()(c)
+ `, "GET" in methods || ("ALL" in methods ? switchMap += `return ht[${methods.ALL}].composed(c)
+ ` : switchMap += `break map
+ `)), "GET" in methods && (switchMap += `return ht[${methods.GET}].composed(c)
+-`)), isWebstandard && ("GET" in methods || "ALL" in methods) && !("HEAD" in methods) && (switchMap += `case 'HEAD':return Promise.resolve(ht[${methods.GET ?? methods.ALL}].composed(c)).then(_ht=>getResponseLength(_ht).then((length)=>{_ht.headers.set('content-length', length)
++`)), isWebstandard && ("GET" in methods || "ALL" in methods) && !("HEAD" in methods) && (switchMap += `case 'HEAD':return Promise.resolve(ht[${methods.GET ?? methods.ALL}].composed(c)).then(_ht=>{if(_ht.status<200||_ht.status===204||_ht.status===304)return new Response(null,{status:_ht.status,statusText:_ht.statusText,headers:_ht.headers});return getResponseLength(_ht).then((length)=>{_ht.headers.set('content-length', length)
+ return new Response(null,{status:_ht.status,statusText:_ht.statusText,headers:_ht.headers})
+-}))
++})})
+ `);
+     for (const [method, index] of Object.entries(methods))
+       method === "ALL" || method === "GET" || method === "WS" || (switchMap += `case ${JSON.stringify(method)}:return ht[${index}].composed(c)
 diff --git a/dist/compose.mjs b/dist/compose.mjs
-index 5bfa941075d1a36bd45e101f95dbd5aa2b02b37c..288559b0ad48faa5f645d0903cbfdea9f4cab2aa 100644
+index 5bfa941075d1a36bd45e101f95dbd5aa2b02b37c..81b2050950097204906a8330a0f517add3564a86 100644
 --- a/dist/compose.mjs
 +++ b/dist/compose.mjs
 @@ -1077,7 +1077,7 @@ c.defs=definitions
@@ -20,10 +32,22 @@ index 5bfa941075d1a36bd45e101f95dbd5aa2b02b37c..288559b0ad48faa5f645d0903cbfdea9
    findDynamicRoute += router.http.root.ALL ? `??router.find('ALL',p)
  ` : `
 -`, isWebstandard && (findDynamicRoute += 'if(r.method==="HEAD"){const route=router.find("GET",p);if(route){c.params=route.params;const _res=route.store.handler?route.store.handler(c):route.store.compile()(c);if(_res)return Promise.resolve(_res).then((_res)=>{if(!_res.headers)_res.headers=new Headers();return getResponseLength(_res).then((length)=>{_res.headers.set("content-length", length);return new Response(null,{status:_res.status,statusText:_res.statusText,headers:_res.headers});})});}}');
-+`, isWebstandard && (findDynamicRoute += 'if(r.method==="HEAD"&&!router.find("HEAD",p)){const route=router.find("GET",p);if(route){c.params=route.params;const _res=route.store.handler?route.store.handler(c):route.store.compile()(c);if(_res)return Promise.resolve(_res).then((_res)=>{if(!_res.headers)_res.headers=new Headers();return getResponseLength(_res).then((length)=>{_res.headers.set("content-length", length);return new Response(null,{status:_res.status,statusText:_res.statusText,headers:_res.headers});})});}}');
++`, isWebstandard && (findDynamicRoute += 'if(r.method==="HEAD"&&!router.find("HEAD",p)){const route=router.find("GET",p);if(route){c.params=route.params;const _res=route.store.handler?route.store.handler(c):route.store.compile()(c);if(_res)return Promise.resolve(_res).then((_res)=>{if(!_res.headers)_res.headers=new Headers();if(_res.status<200||_res.status===204||_res.status===304)return new Response(null,{status:_res.status,statusText:_res.statusText,headers:_res.headers});return getResponseLength(_res).then((length)=>{_res.headers.set("content-length", length);return new Response(null,{status:_res.status,statusText:_res.statusText,headers:_res.headers});})});}}');
    let afterResponse = `c.error=notFound
  `;
    if (app.event.afterResponse?.length && !app.event.error) {
+@@ -1117,9 +1117,9 @@ return route.store.compile()(c)
+ `, "GET" in methods || ("ALL" in methods ? switchMap += `return ht[${methods.ALL}].composed(c)
+ ` : switchMap += `break map
+ `)), "GET" in methods && (switchMap += `return ht[${methods.GET}].composed(c)
+-`)), isWebstandard && ("GET" in methods || "ALL" in methods) && !("HEAD" in methods) && (switchMap += `case 'HEAD':return Promise.resolve(ht[${methods.GET ?? methods.ALL}].composed(c)).then(_ht=>getResponseLength(_ht).then((length)=>{_ht.headers.set('content-length', length)
++`)), isWebstandard && ("GET" in methods || "ALL" in methods) && !("HEAD" in methods) && (switchMap += `case 'HEAD':return Promise.resolve(ht[${methods.GET ?? methods.ALL}].composed(c)).then(_ht=>{if(_ht.status<200||_ht.status===204||_ht.status===304)return new Response(null,{status:_ht.status,statusText:_ht.statusText,headers:_ht.headers});return getResponseLength(_ht).then((length)=>{_ht.headers.set('content-length', length)
+ return new Response(null,{status:_ht.status,statusText:_ht.statusText,headers:_ht.headers})
+-}))
++})})
+ `);
+     for (const [method, index] of Object.entries(methods))
+       method === "ALL" || method === "GET" || method === "WS" || (switchMap += `case ${JSON.stringify(method)}:return ht[${index}].composed(c)
 diff --git a/dist/schema.js b/dist/schema.js
 index ba30e39e6d7594bcc8d7d03790ba39ee59180610..72e87da1a5e01d55be0b7fc1a8a49e4337520b5a 100644
 --- a/dist/schema.js

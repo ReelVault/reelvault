@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+
 import { checkElysiaPatch } from "./check-elysia-patch";
 
 const SCRIPT = resolve(import.meta.dir, "check-elysia-patch.ts");
@@ -12,7 +13,11 @@ const PATCHED_SCHEMA = [
 	'} else if (property.anyOf && expectedProperty !== "default") {',
 ].join("\n");
 const UNPATCHED_SCHEMA = ["if (schema.anyOf)", "  return schema.anyOf.some(", "} else if (property.anyOf) {"].join("\n");
-const PATCHED_COMPOSE = 'if(r.method==="HEAD"&&!router.find("HEAD",p)){';
+const PATCHED_COMPOSE = [
+	'if(r.method==="HEAD"&&!router.find("HEAD",p)){',
+	"if(_res.status<200||_res.status===204||_res.status===304)return new Response(null,{status:_res.status});",
+	"if(_ht.status<200||_ht.status===204||_ht.status===304)return new Response(null,{status:_ht.status});",
+].join("\n");
 const UNPATCHED_COMPOSE = 'if(r.method==="HEAD"){';
 
 const roots: string[] = [];
@@ -99,16 +104,16 @@ describe("checkElysiaPatch", () => {
 		expect((await checkElysiaPatch(root)).map((problem) => problem.check)).toEqual(["patch marker", "patch marker"]);
 	});
 
-	test("fails when the installed ESM compose lost the HEAD marker", async () => {
+	test("fails when the installed ESM compose lost the HEAD wrapper markers", async () => {
 		const root = await fixture({ composeMjs: UNPATCHED_COMPOSE });
 
-		expect((await checkElysiaPatch(root)).map((problem) => problem.check)).toEqual(["patch marker"]);
+		expect((await checkElysiaPatch(root)).map((problem) => problem.check)).toEqual(["patch marker", "patch marker", "patch marker"]);
 	});
 
-	test("fails when the installed CJS compose lost the HEAD marker", async () => {
+	test("fails when the installed CJS compose lost the HEAD wrapper markers", async () => {
 		const root = await fixture({ composeJs: UNPATCHED_COMPOSE });
 
-		expect((await checkElysiaPatch(root)).map((problem) => problem.check)).toEqual(["patch marker"]);
+		expect((await checkElysiaPatch(root)).map((problem) => problem.check)).toEqual(["patch marker", "patch marker", "patch marker"]);
 	});
 
 	test("fails when no elysia patch is declared", async () => {

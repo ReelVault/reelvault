@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { Elysia } from "elysia";
 
 const FILE_BYTES = 4 * 1024 * 1024;
@@ -105,4 +106,66 @@ describe("automatic HEAD fallback", () => {
 		expect((await response.arrayBuffer()).byteLength).toBe(0);
 		expect(getRuns).toBe(1);
 	});
+});
+
+describe("automatic HEAD content-length by status", () => {
+	const BODY = "a".repeat(2048);
+	const RANGE_BODY = "0123456789abcdef";
+	/**
+	 * The status matrix: the length a HEAD must report for each GET answer.
+	 * 304 carries none (RFC 9110 8.6 forbids it unless it equals the 200
+	 * length); 416 has an empty body, so its length is 0.
+	 */
+	const MATRIX: Array<{ status: number; answer: () => Response; contentLength: string | null }> = [
+		{ status: 200, answer: () => new Response(BODY), contentLength: String(BODY.length) },
+		{
+			status: 304,
+			answer: () => new Response(null, { status: 304, headers: { etag: '"matrix-304"' } }),
+			contentLength: null,
+		},
+		{
+			status: 206,
+			answer: () => new Response(RANGE_BODY, { status: 206, headers: { "content-range": "bytes 0-15/32" } }),
+			contentLength: String(RANGE_BODY.length),
+		},
+		{
+			status: 416,
+			answer: () => new Response(null, { status: 416, headers: { "content-range": "bytes */32" } }),
+			contentLength: "0",
+		},
+	];
+
+	/** Every status on a static path and on a dynamic one, so both patched HEAD wrappers are exercised. */
+	function makeMatrixApp() {
+		const app = new Elysia();
+		const answers = new Map(MATRIX.map(({ status, answer }) => [status, answer]));
+		for (const { status, answer } of MATRIX) app.get(`/matrix/static/${status}`, answer);
+		app.get("/matrix/dynamic/:code", ({ params }) => answers.get(Number(params.code))?.() ?? new Response(null, { status: 404 }));
+
+		return app;
+	}
+
+	for (const { status, contentLength } of MATRIX) {
+		const lengthLabel = contentLength === null ? "no content-length" : `content-length ${contentLength}`;
+		test(`HEAD on a ${status} GET carries ${lengthLabel}`, async () => {
+			const app = makeMatrixApp();
+			const observed: Array<{ path: string; status: number; contentLength: string | null; bodyBytes: number }> = [];
+
+			for (const path of [`/matrix/static/${status}`, `/matrix/dynamic/${status}`]) {
+				const response = await app.handle(new Request(`http://localhost${path}`, { method: "HEAD" }));
+
+				observed.push({
+					path,
+					status: response.status,
+					contentLength: response.headers.get("content-length"),
+					bodyBytes: (await response.arrayBuffer()).byteLength,
+				});
+			}
+
+			expect(observed).toEqual([
+				{ path: `/matrix/static/${status}`, status, contentLength, bodyBytes: 0 },
+				{ path: `/matrix/dynamic/${status}`, status, contentLength, bodyBytes: 0 },
+			]);
+		});
+	}
 });

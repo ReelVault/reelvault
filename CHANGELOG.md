@@ -490,6 +490,7 @@
 
 ### Performance
 
+- **Array responses compress, static assets clone a prebuilt Response and a HEAD 304 carries no length** - top-level JSON arrays use the same compression path as objects (a 40,539 B array -> 2,775 B gzip), the enumerated static handler clones instead of rebuilding (~1.9x per asset response), and a HEAD 304 no longer reports `Content-Length: 0` (RFC 9110 8.6).
 - **API-key authentication compares expiry as epochs on a cache hit** - no Date allocation before the lookup (~113 -> ~30 ns/op), with the same strict boundary; realtime empty frames and the drop streak, and the worker bridge's own property walk, are now pinned by tests.
 - **Keyset pages use the index range and genre/library filters switch to EXISTS** - the row-value cursor makes deep pages O(limit) instead of O(position) (synthetic position 190k: 4.45 -> 0.0036 ms; real metadata page: 0.150 -> 0.011 ms), genre and library pages drop 1.06 -> 0.060 and 4.50 -> 0.82 ms where EXISTS wins (rare values trade ~0.5-0.9 ms), and the group list is cached for 10 s.
 - **Retention and progress writes stop blocking the loop** - the daily cleanup runs in guarded chunks with a loop yield: max timer gap at 100k jobs 812.0 -> 245.3 ms, and a 32-entry progress batch issues 34 UPDATEs instead of 64 (same final percent); a failed terminalize backs off one grace window.
