@@ -94,10 +94,11 @@ export function getProfilePermissions(
 	policy: Pick<ResolvedProfilePolicy, "lockSwitching"> | undefined,
 	apiKeyScope?: ApiKeyScope,
 ): Permission[] {
-	const permissions = getPermissions(user, apiKeyScope);
-	if (!policy?.lockSwitching) return permissions;
+	if (!user) return [];
+	if (!policy?.lockSwitching) return getPermissions(user, apiKeyScope);
 
-	return permissions.filter((permission) => USER_PERMISSIONS.includes(permission));
+	// A locked profile keeps exactly the self-service defaults, in their own order.
+	return [...USER_PERMISSIONS];
 }
 
 /** A role-based check for use beside the existing route guards, not instead of them. */
@@ -116,21 +117,39 @@ export function getNavigation(permissions: readonly Permission[], policy?: Navig
 	const hidden = [...(isAdmin ? [] : ADMIN_ROUTE_IDS), ...(canPlay ? [] : PLAYBACK_ROUTE_IDS)];
 	// Policy-hidden pages are blocked in both lists: clients that read only `user`
 	// and clients that AND `hidden` see the same offer.
-	const policyHidden: string[] = [];
+	const hideProfileCreation = policy?.blockProfileCreation === true;
+	const hidePlayback = policy?.blockPlayback === true;
+	const hideDownloads = policy?.blockDownloads === true;
 	// Profile management lives on "my"; a profile that forbids creating siblings
 	// must not offer that page even though its role still holds playback.play.
-	if (policy?.blockProfileCreation === true) policyHidden.push("my");
+	if (hideProfileCreation && !hidden.includes("my")) hidden.push("my");
 	// A policy that blocks playback keeps browsing: the player and remote pages go.
-	if (policy?.blockPlayback === true) policyHidden.push("player", "remote");
-	if (policy?.blockDownloads === true) policyHidden.push("downloads");
-	for (const pageId of policyHidden) {
-		if (!hidden.includes(pageId)) hidden.push(pageId);
+	if (hidePlayback) {
+		if (!hidden.includes("player")) hidden.push("player");
+		if (!hidden.includes("remote")) hidden.push("remote");
+	}
+	if (hideDownloads && !hidden.includes("downloads")) hidden.push("downloads");
+	let user: string[] = [];
+	if (canPlay) {
+		user = [...PLAYBACK_ROUTE_IDS];
+		if (hideProfileCreation) removePage(user, "my");
+		if (hidePlayback) {
+			removePage(user, "player");
+			removePage(user, "remote");
+		}
+		if (hideDownloads) removePage(user, "downloads");
 	}
 
 	return {
 		admin: isAdmin ? [...ADMIN_ROUTE_IDS] : [],
-		user: canPlay ? PLAYBACK_ROUTE_IDS.filter((pageId) => !policyHidden.includes(pageId)) : [],
+		user,
 		hidden,
 		pluginPages: [],
 	};
+}
+
+/** Removes one page id in place; an id that is not offered is left alone. */
+function removePage(pages: string[], pageId: string): void {
+	const index = pages.indexOf(pageId);
+	if (index !== -1) pages.splice(index, 1);
 }

@@ -497,6 +497,7 @@
 
 ### Performance
 
+- **Permission and navigation derivation stop rescanning arrays** - a switch-locked profile's permissions are copied instead of filtered (851 -> 101 ns), and navigation removes policy-hidden pages in place instead of filtering them (admin 1,040 -> 540 ns; every policy block 1,276 -> 583 ns).
 - **Deduplicating an array is faster** - the first-occurrence result is built in one pass instead of spreading the Set afterwards: 10,000 id strings 191.6 -> 179.8 µs, with identical order, identity and -0 normalization.
 - **Download re-encodes use hardware decode, and VAAPI hardware encode** - 1080p wall 4.72 -> 3.66 s and CPU 26.9 -> 1.1 s, with quality within 1.0 VMAF of x264 at matched size.
 - **Trickplay decodes on the GPU for 10-bit HEVC** - 1080p sprite batches drop from 861 to 531 ms and 4K from 3.7 to 1.9 s; H.264 stays in software because the measured difference flips sign per source.

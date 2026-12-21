@@ -10,7 +10,7 @@ import { statSync } from "node:fs";
 import { join, resolve as resolvePath } from "node:path";
 import { brotliCompress, constants } from "node:zlib";
 
-import type { DiscoverResponse, MetadataType, MetadataWithRelation } from "@reelvault/sdk/common";
+import type { DiscoverResponse, MetadataType, MetadataWithRelation, Permission } from "@reelvault/sdk/common";
 import {
 	bench,
 	benchmarkAsync,
@@ -34,6 +34,7 @@ import { resolveWebDistRoot } from "@/config/server/web-dist.utils";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { parseSegmentName } from "@/modules/streaming/utils/segment-name.utils";
 import type { HistoryExportRow } from "@/repositories/users/watched-history/history-export.reader";
+import { getNavigation, getPermissions, getProfilePermissions } from "@/services/auth/permissions/permission.service";
 import { DISCOVER_SNAPSHOT_VERSION } from "@/services/users/discover/discover-snapshot.types";
 import { HISTORY_EXPORT_CSV_HEADER } from "@/services/users/history/history-export.service";
 import type { RecommendationScore } from "@/services/users/recommendations/recommendation-score.utils";
@@ -2883,3 +2884,94 @@ task("micro: event-loop yield primitives (loopback HTTP)", async () => {
 
 	return { ok: true, data: { metrics } };
 });
+
+// ─── Permission derivation and navigation (auth request path) ───────────────
+// getProfilePermissions/getNavigation answer every /me/permissions and
+// /me/navigation request. The baselines are the pre-optimization code kept
+// verbatim, frozen constants included, so the copy cost is the real one.
+
+const BENCH_ADMIN = { role: "admin" } as const;
+const BENCH_LOCKED_PROFILE_POLICY = Object.freeze({ lockSwitching: true });
+const BENCH_NAVIGATION_POLICY = Object.freeze({ blockPlayback: true, blockDownloads: true, blockProfileCreation: true });
+const BENCH_ADMIN_PERMISSIONS = getPermissions(BENCH_ADMIN);
+const LEGACY_USER_PERMISSIONS: readonly Permission[] = Object.freeze(["playback.play", "playlists.manage.own"]);
+const LEGACY_PLAYBACK_ROUTE_IDS: readonly string[] = Object.freeze([
+	"home",
+	"library",
+	"search",
+	"history",
+	"collections",
+	"playlists",
+	"player",
+	"settings",
+	"my",
+	"downloads",
+	"remote",
+]);
+const LEGACY_ADMIN_ROUTE_IDS: readonly string[] = Object.freeze([
+	"admin.dashboard",
+	"admin.libraries",
+	"admin.metadata",
+	"admin.media",
+	"admin.users",
+	"admin.plugins",
+	"admin.settings",
+	"admin.audit",
+	"admin.jobs",
+	"admin.updates",
+	"admin.backups",
+]);
+
+type BenchPrincipal = Parameters<typeof getPermissions>[0];
+type BenchNavigationPolicy = Parameters<typeof getNavigation>[1];
+
+function getProfilePermissionsLegacy(user: BenchPrincipal, policy: { lockSwitching: boolean } | undefined): Permission[] {
+	const permissions = getPermissions(user);
+	if (!policy?.lockSwitching) return permissions;
+
+	return permissions.filter((permission) => LEGACY_USER_PERMISSIONS.includes(permission));
+}
+
+function getNavigationLegacy(permissions: readonly Permission[], policy?: BenchNavigationPolicy): ReturnType<typeof getNavigation> {
+	const isAdmin = permissions.includes("admin.access");
+	const canPlay = permissions.includes("playback.play");
+	const hidden = [...(isAdmin ? [] : LEGACY_ADMIN_ROUTE_IDS), ...(canPlay ? [] : LEGACY_PLAYBACK_ROUTE_IDS)];
+	const policyHidden: string[] = [];
+	if (policy?.blockProfileCreation === true) policyHidden.push("my");
+	if (policy?.blockPlayback === true) policyHidden.push("player", "remote");
+	if (policy?.blockDownloads === true) policyHidden.push("downloads");
+	for (const pageId of policyHidden) {
+		if (!hidden.includes(pageId)) hidden.push(pageId);
+	}
+
+	return {
+		admin: isAdmin ? [...LEGACY_ADMIN_ROUTE_IDS] : [],
+		user: canPlay ? LEGACY_PLAYBACK_ROUTE_IDS.filter((pageId) => !policyHidden.includes(pageId)) : [],
+		hidden,
+		pluginPages: [],
+	};
+}
+
+compare("permissions: locked-profile includes-filter vs direct copy (admin)", {
+	variants: [
+		{ name: "filter includes (before)", fn: () => getProfilePermissionsLegacy(BENCH_ADMIN, BENCH_LOCKED_PROFILE_POLICY) },
+		{ name: "direct copy (shipped)", fn: () => getProfilePermissions(BENCH_ADMIN, BENCH_LOCKED_PROFILE_POLICY) },
+	],
+	batch: 16,
+	equal: (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((value, index) => value === b[index]),
+});
+
+const NAVIGATION_CASES: Array<[string, BenchNavigationPolicy]> = [
+	["admin, no policy", undefined],
+	["admin, every policy block", BENCH_NAVIGATION_POLICY],
+];
+for (const [label, policy] of NAVIGATION_CASES) {
+	compare(`navigation: includes-filter vs in-place removal (${label})`, {
+		variants: [
+			{ name: "filter includes (before)", fn: () => getNavigationLegacy(BENCH_ADMIN_PERMISSIONS, policy) },
+			{ name: "in-place removal (shipped)", fn: () => getNavigation(BENCH_ADMIN_PERMISSIONS, policy) },
+		],
+		batch: 8,
+		equal: (a, b) => JSON.stringify(a) === JSON.stringify(b),
+	});
+}

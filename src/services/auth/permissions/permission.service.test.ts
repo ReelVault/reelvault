@@ -53,6 +53,14 @@ test("an administrator with a read-only API key holds only self-service permissi
 	expect(getProfilePermissions({ role: "admin" }, { lockSwitching: false }, "read_only")).toEqual(SELF_SERVICE_PERMISSIONS);
 });
 
+test("a switch-locked profile keeps only the self-service permissions", () => {
+	expect(getProfilePermissions({ role: "admin" }, { lockSwitching: true })).toEqual(SELF_SERVICE_PERMISSIONS);
+});
+
+test("anonymous holds no permissions under a switch-locked policy", () => {
+	expect(getProfilePermissions(null, { lockSwitching: true })).toEqual([]);
+});
+
 test("an administrator with a full API key keeps every permission", () => {
 	expect(getPermissions({ role: "admin" }, "full")).toEqual(ALL_PERMISSIONS);
 });
