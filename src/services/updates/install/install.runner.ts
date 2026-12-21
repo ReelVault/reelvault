@@ -46,14 +46,20 @@ export async function runInstall(
 	historyId: string | null,
 ): Promise<void> {
 	try {
+		// The backup takes seconds on a large database and depends on nothing the download produces,
+		// so it runs while the archive downloads; the swap below still waits for both.
+		const preCheck = target === "server" ? startPreUpdateCheck(state, historyId) : null;
+		if (preCheck)
+			detachCatching(preCheck, (error) => state.logger.debug("Pre-update database check failed while the download ran", { error }));
 		const download = await downloadVerifiedArchive(state, target, release);
 		try {
 			if (target === "web") {
 				// awaits: sequential — the history records success only after the update is applied
 				await applyWebUpdate(state, download.filePath, release.version);
 				await updateHistoryService.succeed(historyId);
-			} else {
-				const { note, backupFileName } = await preUpdateCheck(state, historyId);
+			} else if (preCheck) {
+				setJob(state, "verifying", 70, "database backup");
+				const { note, backupFileName } = await preCheck;
 				await applyServerUpdate(state, download.filePath, release.version, backupFileName);
 				// The swap has set the restart state; the note stays on the job until the restarted server takes over.
 				setJob(state, "restarting", 97, note);
@@ -173,8 +179,9 @@ export interface PreUpdateCheckResult {
 /**
  * Copies the database and runs SQLite's quick check on the copy before any file is replaced.
  * A failed check stops the update here, so a damaged database is never upgraded. The backup is
- * linked to the history run as soon as it exists; the note names the copy on the job until the
- * restarted server takes over.
+ * linked to the history run as soon as it exists; the caller names it on the job when it awaits
+ * this. An install starts it together with the download, because it depends on nothing the
+ * download produces.
  */
 function linkedPreviousBackupFileNames(root: string): string[] {
 	const names: string[] = [];
@@ -188,8 +195,7 @@ function linkedPreviousBackupFileNames(root: string): string[] {
 	return names;
 }
 
-export async function preUpdateCheck(state: UpdateInstallState, historyId: string | null = null): Promise<PreUpdateCheckResult> {
-	setJob(state, "verifying", 70, "database backup");
+export async function startPreUpdateCheck(state: UpdateInstallState, historyId: string | null = null): Promise<PreUpdateCheckResult> {
 	// A rotation during this backup must not delete the backup linked to the rollback point
 	// still available until the swap replaces it.
 	const protectedFileNames = linkedPreviousBackupFileNames(state.root);

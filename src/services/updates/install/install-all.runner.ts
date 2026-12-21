@@ -1,6 +1,7 @@
 import { PENDING_DIR, STAGING_DIR, type UpdateComponent } from "@/services/updates/update-environment.utils";
 import { updateHistoryService } from "@/services/updates/update-history.service";
 import { swapBackFromPrevious } from "@/services/updates/update-swap.utils";
+import { detachCatching } from "@/utils/async/promise.utils";
 import { errorCodeOf } from "@/utils/errors/domain.errors";
 
 import {
@@ -10,7 +11,13 @@ import {
 	swapStagedServerRelease,
 	swapStagedWebRelease,
 } from "./apply.service";
-import { cleanupDownload, downloadVerifiedArchive, finishCancelledInstall, preUpdateCheck, type VerifiedDownload } from "./install.runner";
+import {
+	cleanupDownload,
+	downloadVerifiedArchive,
+	finishCancelledInstall,
+	startPreUpdateCheck,
+	type VerifiedDownload,
+} from "./install.runner";
 import type { InstallAllReleases } from "./preconditions.guard";
 import type { UpdateInstallState } from "./update-install.types";
 import { assertNotCancelled, publishJobProgress, recordComponentFailure, removeScratchDirectories, setJob } from "./update-install.utils";
@@ -30,6 +37,10 @@ export async function runInstallAll(state: UpdateInstallState, releases: Install
 	// The component whose step is running; a failure is recorded against it.
 	let current: UpdateComponent = "server";
 	try {
+		// The backup takes seconds on a large database and depends on nothing the downloads produce,
+		// so it runs while both archives download; the swap below still waits for it.
+		const preCheck = startPreUpdateCheck(state, historyId);
+		detachCatching(preCheck, (error) => state.logger.debug("Pre-update database check failed while the downloads ran", { error }));
 		const server = await downloadVerifiedArchive(state, "server", releases.server.release);
 		downloads.push({ target: "server", download: server });
 		current = "web";
@@ -37,7 +48,8 @@ export async function runInstallAll(state: UpdateInstallState, releases: Install
 		downloads.push({ target: "web", download: web });
 
 		current = "server";
-		const { note, backupFileName } = await preUpdateCheck(state, historyId);
+		setJob(state, "verifying", 70, "database backup");
+		const { note, backupFileName } = await preCheck;
 		current = "web";
 		const stagedWeb = await stageWebRelease(state, web.filePath);
 		current = "server";
@@ -88,7 +100,7 @@ export async function runInstallAll(state: UpdateInstallState, releases: Install
 			state.logger.warn("Could not record the failed update", { error: historyError });
 		}
 	} finally {
-		for (const { target, download } of downloads) await cleanupDownload(state, target, download);
+		await Promise.all(downloads.map(({ target, download }) => cleanupDownload(state, target, download)));
 	}
 }
 

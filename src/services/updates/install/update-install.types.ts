@@ -50,6 +50,8 @@ export interface UpdateInstallState {
 	job: UpdateJob | null;
 	/** Claimed by a start that is still checking its preconditions; the job is not on the state yet. */
 	installStarting?: boolean;
+	/** The boot cleanup of stale update scratch, kept so an install that starts while it runs awaits it. */
+	staleCleanup?: Promise<void> | null;
 	cancelController: AbortController | null;
 	lastServerError: string | null;
 	lastWebError: string | null;

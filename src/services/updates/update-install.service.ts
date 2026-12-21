@@ -115,12 +115,12 @@ export class UpdateInstallService {
 		return await startInstall(this.state, target, actorUserId, options);
 	}
 
-	startRollback(
+	async startRollback(
 		target: UpdateComponent,
 		actorUserId: string | null = null,
 		options: UpdateActionOptions = {},
-	): { started: boolean; target: UpdateComponent; version: string } {
-		return startRollback(this.state, target, actorUserId, options);
+	): Promise<{ started: boolean; target: UpdateComponent; version: string }> {
+		return await startRollback(this.state, target, actorUserId, options);
 	}
 
 	/**

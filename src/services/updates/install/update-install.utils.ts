@@ -105,19 +105,22 @@ export function assertNotCancelled(state: UpdateInstallState): void {
 }
 
 /**
- * Removes update scratch trees asynchronously, one after another. A directory that cannot be removed is
- * reported through `onError` and left for the next boot cleanup; it never fails the caller's outcome.
+ * Removes update scratch trees asynchronously. The trees are independent, so they are removed together; a
+ * directory that cannot be removed is reported through `onError` and left for the next boot cleanup, never
+ * failing the caller's outcome.
  */
 export async function removeScratchDirectories(
 	state: UpdateInstallState,
 	directories: readonly string[],
 	onError?: (dir: string, error: unknown) => void,
 ): Promise<void> {
-	for (const dir of directories) {
-		try {
-			await removeTree(join(state.root, dir));
-		} catch (error) {
-			onError?.(dir, error);
-		}
-	}
+	await Promise.all(
+		directories.map(async (dir) => {
+			try {
+				await removeTree(join(state.root, dir));
+			} catch (error) {
+				onError?.(dir, error);
+			}
+		}),
+	);
 }

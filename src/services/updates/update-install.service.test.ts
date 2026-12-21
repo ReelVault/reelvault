@@ -1,11 +1,17 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { AdminUpdateRelease } from "@reelvault/sdk/common";
+import { sleep } from "bun";
+
+import { createLogger } from "@/utils/logging/logger.utils";
 
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
+import { startInstall, startRollback } from "./install/actions.service";
+import type { UpdateInstallState } from "./install/update-install.types";
 import { updateCheckService } from "./update-check.service";
 import { UpdateInstallService } from "./update-install.service";
 
@@ -92,16 +98,17 @@ describe("updateInstallService preflight", () => {
 		await expect(service.startInstall("web")).rejects.toHaveProperty("code", "update.up_to_date");
 	});
 
-	test("refuses rollback when no previous version exists", () => {
+	test("refuses rollback when no previous version exists", async () => {
 		const service = new UpdateInstallService({
 			installType: "archive",
 			root: emptyInstallRoot(),
 			restartScheduler: { scheduleRestart: () => undefined, scheduleRollbackRestart: () => undefined },
 		});
 
-		expect(() => service.startRollback("server")).toThrow(
-			expect.objectContaining({ category: "validation", code: "update.no_previous_version" }),
-		);
+		await expect(service.startRollback("server")).rejects.toMatchObject({
+			category: "validation",
+			code: "update.no_previous_version",
+		});
 		expect(service.isRollbackAvailable("server")).toBe(false);
 		expect(service.isRollbackAvailable("web")).toBe(false);
 	});
@@ -117,5 +124,71 @@ describe("updateInstallService preflight", () => {
 
 		await expect(service.startInstall("server")).rejects.toHaveProperty("code", "update.no_release_info");
 		expect(service.getJob()).toBeNull();
+	});
+});
+
+describe("install starts and the boot cleanup", () => {
+	test("an install start waits for the stale-scratch cleanup that is still running", async () => {
+		stubs.push(stubMethod(updateCheckService, "checkLatest", () => Promise.resolve()));
+		stubs.push(stubMethod(updateCheckService, "getState", () => ({ serverLatest: null, webLatest: release("0.2.0") })));
+		const cleanup = Promise.withResolvers<void>();
+		const state: UpdateInstallState = {
+			logger: createLogger("update-install-service-test"),
+			restartScheduler: { scheduleRestart: () => undefined, scheduleRollbackRestart: () => undefined },
+			archiveFetcher: undefined,
+			countActiveStreams: () => 0,
+			root: emptyInstallRoot(),
+			installType: "archive",
+			flavor: "default",
+			job: null,
+			cancelController: null,
+			lastServerError: null,
+			lastWebError: null,
+			staleCleanup: cleanup.promise,
+		};
+		const order: string[] = [];
+		const cleanupOrder = cleanup.promise.then(() => order.push("cleanup"));
+		const start = startInstall(state, "web", null, {}).catch(() => order.push("start"));
+
+		// The start is held behind the cleanup: nothing settles while the cleanup is open.
+		await sleep(0);
+		expect(order).toEqual([]);
+		cleanup.resolve();
+		await start;
+		await cleanupOrder;
+		expect(order).toEqual(["cleanup", "start"]);
+	});
+
+	test("a rollback start waits for the stale-scratch cleanup that is still running", async () => {
+		const cleanup = Promise.withResolvers<void>();
+		const root = mkdtempSync(join(tmpdir(), "rv-update-rollback-"));
+		// A rollback point that passes the presence check, then fails while its marker is read: the
+		// failure is after the cleanup await, so it shows whether the start waited.
+		mkdirSync(join(root, ".previous", "WEB_VERSION"), { recursive: true });
+		mkdirSync(join(root, ".previous", "web"), { recursive: true });
+		const state: UpdateInstallState = {
+			logger: createLogger("update-install-service-test"),
+			restartScheduler: { scheduleRestart: () => undefined, scheduleRollbackRestart: () => undefined },
+			archiveFetcher: undefined,
+			countActiveStreams: () => 0,
+			root,
+			installType: "archive",
+			flavor: "default",
+			job: null,
+			cancelController: null,
+			lastServerError: null,
+			lastWebError: null,
+			staleCleanup: cleanup.promise,
+		};
+		const order: string[] = [];
+		const cleanupOrder = cleanup.promise.then(() => order.push("cleanup"));
+		const rollback = startRollback(state, "web", null, {}).catch(() => order.push("start"));
+
+		await sleep(0);
+		expect(order).toEqual([]);
+		cleanup.resolve();
+		await rollback;
+		await cleanupOrder;
+		expect(order).toEqual(["cleanup", "start"]);
 	});
 });

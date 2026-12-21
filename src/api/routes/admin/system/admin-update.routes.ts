@@ -111,7 +111,7 @@ async function confirmedAction(input: ConfirmedActionInput) {
 
 	if (action === "update-install") return await updateInstallService.startInstall(target, actorUserId || null, { force, operationId });
 
-	return updateInstallService.startRollback(target, actorUserId || null, { force, operationId });
+	return await updateInstallService.startRollback(target, actorUserId || null, { force, operationId });
 }
 
 /** The combined token's fingerprint covers both components' plans, so it confirms the whole install or none of it. */

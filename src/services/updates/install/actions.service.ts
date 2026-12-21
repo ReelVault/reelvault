@@ -43,6 +43,10 @@ export async function startInstall(
 	assertNoInstallStarting(state);
 	state.installStarting = true;
 	try {
+		// A boot cleanup of stale scratch may still be deleting: wait for it instead of
+		// racing it with this install's staging (see cleanupStaleArtifacts).
+		// awaits: sequential — the cleanup settles before this install prepares anything
+		await settleStaleCleanup(state);
 		const release = await assertNewerReleaseAvailable(state, target);
 		await assertDiskSpace(state, target, release);
 
@@ -86,6 +90,8 @@ export async function startInstallAll(
 	assertNoInstallStarting(state);
 	state.installStarting = true;
 	try {
+		// awaits: sequential — the cleanup settles before this install prepares anything
+		await settleStaleCleanup(state);
 		// The local checks inside run before the release lookup, so a stream-blocked install spends no release API budget.
 		const releases = await assertInstallAllReleases(state, options.force === true);
 
@@ -124,15 +130,17 @@ function assertNoInstallStarting(state: UpdateInstallState): void {
 		throw new DomainError("conflict", "An update is already in progress", { code: "update.install_already_running" });
 }
 
-export function startRollback(
+export async function startRollback(
 	state: UpdateInstallState,
 	target: UpdateComponent,
 	actorUserId: string | null,
 	options: UpdateActionOptions,
-): { started: boolean; target: UpdateComponent; version: string } {
+): Promise<{ started: boolean; target: UpdateComponent; version: string }> {
 	assertRollbackPreconditions(state, target);
 	assertNoInstallStarting(state);
 	assertNoActiveStreams(state, target, options.force === true);
+	// The rollback displaces trees into the discard area the boot cleanup may still be deleting.
+	await settleStaleCleanup(state);
 	const previous = readPreviousMetadata(state.root, target);
 	const restoredVersion = previous.version;
 	const fromVersion = installedVersion(state, target);
@@ -188,13 +196,24 @@ export function cancelInstall(state: UpdateInstallState, target: UpdateComponent
 
 /**
  * Removes scratch directories left behind by an interrupted update, including discard trees whose detached
- * delete never finished. Awaited at boot so no update can start into a half-cleaned staging or discard area.
+ * delete never finished. Started after the listener is up, so a large discard tree never delays boot; an
+ * install that starts meanwhile awaits it (settleStaleCleanup) instead of racing it, and one that already
+ * claimed the state keeps its scratch (the no-job guard).
  * Interrupted POSIX swaps are recovered by the launcher before the process starts.
  */
 export async function cleanupStaleArtifacts(state: UpdateInstallState): Promise<void> {
-	if (state.job) return;
+	if (state.job || state.installStarting) return;
 
-	await removeScratchDirectories(state, [STAGING_DIR, PENDING_DIR, DISCARD_DIR], (dir, error) =>
+	const cleanup = removeScratchDirectories(state, [STAGING_DIR, PENDING_DIR, DISCARD_DIR], (dir, error) =>
 		state.logger.debug("Could not remove stale update directory", { dir, error }),
 	);
+	// Kept on the state: a start that comes in while this runs awaits it instead of racing it.
+	state.staleCleanup = cleanup;
+	await cleanup;
+}
+
+/** Waits for the boot cleanup of stale update scratch while it runs; a no-op once it finished or never started. */
+async function settleStaleCleanup(state: UpdateInstallState): Promise<void> {
+	const cleanup = state.staleCleanup;
+	if (cleanup) await cleanup;
 }

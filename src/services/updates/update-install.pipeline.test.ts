@@ -217,6 +217,53 @@ async function historyRows() {
 }
 
 const stubs: MethodStub[] = [];
+
+/**
+ * Runs `start` with the archive downloads gated and the database backup gated, and asserts the backup
+ * already runs while the download is blocked. Both gates are released before it returns, and it waits
+ * for the restart the install schedules.
+ */
+async function expectBackupOverlapsDownload(input: {
+	scheduler: ReturnType<typeof fakeScheduler>;
+	start: (fetcher: ArchiveFetcher) => Promise<unknown>;
+}): Promise<void> {
+	const downloadGate = Promise.withResolvers<void>();
+	const backupGate = Promise.withResolvers<void>();
+	let backupStarted = false;
+	const gatedFetcher: ArchiveFetcher = async (url, init) => {
+		if (url.endsWith("SHA256SUMS.txt")) return localFetcher(url, init);
+		await downloadGate.promise;
+
+		return localFetcher(url, init);
+	};
+	stubs.push(
+		stubMethod(databaseBackupService, "createBackup", async () => {
+			backupStarted = true;
+			await backupGate.promise;
+
+			return {
+				fileName: "reelvault_backup_overlap.sqlite",
+				filePath: join(tmpdir(), "reelvault_backup_overlap.sqlite"),
+				sizeBytes: 2,
+				createdAt: new Date().toISOString(),
+			};
+		}),
+		stubMethod(databaseMaintenanceService, "checkIntegrity", async () => ({ ok: true, messages: ["ok"] })),
+	);
+
+	try {
+		await input.start(gatedFetcher);
+		// The archive is still gated: only a backup started beside the download can be running already.
+		await waitFor(() => backupStarted);
+		expect(input.scheduler.calls).toEqual([]);
+	} finally {
+		downloadGate.resolve();
+		backupGate.resolve();
+	}
+
+	await waitFor(() => input.scheduler.calls.length > 0, PIPELINE_WAIT_ATTEMPTS);
+}
+
 afterEach(() => {
 	corruptSums = { server: false, web: false };
 	progressEvents.length = 0;
@@ -286,6 +333,7 @@ describe("server update pipeline (local HTTP archive)", () => {
 		stubs.push(...stubCheckState(serverRelease(), null));
 
 		corruptSums = { server: true, web: false };
+		stubPreUpdateCheck();
 		await service.startInstall("server");
 		await waitFor(() => service.getJob() === null, PIPELINE_WAIT_ATTEMPTS);
 
@@ -318,6 +366,71 @@ function stubPreUpdateCheck(integrityOk = true): void {
 }
 
 describe("server update database check", () => {
+	test("starts the database backup while the server archive still downloads", async () => {
+		const root = makeRoot(OLD_SERVER, OLD_WEB);
+		const scheduler = fakeScheduler();
+		stubs.push(...stubCheckState(serverRelease(), null));
+
+		await expectBackupOverlapsDownload({
+			scheduler,
+			start: async (fetcher) => {
+				const service = new UpdateInstallService({ root, installType: "archive", restartScheduler: scheduler, archiveFetcher: fetcher });
+				await service.startInstall("server");
+			},
+		});
+
+		expect(JSON.parse(readFileSync(join(root, "server", "package.json"), "utf8")).version).toBe(NEW_SERVER);
+		removeTreeSync(root);
+	});
+
+	test("a failed download lets the database backup it started with finish, without changing the outcome", async () => {
+		const root = makeRoot(OLD_SERVER, OLD_WEB);
+		const backupStarted = Promise.withResolvers<void>();
+		const backupGate = Promise.withResolvers<void>();
+		const integrityRan = Promise.withResolvers<void>();
+		let started = false;
+		stubs.push(
+			stubMethod(databaseBackupService, "createBackup", async () => {
+				started = true;
+				backupStarted.resolve();
+				await backupGate.promise;
+
+				return {
+					fileName: "reelvault_backup_failed_download.sqlite",
+					filePath: join(tmpdir(), "reelvault_backup_failed_download.sqlite"),
+					sizeBytes: 2,
+					createdAt: new Date().toISOString(),
+				};
+			}),
+			stubMethod(databaseMaintenanceService, "checkIntegrity", async () => {
+				integrityRan.resolve();
+
+				return { ok: true, messages: ["ok"] };
+			}),
+		);
+		const failingFetcher: ArchiveFetcher = async () => {
+			throw new Error("network down");
+		};
+		const service = new UpdateInstallService({
+			root,
+			installType: "archive",
+			restartScheduler: fakeScheduler(),
+			archiveFetcher: failingFetcher,
+		});
+		stubs.push(...stubCheckState(serverRelease(), null));
+
+		await service.startInstall("server");
+		await waitFor(() => started);
+		backupGate.resolve();
+		await backupStarted.promise;
+		await integrityRan.promise;
+		await waitFor(() => service.getJob() === null, PIPELINE_WAIT_ATTEMPTS);
+
+		expect(service.getLastError("server")).toBe("plugin.download_failed");
+		expect(JSON.parse(readFileSync(join(root, "server", "package.json"), "utf8")).version).toBe(OLD_SERVER);
+		removeTreeSync(root);
+	});
+
 	test("a failed integrity check stops the update before any file is replaced", async () => {
 		const root = makeRoot(OLD_SERVER, OLD_WEB);
 		const scheduler = fakeScheduler();
@@ -428,7 +541,7 @@ describe("server update active streams guard", () => {
 		removeTreeSync(root);
 	});
 
-	test("a server rollback is refused while streams play, before the previous version is read", () => {
+	test("a server rollback is refused while streams play, before the previous version is read", async () => {
 		const root = makeRoot(OLD_SERVER, OLD_WEB);
 		mkdirSync(join(root, ".previous", "server"), { recursive: true });
 		writeFileSync(join(root, ".previous", "SERVER_VERSION"), OLD_SERVER);
@@ -440,13 +553,10 @@ describe("server update active streams guard", () => {
 			countActiveStreams: () => 1,
 		});
 
-		let thrown: unknown = null;
-		try {
-			service.startRollback("server");
-		} catch (error) {
-			thrown = error;
-		}
-		expect(thrown).toMatchObject({ code: "update.blocked_active_streams", params: { activeStreams: 1 } });
+		await expect(service.startRollback("server")).rejects.toMatchObject({
+			code: "update.blocked_active_streams",
+			params: { activeStreams: 1 },
+		});
 		expect(scheduler.calls).toEqual([]);
 		expect(JSON.parse(readFileSync(join(root, "server", "package.json"), "utf8")).version).toBe(OLD_SERVER);
 
@@ -488,6 +598,7 @@ describe("server update cancel", () => {
 			archiveFetcher: hangingFetcher,
 		});
 		stubs.push(...stubCheckState(serverRelease(), null));
+		stubPreUpdateCheck();
 		await service.startInstall("server");
 		expect(service.cancelInstall("server")).toEqual({ target: "server" });
 		await waitFor(async () => (await historyRows()).some((row) => row.status === "cancelled"), PIPELINE_WAIT_ATTEMPTS);
@@ -541,7 +652,7 @@ describe("web update pipeline (local HTTP zip, no restart)", () => {
 
 		// Web rollback is also restart-free
 		progressEvents.length = 0;
-		const rolledBack = service.startRollback("web");
+		const rolledBack = await service.startRollback("web");
 		expect(rolledBack.version).toBe(OLD_WEB);
 		expect(progressEvents.map((event) => event.stage)).toEqual(["rollback.preparing", "rollback.swapping", "completed"]);
 		expect(progressEvents[0]?.action).toBe("update-rollback");
@@ -573,7 +684,7 @@ describe("update run history for the web UI", () => {
 			PIPELINE_WAIT_ATTEMPTS,
 		);
 
-		service.startRollback("web", "admin-1");
+		await service.startRollback("web", "admin-1");
 		await waitFor(
 			async () => (await historyRows()).some((row) => row.action === "rollback" && row.status === "succeeded"),
 			PIPELINE_WAIT_ATTEMPTS,
@@ -652,7 +763,7 @@ describe("web UI rollback that cannot swap back", () => {
 		await waitFor(() => service.getJob() === null, PIPELINE_WAIT_ATTEMPTS);
 		blockDiscardArea(root);
 
-		expect(() => service.startRollback("web")).toThrow(expect.objectContaining({ category: "internal", code: "update.rollback_failed" }));
+		await expect(service.startRollback("web")).rejects.toMatchObject({ category: "internal", code: "update.rollback_failed" });
 		expect(service.getLastError("web")).toBe("update.rollback_failed");
 		expect(service.getJob()).toBeNull();
 		await waitFor(
@@ -665,6 +776,24 @@ describe("web UI rollback that cannot swap back", () => {
 });
 
 describe("combined update install verifies and swaps both components (local HTTP archives)", () => {
+	test("starts the database backup while the releases still download", async () => {
+		const root = makeRoot(OLD_SERVER, OLD_WEB);
+		const scheduler = fakeScheduler();
+		stubs.push(...stubCheckState(serverRelease(), webRelease()));
+
+		await expectBackupOverlapsDownload({
+			scheduler,
+			start: async (fetcher) => {
+				const service = new UpdateInstallService({ root, installType: "archive", restartScheduler: scheduler, archiveFetcher: fetcher });
+				await service.startInstallAll();
+			},
+		});
+
+		expect(JSON.parse(readFileSync(join(root, "server", "package.json"), "utf8")).version).toBe(NEW_SERVER);
+		expect(JSON.parse(readFileSync(join(root, "web", "version.json"), "utf8")).version).toBe(NEW_WEB);
+		removeTreeSync(root);
+	});
+
 	test("replaces the web UI first and the server last, then schedules one restart and leaves the data alone", async () => {
 		const root = makeRoot(OLD_SERVER, OLD_WEB);
 		const scheduler = fakeScheduler();
@@ -701,6 +830,7 @@ describe("combined update install verifies and swaps both components (local HTTP
 		stubs.push(...stubCheckState(serverRelease(), webRelease()));
 
 		corruptSums = { server: false, web: true };
+		stubPreUpdateCheck();
 		await service.startInstallAll();
 		await waitFor(() => service.getJob() === null, PIPELINE_WAIT_ATTEMPTS);
 
@@ -723,6 +853,7 @@ describe("combined update install verifies and swaps both components (local HTTP
 		stubs.push(...stubCheckState(serverRelease(), webRelease()));
 
 		corruptSums = { server: true, web: false };
+		stubPreUpdateCheck();
 		await service.startInstallAll();
 		await waitFor(() => service.getJob() === null, PIPELINE_WAIT_ATTEMPTS);
 
@@ -829,6 +960,7 @@ describe("combined update install cancel and guards (local HTTP archives)", () =
 			});
 		const service = new UpdateInstallService({ root, installType: "archive", restartScheduler: scheduler, archiveFetcher: hangingFetcher });
 		stubs.push(...stubCheckState(serverRelease(), webRelease()));
+		stubPreUpdateCheck();
 
 		await service.startInstallAll();
 		expect(service.cancelInstall("web")).toEqual({ target: "web" });
@@ -898,6 +1030,53 @@ describe("combined update install history", () => {
 			}),
 		]);
 
+		removeTreeSync(root);
+	});
+});
+
+describe("stale update scratch cleanup", () => {
+	test("a running update keeps its staging and discard trees", async () => {
+		const root = makeRoot(OLD_SERVER, OLD_WEB);
+		mkdirSync(join(root, ".update-staging", "server"), { recursive: true });
+		writeFileSync(join(root, ".update-staging", "server", "held.txt"), "held");
+		mkdirSync(join(root, ".update-discard"), { recursive: true });
+		writeFileSync(join(root, ".update-discard", "held.txt"), "held");
+		const hangingFetcher: ArchiveFetcher = (_url, init) =>
+			new Promise<Response>((_resolve, reject) => {
+				init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+			});
+		const service = new UpdateInstallService({
+			root,
+			installType: "archive",
+			restartScheduler: fakeScheduler(),
+			archiveFetcher: hangingFetcher,
+		});
+		stubs.push(...stubCheckState(serverRelease(), null));
+		stubPreUpdateCheck();
+		await service.startInstall("server");
+
+		await service.cleanupStaleArtifacts();
+
+		expect(existsSync(join(root, ".update-staging", "server", "held.txt"))).toBe(true);
+		expect(existsSync(join(root, ".update-discard", "held.txt"))).toBe(true);
+
+		service.cancelInstall("server");
+		await waitFor(() => service.getJob() === null, PIPELINE_WAIT_ATTEMPTS);
+		removeTreeSync(root);
+	});
+
+	test("update scratch left by an interrupted update is removed when no update runs", async () => {
+		const root = makeRoot(OLD_SERVER, OLD_WEB);
+		mkdirSync(join(root, ".update-staging", "server"), { recursive: true });
+		writeFileSync(join(root, ".update-staging", "server", "stale.txt"), "stale");
+		mkdirSync(join(root, ".update-discard", "old"), { recursive: true });
+		writeFileSync(join(root, ".update-discard", "old", "stale.txt"), "stale");
+		const service = new UpdateInstallService({ root, installType: "archive", restartScheduler: fakeScheduler() });
+
+		await service.cleanupStaleArtifacts();
+
+		expect(existsSync(join(root, ".update-staging"))).toBe(false);
+		expect(existsSync(join(root, ".update-discard"))).toBe(false);
 		removeTreeSync(root);
 	});
 });

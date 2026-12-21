@@ -1,5 +1,5 @@
 // blocks: ok-file — reads small marker files
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { resolveInstallRoot } from "@/config/install-root.config";
@@ -154,12 +154,18 @@ export function componentNames(component: UpdateComponent): readonly string[] {
 /**
  * A rollback point exists only when the version marker has at least one backed-up tree behind it:
  * a marker is written before the live set moves, so a marker alone (a stopped swap, or a first web
- * install with no live dist) describes nothing that could be restored.
+ * install with no live dist) describes nothing that could be restored. One directory listing
+ * answers both checks instead of a stat per candidate name.
  */
 export function isPreviousVersionPresent(component: UpdateComponent, root = resolveInstallRoot()): boolean {
-	if (!existsSync(join(root, PREVIOUS_DIR, componentMarkerName(component)))) return false;
+	let entries: string[];
+	try {
+		entries = readdirSync(join(root, PREVIOUS_DIR));
+	} catch {
+		return false;
+	}
 
-	return componentNames(component).some((name) => existsSync(join(root, PREVIOUS_DIR, name)));
+	return entries.includes(componentMarkerName(component)) && componentNames(component).some((name) => entries.includes(name));
 }
 
 export function componentMarkerName(component: UpdateComponent) {

@@ -160,6 +160,7 @@
 
 ### Fixes
 
+- **A failed restore keeps its rollback markers and an empty staged release can no longer report success** - markers are removed only when the restore fully succeeded, and moving a release that yields nothing fails the install instead of silently clearing the swap.
 - **Migration retries no longer pile up full database snapshots** - a matching pre-migration snapshot is reused (same version, tags and bytes) and old ones pruned to the retention setting, a legacy v0 journal is upgraded instead of bricking boot, the free-space guard reserves the migration WAL on the database volume, and a corrupt pre-restore copy is refused instead of installed.
 - **Update recovery no longer throws away the only backup** - an interrupted swap with an unreadable or mismatched version marker restores the live tree instead of discarding it, Windows starts complete a half-moved pending release, and a configured ffmpeg path in settings.env is exported to the server process.
 - **One XML worker error no longer rejects the whole parse queue** - queued documents are drained by the respawned worker with a bounded retry: the max event-loop gap drops 85.2 -> 1.1 ms and 9/9 requests are preserved instead of 0/9.
@@ -488,6 +489,7 @@
 
 ### Performance
 
+- **An update overlaps its pre-update backup with the download and leaves the discard cleanup off the boot path** - time-to-swap 874.5 -> 471.8 ms with a throttled download; boot cleanup of a 5,000-file discard tree 15.03 -> 0.01 ms before listen; the swap path makes 20 fewer filesystem calls.
 - **Analytics, insights and wrapped compute off the main thread** - the aggregate-over-plays queries run in a worker with a read-only connection mirroring the server pragmas: max event-loop delay 89.4 -> 1.6 ms (analytics), 98.1 -> 2.1 ms (insights), 99.8 -> 1.8 ms (wrapped), with identical DTOs and equal compute wall.
 - **Plugin event dispatch is ~2.3x faster and bounded globally** - synchronous handlers are called inline instead of through a concurrency pool (N=50: 7,770 -> 3,374 ns) and one shared semaphore caps in-flight handler bodies at the IO budget (1,600 -> 16 under a 100-publish burst).
 - **Discover snapshots and marker imports no longer stall the server** - the snapshot read/validate runs in a worker (max event-loop gap 4.71 -> 0.07 ms on a 466 KB snapshot) and the marker NDJSON parse yields every 2 ms (34.55 -> 1.09 ms for 50,000 lines), for +0.6/+1.9 ms of wall time.

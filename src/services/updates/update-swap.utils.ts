@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { contractVersionOf } from "@/config/version.constants";
 import { detachCatching } from "@/utils/async/promise.utils";
-import { DomainError } from "@/utils/errors/domain.errors";
+import { DomainError, isMissingFile } from "@/utils/errors/domain.errors";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { isValidSemver } from "@/utils/release/semver.utils";
@@ -51,11 +51,27 @@ let discardSequence = 0;
  * stays under `.update-discard/` and the next boot removes it with the other stale update scratch.
  */
 function discardTree(root: string, source: string, label: string): void {
+	discardSetAsideTree(setAsideTree(root, source, label));
+}
+
+/** Renames a doomed tree into `.update-discard/` under a unique name; the caller owns its removal. */
+function setAsideTree(
+	root: string,
+	source: string,
+	label: string,
+	rename: (oldPath: string, newPath: string) => void = renameSync,
+): string {
 	const discard = join(root, DISCARD_DIR);
 	mkdirSync(discard, { recursive: true });
 	discardSequence++;
 	const target = join(discard, `${label}-${process.pid}-${discardSequence}`);
-	renameSync(source, target);
+	rename(source, target);
+
+	return target;
+}
+
+/** Deletes a tree set aside by {@link setAsideTree} without blocking the caller. */
+function discardSetAsideTree(target: string): void {
 	detachCatching(removeTree(target), (error) => logger.warn("Could not remove discarded update tree", { target, error }));
 }
 
@@ -97,9 +113,21 @@ function moveReleaseIn(input: {
 }): void {
 	for (const name of componentNames(input.component)) {
 		const source = join(input.stagedDir, name);
-		if (!existsSync(source)) continue;
-		input.rename(source, join(input.root, name));
+		try {
+			input.rename(source, join(input.root, name));
+		} catch (error) {
+			// A name the release does not carry is not a failure; the rename itself told us.
+			if (isMissingFile(error)) continue;
+			throw error;
+		}
 		input.moved.push(name);
+	}
+	// A staged release that vanished mid-swap moves nothing: the live set is already aside, and
+	// continuing would clear the swap marker and report a successful update with nothing live.
+	if (input.moved.length === 0) {
+		throw new DomainError("validation", `The staged ${input.component} release has no files to move into place`, {
+			code: "update.unexpected_layout",
+		});
 	}
 }
 
@@ -108,14 +136,20 @@ function moveReleaseIn(input: {
  * a failed rename neither skips the remaining trees nor replaces the error that sent the swap
  * here. Returns every failure so the caller can keep the original error as the cause.
  */
-function restorePreviousSet(root: string, previous: string, names: readonly string[]): unknown[] {
+function restorePreviousSet(
+	root: string,
+	previous: string,
+	names: readonly string[],
+	rename: (oldPath: string, newPath: string) => void = renameSync,
+): unknown[] {
 	const failures: unknown[] = [];
 	for (const name of names) {
 		const backup = join(previous, name);
-		if (!existsSync(backup)) continue;
 		try {
-			renameSync(backup, join(root, name));
+			rename(backup, join(root, name));
 		} catch (restoreError) {
+			// A name that was never backed up (a -full install's bin/) is not a restore failure.
+			if (isMissingFile(restoreError)) continue;
 			failures.push(restoreError);
 		}
 	}
@@ -128,10 +162,10 @@ function discardMovedTrees(root: string, names: readonly string[]): unknown[] {
 	const failures: unknown[] = [];
 	for (const name of names) {
 		const source = join(root, name);
-		if (!existsSync(source)) continue;
 		try {
 			discardTree(root, source, name);
 		} catch (restoreError) {
+			if (isMissingFile(restoreError)) continue;
 			failures.push(restoreError);
 		}
 	}
@@ -142,10 +176,13 @@ function discardMovedTrees(root: string, names: readonly string[]): unknown[] {
 /** Removes a marker written for a swap being undone; the failure, if any, is returned for collection. */
 function removeMarkerIfPresent(markerPath: string): unknown[] {
 	try {
-		if (existsSync(markerPath)) unlinkSync(markerPath);
+		unlinkSync(markerPath);
 
 		return [];
 	} catch (error) {
+		// The marker being gone already is the outcome the unlink wanted.
+		if (isMissingFile(error)) return [];
+
 		return [error];
 	}
 }
@@ -187,7 +224,11 @@ function writeSwapMarkers(
 
 function clearSwapMarker(previous: string, component: UpdateComponent): void {
 	const swapMarker = join(previous, componentSwapMarkerName(component));
-	if (existsSync(swapMarker)) unlinkSync(swapMarker);
+	try {
+		unlinkSync(swapMarker);
+	} catch (error) {
+		if (!isMissingFile(error)) throw error;
+	}
 }
 
 /**
@@ -233,9 +274,10 @@ export function swapIntoPlace(
 		moveLiveSetAside({ root, previous, stagedDir, component, rename, movedAside });
 	} catch (error) {
 		// A live file that could not be moved aside leaves the others already moved: put them back.
-		// The markers written for this attempt are removed so a restored root has no phantom
-		// rollback point.
-		const restoreFailures = [...restorePreviousSet(root, previous, movedAside), ...removeComponentMarkers(previous, component)];
+		// The markers written for this attempt are removed only once the set is restored; while a
+		// tree is still displaced they are the only record of the rollback point a retry restores.
+		const restoreFailures = restorePreviousSet(root, previous, movedAside, rename);
+		if (restoreFailures.length === 0) restoreFailures.push(...removeComponentMarkers(previous, component));
 		throwWithRestoreFailures(restoreFailures, "Restoring the previous set after a failed update also failed", error);
 	}
 
@@ -247,11 +289,8 @@ export function swapIntoPlace(
 		// A failure mid-swap must not leave the install root without its server. The partly
 		// moved-in release trees are renamed to the discard area (single syscalls) so the
 		// previous set can be put back at once; their deletion runs asynchronously.
-		const restoreFailures = [
-			...discardMovedTrees(root, moved),
-			...restorePreviousSet(root, previous, componentNames(component)),
-			...removeComponentMarkers(previous, component),
-		];
+		const restoreFailures = [...discardMovedTrees(root, moved), ...restorePreviousSet(root, previous, componentNames(component), rename)];
+		if (restoreFailures.length === 0) restoreFailures.push(...removeComponentMarkers(previous, component));
 		throwWithRestoreFailures(restoreFailures, "Restoring the previous set after a failed update also failed", error);
 	}
 }
@@ -286,12 +325,12 @@ export function swapWebDirectory(
 		clearSwapMarker(previous, "web");
 	} catch (error) {
 		// Put the previous dist back when it was moved aside. The markers written for this
-		// attempt go away with the restore, so no phantom rollback point survives.
+		// attempt are removed only once the dist is back, so a failed restore keeps its record.
 		const restoreFailures = [
 			...(movedAside ? discardMovedTrees(root, ["web"]) : []),
 			...(movedAside ? restorePreviousSet(root, previous, ["web"]) : []),
-			...removeComponentMarkers(previous, "web"),
 		];
+		if (restoreFailures.length === 0) restoreFailures.push(...removeComponentMarkers(previous, "web"));
 		throwWithRestoreFailures(restoreFailures, "Restoring the previous web dist after a failed update also failed", error);
 	}
 }
@@ -317,7 +356,11 @@ export function assertPreviousVersionBackup(root: string, component: UpdateCompo
 }
 
 /** Restores the `.previous/` set of `component`; the displaced version goes to `.update-discard/`. */
-export function swapBackFromPrevious(root: string, component: UpdateComponent): string {
+export function swapBackFromPrevious(
+	root: string,
+	component: UpdateComponent,
+	rename: (oldPath: string, newPath: string) => void = renameSync,
+): string {
 	const previous = join(root, PREVIOUS_DIR);
 	const restoredVersion = readPreviousVersion(root, component);
 	assertPreviousVersionBackup(root, component);
@@ -329,16 +372,37 @@ export function swapBackFromPrevious(root: string, component: UpdateComponent): 
 		if (!existsSync(backup)) continue;
 
 		const current = join(root, name);
-		// The displaced version goes through discardTree like every other discard: a unique
-		// name plus asynchronous deletion, so a second rollback in the same process cannot
-		// collide with the copy this rollback set aside.
-		if (existsSync(current)) discardTree(root, current, name);
-
-		renameSync(backup, join(root, name));
+		// The displaced version is set aside under a unique name (one rename, so a second
+		// rollback in the same process cannot collide) and deleted asynchronously only after
+		// the restore went through: a failed restore puts it back instead of leaving the
+		// install without its live tree.
+		let displaced: string | null = null;
+		if (existsSync(current)) displaced = setAsideTree(root, current, name, rename);
+		try {
+			rename(backup, join(root, name));
+		} catch (restoreError) {
+			if (displaced) {
+				try {
+					renameSync(displaced, current);
+				} catch (putBackError) {
+					throw new AggregateError(
+						[restoreError, putBackError],
+						"Restoring the previous set failed and the displaced tree could not be put back",
+						{ cause: putBackError },
+					);
+				}
+			}
+			throw restoreError;
+		}
+		if (displaced) discardSetAsideTree(displaced);
 	}
 	// A few marker files: single unlinks, not tree deletes.
 	for (const markerPath of markerPaths(previous, component)) {
-		if (existsSync(markerPath)) unlinkSync(markerPath);
+		try {
+			unlinkSync(markerPath);
+		} catch (error) {
+			if (!isMissingFile(error)) throw error;
+		}
 	}
 	// The other component's marker may still be pending, so the directory
 	// itself survives until both components have been restored. Once restored, the
@@ -353,13 +417,18 @@ export function swapBackFromPrevious(root: string, component: UpdateComponent): 
 
 export function readPreviousVersion(root: string, component: UpdateComponent): string {
 	const marker = join(root, PREVIOUS_DIR, componentMarkerName(component));
-	if (!existsSync(marker)) {
+	let contents: string;
+	try {
+		contents = readFileSync(marker, "utf8");
+	} catch (error) {
+		if (!isMissingFile(error)) throw error;
 		throw new DomainError("validation", `No previous ${component} version is available to roll back to`, {
 			code: "update.no_previous_version",
+			cause: error,
 		});
 	}
 
-	return readFileSync(marker, "utf8").trim() || "";
+	return contents.trim() || "";
 }
 
 /**
@@ -370,9 +439,10 @@ export function readPreviousVersion(root: string, component: UpdateComponent): s
 export function readPreviousMetadata(root: string, component: UpdateComponent): PreviousComponentMetadata {
 	const version = readPreviousVersion(root, component);
 	const metaPath = join(root, PREVIOUS_DIR, componentMetaMarkerName(component));
-	let parsed: unknown;
+	let parsed: unknown = null;
 	try {
-		parsed = existsSync(metaPath) ? safeParseJson(readFileSync(metaPath, "utf8")) : null;
+		// Older markers have no metadata beside them: the read itself says whether it is there.
+		parsed = safeParseJson(readFileSync(metaPath, "utf8"));
 	} catch {
 		parsed = null;
 	}

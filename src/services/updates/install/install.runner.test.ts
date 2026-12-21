@@ -14,7 +14,7 @@ import { createLogger } from "@/utils/logging/logger.utils";
 
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { waitFor } from "../../../../tests/helpers/wait.helper";
-import { cleanupDownload, downloadVerifiedArchive, preUpdateCheck } from "./install.runner";
+import { cleanupDownload, downloadVerifiedArchive, startPreUpdateCheck } from "./install.runner";
 import type { UpdateInstallState } from "./update-install.types";
 
 const ARCHIVE_BYTES = new TextEncoder().encode("fixture-archive-bytes-for-rv49");
@@ -201,7 +201,7 @@ describe("pre-update database check", () => {
 		const record = stubMethod(updateHistoryService, "recordBackup", async () => undefined);
 		const check = stubMethod(databaseMaintenanceService, "checkIntegrity", async () => ({ ok: true, errors: [] }));
 		try {
-			const result = await preUpdateCheck(testState, "history-1");
+			const result = await startPreUpdateCheck(testState, "history-1");
 
 			expect(create.calls).toHaveLength(1);
 			expect(create.calls[0]?.[0]).toEqual({ kind: "pre_update", protectedFileNames: ["reelvault_backup_linked.sqlite"] });

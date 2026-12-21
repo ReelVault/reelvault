@@ -200,9 +200,7 @@ async function prepareDatabaseStorage(): Promise<RestoreMarkerNotice | null> {
 /** Creates and wipes the data directories from the effective settings. Runs after `loadRuntimeSettings`. */
 async function prepareRuntimeStorage(): Promise<void> {
 	logger.info("Checking directories and files...");
-	// awaits: sequential — stale update scratch is removed after the data directories exist, before boot continues
 	await prepareRuntimeDirectories();
-	await updateInstallService.cleanupStaleArtifacts();
 }
 
 /** Seeds the state the first request reads, once the schema and settings are ready. */
@@ -676,6 +674,8 @@ try {
 			// Only after the HTTP listener is up: a probe answered before then would send the phone to a dead address.
 			// The scheduler's first pass is post-listen background work too, so both start detached.
 			detach(Promise.all([discoveryService.start(), workerService.scheduler.startAfterListen()]));
+			// Stale update scratch is cleaned after listen too: no update can run before an admin acts.
+			detach(updateInstallService.cleanupStaleArtifacts());
 		},
 	);
 } catch (error) {

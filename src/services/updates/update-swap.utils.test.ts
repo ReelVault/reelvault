@@ -150,6 +150,22 @@ describe("server component swap", () => {
 		await expectDiscardEmpty(root);
 	});
 
+	test("a staged release that moved nothing in fails instead of reporting a successful swap", () => {
+		const root = makeInstalledRoot("1.0.0", "0.1.0");
+		const emptyStaged = tempDir("rv-update-empty-");
+
+		expect(() => swapIntoPlace(root, emptyStaged, "server", "1.0.0")).toThrow(
+			expect.objectContaining({ category: "validation", code: "update.unexpected_layout" }),
+		);
+
+		// The live set is back and no rollback point is left describing it.
+		expect(JSON.parse(readFileSync(join(root, "server", "package.json"), "utf8")).version).toBe("1.0.0");
+		expect(readFileSync(join(root, "bun", "bun"), "utf8")).toBe("bun-1.0.0");
+		expect(existsSync(join(root, ".previous", "server"))).toBe(false);
+		expect(existsSync(join(root, ".previous", "SERVER_VERSION"))).toBe(false);
+		expect(existsSync(join(root, ".previous", "SERVER_SWAP"))).toBe(false);
+	});
+
 	test("a server archive without bin/ keeps the installed bin/", () => {
 		const root = makeInstalledRoot("1.0.0", "0.1.0");
 		mkdirSync(join(root, "bin"), { recursive: true });
@@ -213,6 +229,60 @@ describe("server component swap rollback slot safety", () => {
 		expect(existsSync(join(root, ".previous", "SERVER_VERSION"))).toBe(false);
 		await expectDiscardEmpty(root);
 	});
+
+	test("a failed restore while the live set moved aside keeps the markers for the next attempt", () => {
+		const root = makeInstalledRoot("1.0.0", "0.1.0");
+		const staged = tempDir("rv-update-staged-");
+		const app = makeAppLayout(staged, "1.1.0");
+		const previous = join(root, ".previous");
+		const failure = new Error("EIO: restore failed");
+		const rename = (oldPath: string, newPath: string) => {
+			// The live set's first tree moved aside, the next one fails, and putting the first one back fails too.
+			if (oldPath === join(root, "bun") || oldPath.startsWith(`${previous}/`)) throw failure;
+			renameSync(oldPath, newPath);
+		};
+
+		let thrown: unknown;
+		try {
+			swapIntoPlace(root, app, "server", "1.0.0", { rename });
+		} catch (error) {
+			thrown = error;
+		}
+
+		expect(thrown).toBeInstanceOf(AggregateError);
+		// The marker set is the only record of the rollback point while a tree is still displaced.
+		expect(existsSync(join(previous, "SERVER_VERSION"))).toBe(true);
+		expect(existsSync(join(previous, "SERVER_META.json"))).toBe(true);
+		expect(existsSync(join(previous, "SERVER_SWAP"))).toBe(true);
+		// The tree that had already moved aside is still in the rollback slot, not deleted.
+		expect(existsSync(join(previous, "server"))).toBe(true);
+	});
+
+	test("a failed restore after the release partly moved in keeps the markers for the next attempt", () => {
+		const root = makeInstalledRoot("1.0.0", "0.1.0");
+		const staged = tempDir("rv-update-staged-");
+		const app = makeAppLayout(staged, "1.1.0");
+		const previous = join(root, ".previous");
+		const failure = new Error("EIO: restore failed");
+		const rename = (oldPath: string, newPath: string) => {
+			// The first release tree moved in, the next one fails, and putting the previous set back fails too.
+			if (oldPath === join(app, "bun") || oldPath.startsWith(`${previous}/`)) throw failure;
+			renameSync(oldPath, newPath);
+		};
+
+		let thrown: unknown;
+		try {
+			swapIntoPlace(root, app, "server", "1.0.0", { rename });
+		} catch (error) {
+			thrown = error;
+		}
+
+		expect(thrown).toBeInstanceOf(AggregateError);
+		expect(existsSync(join(previous, "SERVER_VERSION"))).toBe(true);
+		expect(existsSync(join(previous, "SERVER_META.json"))).toBe(true);
+		expect(existsSync(join(previous, "SERVER_SWAP"))).toBe(true);
+		expect(JSON.parse(readFileSync(join(previous, "server", "package.json"), "utf8")).version).toBe("1.0.0");
+	});
 });
 
 describe("server component rollback guards", () => {
@@ -244,6 +314,47 @@ describe("server component rollback guards", () => {
 		);
 		expect(JSON.parse(readFileSync(join(root, "server", "package.json"), "utf8")).version).toBe("1.0.0");
 		expect(readFileSync(join(root, "start.sh"), "utf8")).toContain("v1.0.0");
+	});
+
+	test("a rollback whose displaced tree cannot be set aside keeps the live tree and the rollback point", () => {
+		const root = makeInstalledRoot("1.0.0", "0.1.0");
+		const staged = tempDir("rv-update-staged-");
+		makeAppLayout(staged, "1.1.0");
+		swapIntoPlace(root, join(staged, "ReelVault"), "server", "1.0.0");
+		const failure = new Error("EACCES: cannot set aside");
+		const rename = (oldPath: string, newPath: string) => {
+			if (oldPath === join(root, "server")) throw failure;
+			renameSync(oldPath, newPath);
+		};
+
+		expect(() => swapBackFromPrevious(root, "server", rename)).toThrow(failure);
+
+		expect(readFileSync(join(root, "server", "src", "index.ts"), "utf8")).toContain("1.1.0");
+		expect(existsSync(join(root, ".previous", "server"))).toBe(true);
+		expect(readPreviousVersion(root, "server")).toBe("1.0.0");
+	});
+
+	test("a rollback whose restore rename fails puts the displaced live tree back and keeps the rollback point", () => {
+		const root = makeInstalledRoot("1.0.0", "0.1.0");
+		const staged = tempDir("rv-update-staged-");
+		makeAppLayout(staged, "1.1.0");
+		swapIntoPlace(root, join(staged, "ReelVault"), "server", "1.0.0");
+		const previous = join(root, ".previous");
+		const failure = new Error("EACCES: cannot restore");
+		const rename = (oldPath: string, newPath: string) => {
+			if (oldPath.startsWith(`${previous}/`)) throw failure;
+			renameSync(oldPath, newPath);
+		};
+
+		expect(() => swapBackFromPrevious(root, "server", rename)).toThrow(failure);
+
+		// The running release is still live, and the rollback point is untouched for a retry.
+		expect(readFileSync(join(root, "server", "src", "index.ts"), "utf8")).toContain("1.1.0");
+		expect(existsSync(join(previous, "server"))).toBe(true);
+		expect(readPreviousVersion(root, "server")).toBe("1.0.0");
+
+		expect(swapBackFromPrevious(root, "server")).toBe("1.0.0");
+		expect(readFileSync(join(root, "server", "src", "index.ts"), "utf8")).toContain("1.0.0");
 	});
 });
 
