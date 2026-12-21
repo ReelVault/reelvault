@@ -169,7 +169,10 @@ export const responseCacheMiddleware = new Elysia({ name: "ResponseCache" })
 					// count, so one already over the cap in code units is certainly
 					// over it in bytes: skip the exact count and let buildJsonResponse
 					// measure only if it has to compress. Otherwise encode once and
-					// read the exact size off the bytes the cache keeps anyway.
+					// read the exact size off the bytes the cache keeps anyway: a
+					// multi-byte body found over the cap pays that one encode instead
+					// of the count it would have done, and an oversized body is
+					// served but never stored.
 					if (body.length > RESPONSE_BODY_CACHE_MAX_BYTES) {
 						return buildJsonResponse({
 							body,

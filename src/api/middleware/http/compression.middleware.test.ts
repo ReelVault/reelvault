@@ -276,6 +276,18 @@ test("compresses a multi-byte text body by byte length, not character count", as
 	expect(gunzipSync(Buffer.from(await res.arrayBuffer())).toString("utf-8")).toBe(body);
 });
 
+test("picks the encoding class from exact UTF-8 bytes, not the code-unit count, for a multi-byte body", async () => {
+	// 40k emoji: 80k UTF-16 code units (under FAST_GZIP_MAX_BYTES) but 160k UTF-8
+	// bytes (over it), so the large-body class must win.
+	const body = "😀".repeat(40_000);
+	const app = new Elysia().use(compressionMiddleware).get("/wide-emoji", () => body);
+
+	const res = await app.handle(new Request("http://localhost/wide-emoji", { headers: { "accept-encoding": "gzip, zstd" } }));
+
+	expect(res.headers.get("content-encoding")).toBe("zstd");
+	expect(Bun.zstdDecompressSync(new Uint8Array(await res.arrayBuffer())).toString("utf-8")).toBe(body);
+});
+
 test("compresses a multi-byte JSON body by byte length, not character count", async () => {
 	const record = { note: "😀".repeat(300) };
 	const app = new Elysia().use(compressionMiddleware).get("/emoji-json", () => record);

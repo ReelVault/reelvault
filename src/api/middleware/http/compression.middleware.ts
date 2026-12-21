@@ -1,4 +1,5 @@
 import { Elysia } from "elysia";
+
 import { serializedBodyCache } from "@/api/middleware/cache/serialized-body.cache";
 import { headersFromRecord, mergeVary, unwrapRouteResponse } from "@/api/utils/http-response.utils";
 import { serverConfig } from "@/config/server/server.config";
@@ -34,9 +35,7 @@ function matchesAnyType(mimeType: string, patterns: TypePatterns): boolean {
 	return false;
 }
 
-function shouldCompress(contentType: string, size: number): boolean {
-	if (size < serverConfig.compression.minSizeBytes) return false;
-
+function shouldCompress(contentType: string): boolean {
 	const separator = contentType.indexOf(";");
 	const mimeType = normalizeLower(separator === -1 ? contentType : contentType.slice(0, separator));
 	if (matchesAnyType(mimeType, excludedTypes)) return false;
@@ -45,25 +44,20 @@ function shouldCompress(contentType: string, size: number): boolean {
 }
 
 type ResponseBody =
-	| { kind: "text"; text: string; byteLength: number; defaultContentType: string }
+	| { kind: "text"; text: string; defaultContentType: string }
 	| { kind: "bytes"; bytes: Buffer; byteLength: number; defaultContentType: string };
 
 /**
- * The shape a route response carries, the byte length it serializes to, and
- * the content type it gets when the route did not set one. Text bodies stay
- * strings until compression is certain, so size/type skips never pay for the
- * UTF-8 copy. `byteLength` is the UTF-8 length, identical to the copy's
- * length. Undefined for values that are not a body (streams, records of no
- * known shape).
+ * The shape a route response carries and the content type it gets when the
+ * route did not set one. Text bodies stay strings until compression is
+ * certain, so size/type skips never pay for the UTF-8 copy or a byte count:
+ * a text body's code-unit count bounds its UTF-8 length from below.
+ * Undefined for values that are not a body (streams, records of no known
+ * shape).
  */
 function responseBody(responseValue: unknown): ResponseBody | undefined {
 	if (typeof responseValue === "string") {
-		return {
-			kind: "text",
-			text: responseValue,
-			byteLength: Buffer.byteLength(responseValue),
-			defaultContentType: "text/plain; charset=utf-8",
-		};
+		return { kind: "text", text: responseValue, defaultContentType: "text/plain; charset=utf-8" };
 	}
 
 	if (responseValue instanceof Uint8Array) {
@@ -82,12 +76,22 @@ function responseBody(responseValue: unknown): ResponseBody | undefined {
 
 	const serialized = serializedBodyCache.get(responseValue) ?? JSON.stringify(responseValue);
 
-	return {
-		kind: "text",
-		text: serialized,
-		byteLength: Buffer.byteLength(serialized),
-		defaultContentType: "application/json; charset=utf-8",
-	};
+	return { kind: "text", text: serialized, defaultContentType: "application/json; charset=utf-8" };
+}
+
+/**
+ * A lower bound on the UTF-8 byte length: every UTF-16 code unit encodes to at
+ * least one byte (a surrogate pair is two units and four bytes, a lone one is
+ * replaced by a three-byte U+FFFD). At or above the size gate this proves the
+ * body passes without walking it; below it the exact count decides.
+ */
+function byteLengthLowerBound(body: ResponseBody): number {
+	return body.kind === "text" ? body.text.length : body.byteLength;
+}
+
+/** The exact UTF-8 length, walking a text body at most once. */
+function exactByteLength(body: ResponseBody): number {
+	return body.kind === "text" ? Buffer.byteLength(body.text) : body.byteLength;
 }
 
 /** The bytes to compress: text bodies are encoded only now, when compression is certain. */
@@ -98,7 +102,7 @@ function bodyBytes(body: ResponseBody): Buffer {
 }
 
 interface CompressionCandidate {
-	body: ResponseBody;
+	bytes: Buffer;
 	contentType: string;
 	encoding: NonNullable<ReturnType<typeof negotiateEncodings>["fast"]>;
 	status: number;
@@ -112,8 +116,8 @@ interface CompressionCandidate {
  * `undefined` (empty body, null content type).
  */
 async function compressedResponse(candidate: CompressionCandidate): Promise<Response> {
-	const { body, contentType, encoding, set, status } = candidate;
-	const compressed = await compressBuffer(bodyBytes(body), encoding);
+	const { bytes, contentType, encoding, set, status } = candidate;
+	const compressed = await compressBuffer(bytes, encoding);
 
 	set.headers["content-encoding"] = encoding;
 	set.headers["content-length"] = String(compressed.byteLength);
@@ -156,15 +160,24 @@ export const compressionMiddleware = new Elysia({ name: "Compression" })
 		const { status, body: rawBody } = unwrapRouteResponse(responseValue, set);
 		if (rawBody instanceof Response) return undefined;
 		const body = responseBody(rawBody);
-		if (!body || body.byteLength < serverConfig.compression.minSizeBytes) return undefined;
+		if (!body) return undefined;
+
+		// The code-unit count is a lower bound on the UTF-8 length: at or above
+		// minSize it passes for sure, below it only the exact (bounded) count
+		// decides. A text body that passes is encoded exactly once below.
+		const minSize = serverConfig.compression.minSizeBytes;
+		if (byteLengthLowerBound(body) < minSize && exactByteLength(body) < minSize) return undefined;
 
 		const contentType = typeof setContentType === "string" && setContentType ? setContentType : body.defaultContentType;
-		if (!shouldCompress(contentType, body.byteLength)) return undefined;
+		if (!shouldCompress(contentType)) return undefined;
 
+		// The size class needs the exact UTF-8 length, and the compressor needs
+		// the bytes anyway: encode once and read the length off the result.
 		// Small bodies prefer gzip's sync path even when the browser also offers brotli.
-		const encoding = body.byteLength <= FAST_GZIP_MAX_BYTES ? encodings.fast : encodings.large;
+		const bytes = bodyBytes(body);
+		const encoding = bytes.byteLength <= FAST_GZIP_MAX_BYTES ? encodings.fast : encodings.large;
 		if (!encoding) return undefined;
 
-		return compressedResponse({ body, contentType, encoding, set, status });
+		return compressedResponse({ bytes, contentType, encoding, set, status });
 	})
 	.as("global");

@@ -486,6 +486,7 @@
 
 ### Performance
 
+- **Compressed and cached responses skip a redundant text scan** - the byte-length gate uses the code-unit length as a lower bound and only measures exactly when it matters: 512 KiB responses 31.6-33.1 -> 23.7-25.2 us in the response cache and 32.7-34.2 -> 28.7-30.2 us for compression (an oversized multibyte body pays one encode instead).
 - **Bulk queue cancellation no longer blocks the event loop** - chunked transactions cut the max stall from 156 to 7.8 ms at 16k rows (1,002 -> 14 ms at 100k) at the cost of a longer total (+20% / +80%, the price of releasing the write lock between chunks).
 - **Realtime fan-out stops allocating per member and pongs are memoized per millisecond** - the pong builder is ~30x faster (20M pings 2.25 -> 0.07 s) and room sends drop 15.4 -> 6.4 ms per 20k (fan-out wall stays within noise; one array per member is removed by construction).
 - **Conditional ranges and cached responses do less work** - a Range request with a stale `If-Range` validator now returns the full 200 instead of stitching bytes from two file versions, and cache hits clone a memoized Response: the response-cache bench moves 310k -> 323k req/s at concurrency 1 and 351k -> 372k at 50.
