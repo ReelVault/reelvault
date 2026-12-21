@@ -3,7 +3,8 @@ import { isRecord } from "@/utils/types/type.utils";
 import type { XmlDocument } from "./xml-document.reader";
 
 const TEXT_NODE_NAME = "#text";
-const ATTRIBUTE_PREFIX = "@_";
+/** Bun.XML (the sidecar parser) names an attribute key `@name`; `#text` holds an element's own text. */
+const ATTRIBUTE_PREFIX = "@";
 
 export function readXmlObject(document: XmlDocument, elementName: string): Readonly<Record<string, unknown>> | undefined {
 	const value = document.values[elementName];

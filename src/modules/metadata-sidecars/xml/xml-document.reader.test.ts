@@ -139,6 +139,14 @@ describe("readXmlDocument", () => {
 		expect(await readXmlDocument("<movie><title>oops</movie>")).toBeNull();
 	});
 
+	test("keeps an undeclared entity literal by falling back to the lenient parser", async () => {
+		// The validator accepts `&nbsp;` and the old parser kept it literal; Bun is
+		// strict, so without the fallback the whole document would read as null.
+		const document = await readXmlDocument("<movie><title>A&nbsp;B</title></movie>");
+
+		expect(document?.values).toEqual({ movie: { title: "A&nbsp;B" } });
+	});
+
 	test("parses a document under the worker threshold without spawning a worker", async () => {
 		let workerCalls = 0;
 		const document = await readXmlDocument("<movie><title>Small</title></movie>", {

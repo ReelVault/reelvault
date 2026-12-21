@@ -46,9 +46,12 @@ let corruptGet = false;
 let listPageSize = Number.POSITIVE_INFINITY;
 let oversizedListing = false;
 let truncatedWithoutToken = false;
+/** A raw listing page body the stub returns instead of a generated one. */
+let listingOverride: string | null = null;
 
 /** One listing page of the stub bucket; the page size and failure modes are test-controlled. */
 function listingResponse(url: URL): Response {
+	if (listingOverride !== null) return new Response(listingOverride, { headers: { "content-type": "application/xml" } });
 	if (oversizedListing) return new Response("x".repeat(4 * 1024 * 1024 + 1));
 	const allKeys = [...objects.keys()];
 	const start = Number(url.searchParams.get("continuation-token") ?? "0") || 0;
@@ -109,6 +112,7 @@ beforeEach(() => {
 	listPageSize = Number.POSITIVE_INFINITY;
 	oversizedListing = false;
 	truncatedWithoutToken = false;
+	listingOverride = null;
 });
 
 afterEach(async () => {
@@ -430,6 +434,19 @@ test("deletes nothing when a listing page exceeds the size cap", async () => {
 
 test("deletes nothing when a truncated listing carries no continuation token", async () => {
 	truncatedWithoutToken = true;
+	objects.set("backups/reelvault_backup_2026-11-27_00-00-00-000.sqlite", new TextEncoder().encode("backup"));
+
+	expect(await codeOf(async () => await applyS3Retention(target(1), new AbortController().signal))).toBe(
+		"backup.target_verification_failed",
+	);
+	expect(calls.filter((call) => call.method === "DELETE")).toHaveLength(0);
+	expect(objects.has("backups/reelvault_backup_2026-11-27_00-00-00-000.sqlite")).toBe(true);
+});
+
+test("deletes nothing when a listing page is not well-formed XML", async () => {
+	// An undeclared entity is exactly the shape the old lenient parser accepted:
+	// the listing must fail closed instead of yielding a garbled key.
+	listingOverride = "<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>a&nbsp;b</Key></Contents></ListBucketResult>";
 	objects.set("backups/reelvault_backup_2026-11-27_00-00-00-000.sqlite", new TextEncoder().encode("backup"));
 
 	expect(await codeOf(async () => await applyS3Retention(target(1), new AbortController().signal))).toBe(

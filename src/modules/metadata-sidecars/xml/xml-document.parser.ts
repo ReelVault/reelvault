@@ -54,11 +54,10 @@ export function workerReplyDocument(payload: Readonly<Record<string, unknown>>):
 }
 
 interface XmlReaderTools {
-	readonly parser: XMLParser;
 	readonly validator: typeof SyntaxValidator;
 }
 
-// Loaded on the first sidecar read and shared after that, so boot does not pay for the XML packages.
+// Loaded on the first sidecar read and shared after that, so boot does not pay for the XML package.
 let xmlReaderTools: Promise<XmlReaderTools> | undefined;
 
 function loadXmlReaderTools(): Promise<XmlReaderTools> {
@@ -68,18 +67,39 @@ function loadXmlReaderTools(): Promise<XmlReaderTools> {
 }
 
 async function createXmlReaderTools(): Promise<XmlReaderTools> {
-	const [parserModule, validatorModule] = await Promise.all([import("fast-xml-parser"), import("fast-xml-validator")]);
+	const validatorModule = await import("fast-xml-validator");
 
-	return {
-		parser: new parserModule.XMLParser({
-			ignoreAttributes: false,
-			parseAttributeValue: false,
-			parseTagValue: false,
-			processEntities: true,
-			trimValues: true,
-		}),
-		validator: validatorModule.SyntaxValidator,
-	};
+	return { validator: validatorModule.SyntaxValidator };
+}
+
+/**
+ * The pre-native parser, kept only for documents Bun's strict XML processor
+ * rejects but the validator and the old parser accepted - most visibly a text
+ * node with an undeclared entity (`&nbsp;`), which the old parser kept
+ * literal. Loaded on the first such document, never on the normal path.
+ */
+let lenientXmlParser: Promise<XMLParser> | undefined;
+
+function loadLenientXmlParser(): Promise<XMLParser> {
+	lenientXmlParser ??= createLenientXmlParser();
+
+	return lenientXmlParser;
+}
+
+async function createLenientXmlParser(): Promise<XMLParser> {
+	const parserModule = await import("fast-xml-parser");
+
+	return new parserModule.XMLParser({
+		ignoreAttributes: false,
+		// The reader's attribute lookup is `@name` (Bun.XML's spelling): the
+		// fallback must produce the same tree, or attributes vanish exactly
+		// on the documents it exists to preserve.
+		attributeNamePrefix: "@",
+		parseAttributeValue: false,
+		parseTagValue: false,
+		processEntities: true,
+		trimValues: true,
+	});
 }
 
 /**
@@ -104,16 +124,32 @@ export function hasForbiddenXmlDeclaration(input: string): boolean {
 export async function parseXmlDocumentInline(input: string): Promise<XmlDocument | null> {
 	if (hasForbiddenXmlDeclaration(input)) return null;
 
-	const { parser, validator } = await loadXmlReaderTools();
+	const { validator } = await loadXmlReaderTools();
 	try {
 		// Throws on malformed input (caught below); a valid document falls through.
 		validator.validate(input);
-
-		const values: unknown = parser.parse(input);
-		if (!isRecord(values)) return null;
-
-		return { values };
 	} catch {
 		return null;
+	}
+
+	try {
+		// Bun's native XML parser is strict and conforming: it throws on
+		// malformed input and on unrepresentable nesting (the guard above
+		// already refused DTD/entity declarations).
+		const values: unknown = Bun.XML.parse(input);
+
+		return isRecord(values) ? { values } : null;
+	} catch {
+		// The validator is more lenient than Bun, and the old parser was too: an
+		// undeclared entity (a real NFO with `&nbsp;`) used to keep its literal
+		// text. Fall back exactly once so such documents keep their old result
+		// instead of silently losing every field.
+		try {
+			const values: unknown = (await loadLenientXmlParser()).parse(input);
+
+			return isRecord(values) ? { values } : null;
+		} catch {
+			return null;
+		}
 	}
 }

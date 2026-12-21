@@ -132,6 +132,25 @@ async function compressedResponse(candidate: CompressionCandidate): Promise<Resp
 }
 
 /**
+ * Sets Vary: Accept-Encoding on an identity response when the body is a
+ * compression candidate that is provably at/above the size gate without
+ * serializing it. Only text and byte bodies qualify: a record body's size is
+ * known only by stringifying it, and an identity response is serialized
+ * downstream anyway, so it is left unadvertised instead of paying twice.
+ */
+function advertiseIdentityVary(rawBody: unknown, setContentType: unknown, set: { headers: Record<string, unknown> }): void {
+	if (!(typeof rawBody === "string" || rawBody instanceof Uint8Array || rawBody instanceof ArrayBuffer)) return;
+
+	const body = responseBody(rawBody);
+	if (!body || byteLengthLowerBound(body) < serverConfig.compression.minSizeBytes) return;
+
+	const contentType = typeof setContentType === "string" && setContentType ? setContentType : body.defaultContentType;
+	if (!shouldCompress(contentType)) return;
+
+	set.headers.vary = mergeVary(set.headers.vary, "Accept-Encoding");
+}
+
+/**
  * Response Compression Middleware.
  * Compresses responses with the best negotiated encoding (zstd, br, gzip, deflate).
  *
@@ -150,16 +169,29 @@ export const compressionMiddleware = new Elysia({ name: "Compression" })
 		// otherwise be stringified to "{}" below and discarded under minSize.
 		if (set.headers["content-encoding"] || responseValue instanceof Response || responseValue instanceof Blob) return undefined;
 
-		// Both size classes are negotiated in one memoized parse: a client that
-		// accepts no encoding bails here, before any body serialization, and the
-		// body size below only picks between the two precomputed choices.
-		const acceptEncoding = request.headers.get("accept-encoding") ?? "";
+		// No offer at all: RFC 9110 §12.5.3 makes every coding acceptable, so
+		// identity is a safe answer, but the representation still depends on the
+		// header. Inspecting (and serializing) the body just to advertise that is
+		// not worth it, so this stays as cheap as before.
+		const acceptEncoding = request.headers.get("accept-encoding");
+		if (!acceptEncoding) return undefined;
+		// Both size classes are negotiated in one memoized parse; the body size
+		// below only picks between the two precomputed choices.
 		const encodings = negotiateEncodings(acceptEncoding);
-		if (!(encodings.fast || encodings.large)) return undefined;
 
 		const setContentType = set.headers["content-type"];
 		const { status, body: rawBody } = unwrapRouteResponse(responseValue, set);
 		if (rawBody instanceof Response) return undefined;
+
+		// The offer has no usable coding: the body stays identity, but the
+		// representation still depends on Accept-Encoding, so advertise it when
+		// that costs nothing (see advertiseIdentityVary).
+		if (!(encodings.fast || encodings.large)) {
+			advertiseIdentityVary(rawBody, setContentType, set);
+
+			return undefined;
+		}
+
 		const body = responseBody(rawBody);
 		if (!body) return undefined;
 

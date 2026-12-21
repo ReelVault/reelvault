@@ -36,15 +36,6 @@ const TRAILING_SLASH_REGEX = /\/$/;
 const WHITESPACE_REGEX = /\s+/g;
 const ENCODED_SPECIALS_REGEX = /[!'()*]/g;
 
-// Loaded on the first S3 listing and shared after that, so boot does not pay for the XML package.
-let xmlParserModule: Promise<typeof import("fast-xml-parser")> | undefined;
-
-function loadXmlParser(): Promise<typeof import("fast-xml-parser")> {
-	xmlParserModule ??= import("fast-xml-parser");
-
-	return xmlParserModule;
-}
-
 function sha256Hex(data: string | Uint8Array): string {
 	return createHash("sha256").update(data).digest("hex");
 }
@@ -274,8 +265,6 @@ async function getObjectText(target: S3BackupTarget, url: URL, signal: AbortSign
 }
 
 async function listObjects(target: S3BackupTarget, signal: AbortSignal): Promise<string[]> {
-	const { XMLParser } = await loadXmlParser();
-	const parser = new XMLParser({ ignoreAttributes: false, parseTagValue: false, parseAttributeValue: false });
 	const keys: string[] = [];
 	let continuationToken: string | undefined;
 	for (;;) {
@@ -287,7 +276,17 @@ async function listObjects(target: S3BackupTarget, signal: AbortSignal): Promise
 			signal,
 			failureCode: "backup.target_unreachable",
 		});
-		const parsed: unknown = parser.parse(await readResponseTextBounded(response, LIST_PAGE_MAX_BYTES, () => verificationFailed(target.id)));
+		// Bun's native parser: every value stays a string (no tag coercion), same as
+		// the previous userland configuration. A listing that is not well-formed is
+		// not a listing to act on: retention must fail closed, never delete from a
+		// partial or garbled picture.
+		const listingText = await readResponseTextBounded(response, LIST_PAGE_MAX_BYTES, () => verificationFailed(target.id));
+		let parsed: unknown;
+		try {
+			parsed = Bun.XML.parse(listingText);
+		} catch (error) {
+			throw targetError("backup.target_verification_failed", "S3 listing response is not well-formed XML", target.id, error);
+		}
 		const result = isRecord(parsed) && isRecord(parsed.ListBucketResult) ? parsed.ListBucketResult : {};
 		const contents: unknown = result.Contents;
 		const entries: unknown[] = Array.isArray(contents) ? contents : [contents].filter((value) => value !== undefined);

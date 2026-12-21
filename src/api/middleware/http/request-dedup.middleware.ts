@@ -30,7 +30,7 @@ const PER_REQUEST_HEADERS = ["x-request-id", "set-cookie"] as const;
 export function representationKey(request: Request): string {
 	const { headers } = request;
 
-	return `${normalizeAcceptEncoding(headers.get("accept-encoding"))}${KEY_SEPARATOR}${headers.get("if-none-match") ?? ""}${KEY_SEPARATOR}${headers.get("range") ?? ""}${KEY_SEPARATOR}${headers.get("if-range") ?? ""}${KEY_SEPARATOR}${headers.get("origin") ?? ""}`;
+	return `${normalizeAcceptEncoding(headers.get("accept-encoding"))}${KEY_SEPARATOR}${headers.get("if-none-match") ?? ""}${KEY_SEPARATOR}${headers.get("if-modified-since") ?? ""}${KEY_SEPARATOR}${headers.get("range") ?? ""}${KEY_SEPARATOR}${headers.get("if-range") ?? ""}${KEY_SEPARATOR}${headers.get("origin") ?? ""}`;
 }
 
 interface DedupWaiter {
@@ -238,7 +238,8 @@ function settleEntry(entry: InflightEntry): void {
  *
  * Key = method + pathname + search + credential (authorization header, session
  * cookie, profile header, API key) + representation headers (accept-encoding,
- * if-none-match, range, if-range, origin — CORS echoes the origin per request).
+ * if-none-match, if-modified-since, range, if-range, origin — CORS echoes the
+ * origin per request).
  * Only applies to GET/HEAD requests.
  * Followers clone a shared Response that is materialized lazily — a leader with
  * zero followers never stringifies the body a second time.

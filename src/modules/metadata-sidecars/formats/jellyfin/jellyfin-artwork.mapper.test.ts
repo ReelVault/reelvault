@@ -26,7 +26,7 @@ describe("mapJellyfinArtwork", () => {
 
 	test("reads the Kodi/Plex thumb and fanart elements", () => {
 		const artwork = mapJellyfinArtwork("/media/Movie/movie.nfo", {
-			thumb: { "@_aspect": "poster", "#text": "poster.jpg" },
+			thumb: { "@aspect": "poster", "#text": "poster.jpg" },
 			fanart: { thumb: "backdrop.jpg" },
 		});
 

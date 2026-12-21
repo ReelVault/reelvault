@@ -42,33 +42,38 @@ function createApp(handler?: () => string | Promise<string>) {
 	return new Elysia().use(requestDedupMiddleware).get("/test", handler ?? (() => "ok"), { deduplicate: {} });
 }
 
-// Golden keys: normalized accept-encoding, if-none-match, range, if-range and
-// origin segments, in that order.
+// Golden keys: normalized accept-encoding, if-none-match, if-modified-since,
+// range, if-range and origin segments, in that order.
 const representationCases: ReadonlyArray<{ name: string; headers: Record<string, string>; expected: string }> = [
-	{ name: "no representation headers", headers: {}, expected: "\u0000\u0000\u0000\u0000" },
+	{ name: "no representation headers", headers: {}, expected: "\u0000\u0000\u0000\u0000\u0000" },
 	{
 		name: "a gzip, deflate and br offer",
 		headers: { "accept-encoding": "gzip, deflate, br" },
-		expected: "gzip,deflate,br\u0000\u0000\u0000\u0000",
+		expected: "gzip,deflate,br\u0000\u0000\u0000\u0000\u0000",
 	},
 	{
 		name: "an upper-case spaced gzip and br offer",
 		headers: { "accept-encoding": " GZIP , , BR " },
-		expected: "gzip,br\u0000\u0000\u0000\u0000",
+		expected: "gzip,br\u0000\u0000\u0000\u0000\u0000",
 	},
-	{ name: "an identity offer", headers: { "accept-encoding": "identity" }, expected: "identity\u0000\u0000\u0000\u0000" },
+	{ name: "an identity offer", headers: { "accept-encoding": "identity" }, expected: "identity\u0000\u0000\u0000\u0000\u0000" },
 	{
 		name: "a validator, range and if-range",
 		headers: { "accept-encoding": "gzip", "if-none-match": '"abc"', range: "bytes=0-99", "if-range": '"xyz"' },
-		expected: 'gzip\u0000"abc"\u0000bytes=0-99\u0000"xyz"\u0000',
+		expected: 'gzip\u0000"abc"\u0000\u0000bytes=0-99\u0000"xyz"\u0000',
 	},
-	{ name: "an Accept header only", headers: { accept: "application/json" }, expected: "\u0000\u0000\u0000\u0000" },
-	{ name: "a Vary header only", headers: { vary: "Origin" }, expected: "\u0000\u0000\u0000\u0000" },
-	{ name: "a range only", headers: { range: "bytes=10-" }, expected: "\u0000\u0000bytes=10-\u0000\u0000" },
+	{ name: "an Accept header only", headers: { accept: "application/json" }, expected: "\u0000\u0000\u0000\u0000\u0000" },
+	{ name: "a Vary header only", headers: { vary: "Origin" }, expected: "\u0000\u0000\u0000\u0000\u0000" },
+	{ name: "a range only", headers: { range: "bytes=10-" }, expected: "\u0000\u0000\u0000bytes=10-\u0000\u0000" },
+	{
+		name: "an if-modified-since only",
+		headers: { "if-modified-since": "Wed, 21 Oct 2015 07:28:00 GMT" },
+		expected: "\u0000\u0000Wed, 21 Oct 2015 07:28:00 GMT\u0000\u0000\u0000",
+	},
 	{
 		name: "an Origin header only",
 		headers: { origin: "https://ui.example" },
-		expected: "\u0000\u0000\u0000\u0000https://ui.example",
+		expected: "\u0000\u0000\u0000\u0000\u0000https://ui.example",
 	},
 ];
 
@@ -655,6 +660,18 @@ describe("cache hits ahead of dedup", () => {
 	});
 });
 
+/** Settles a gated leader and its follower and returns both responses. */
+async function settleLeaderAndFollower(
+	release: { open(): void },
+	leader: Promise<Response>,
+	follower: Promise<Response>,
+): Promise<[Response, Response]> {
+	await settle();
+	release.open();
+
+	return await Promise.all([leader, follower]);
+}
+
 test("does not hand the leader's 304 to a follower that sent no validator", async () => {
 	const release = gate();
 	let hold = false;
@@ -677,12 +694,38 @@ test("does not hand the leader's 304 to a follower that sent no validator", asyn
 
 	const leader = app.handle(new Request("http://localhost/revalidated", { headers: { "if-none-match": etag } }));
 	const follower = app.handle(new Request("http://localhost/revalidated"));
-	await settle();
-	release.open();
 
-	const [leaderRes, followerRes] = await Promise.all([leader, follower]);
+	const [leaderRes, followerRes] = await settleLeaderAndFollower(release, leader, follower);
 	expect(leaderRes.status).toBe(304);
 	expect(await leaderRes.text()).toBe("");
 	expect(followerRes.status).toBe(200);
 	expect(await followerRes.json()).toEqual({ data: "revalidated" });
+});
+
+test("does not hand the leader's if-modified-since 304 to a follower that sent no validator", async () => {
+	const release = gate();
+	const app = new Elysia().use(requestDedupMiddleware).get(
+		"/modified",
+		async ({ request }) => {
+			if (request.headers.get("if-modified-since")) {
+				await release.promise;
+
+				return new Response(null, { status: 304 });
+			}
+
+			return { data: "fresh" };
+		},
+		{ deduplicate: {} },
+	);
+
+	const leader = app.handle(
+		new Request("http://localhost/modified", { headers: { "if-modified-since": "Wed, 21 Oct 2015 07:28:00 GMT" } }),
+	);
+	const follower = app.handle(new Request("http://localhost/modified"));
+
+	const [leaderRes, followerRes] = await settleLeaderAndFollower(release, leader, follower);
+	expect(leaderRes.status).toBe(304);
+	expect(await leaderRes.text()).toBe("");
+	expect(followerRes.status).toBe(200);
+	expect(await followerRes.json()).toEqual({ data: "fresh" });
 });

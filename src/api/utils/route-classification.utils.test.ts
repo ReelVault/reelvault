@@ -3,10 +3,31 @@ import { describe, expect, test } from "bun:test";
 import {
 	isCastStreamPath,
 	isHealthSummaryPath,
+	isPublicGetRequest,
 	isPublicHealthSummaryPath,
 	isPublicV1GetPath,
 	isWebApiPath,
 } from "./route-classification.utils";
+
+describe("isPublicGetRequest", () => {
+	const request = (method: string, path: string) => new Request(`http://localhost${path}`, { method });
+
+	test.each([
+		["GET", "/v1/images/abc", true],
+		["HEAD", "/v1/images/abc", true],
+		["HEAD", "/v1/server", true],
+		["HEAD", "/v1/health", true],
+		["HEAD", "/v1/plugins/ui/org.example.x/dist/ui/index.js", true],
+		["HEAD", "/v1/health?fresh=true", false],
+		["HEAD", "/v1/admin/users", false],
+		["HEAD", "/metrics", false],
+		["GET", "/v1/admin/users", false],
+		["POST", "/v1/images/abc", false],
+		["DELETE", "/v1/images/abc", false],
+	])("%s %s is public: %p", (method, path, expected) => {
+		expect(isPublicGetRequest(request(method, path))).toBe(expected);
+	});
+});
 
 describe("isPublicV1GetPath", () => {
 	test("exempts the user-independent GET endpoints", () => {

@@ -78,13 +78,14 @@ export function isPublicHealthSummaryPath(pathname: string, freshRequested: bool
 }
 
 /**
- * GET requests whose handlers need no session: image assets, the public v1
- * reads, the cached health summary, web assets and plugin UI assets (not its
- * role-filtered manifest). Shared by the auth derive's anonymous verdict and
- * the cookie-scheme middleware's skip, so the two never drift apart.
+ * GET (and HEAD, its body-less form) requests whose handlers need no session:
+ * image assets, the public v1 reads, the cached health summary, web assets and
+ * plugin UI assets (not its role-filtered manifest). Shared by the auth
+ * derive's anonymous verdict and the cookie-scheme middleware's skip, so the
+ * two never drift apart.
  */
 export function isPublicGetRequest(request: Request): boolean {
-	if (request.method !== "GET") return false;
+	if (request.method !== "GET" && request.method !== "HEAD") return false;
 
 	const path = getNormalizedPathname(request);
 	if (isImageAssetPath(path)) return true;

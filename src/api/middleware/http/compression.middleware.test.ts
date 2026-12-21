@@ -208,6 +208,25 @@ test("keeps the Vary fields the middleware chain already set", async () => {
 	expect(res.headers.get("vary")).toBe("Origin, Accept-Encoding");
 });
 
+test("advertises Accept-Encoding on an identity text response and leaves a record body unserialized", async () => {
+	const text = "ReelVault Media Server ".repeat(100);
+	const app = new Elysia()
+		.use(compressionMiddleware)
+		.get("/text", () => text)
+		.get("/json", () => ({ data: "x".repeat(2048) }));
+
+	const textRes = await app.handle(new Request("http://localhost/text", { headers: { "accept-encoding": "identity" } }));
+	expect(textRes.headers.get("content-encoding")).toBeNull();
+	expect(textRes.headers.get("vary")).toBe("Accept-Encoding");
+	expect(await textRes.text()).toBe(text);
+
+	const jsonRes = await app.handle(new Request("http://localhost/json", { headers: { "accept-encoding": "identity" } }));
+	expect(jsonRes.headers.get("content-encoding")).toBeNull();
+	// A record body's size is only known by serializing it; an identity response must not pay that.
+	expect(jsonRes.headers.get("vary")).toBeNull();
+	expect(await jsonRes.json()).toEqual({ data: "x".repeat(2048) });
+});
+
 // String returns compress (below); the Blob returns the real playlist and
 // segment routes make are never compressed — pinned by the next test.
 test("compresses playlist text returned as a string whose content type differs from the configured one only by case", async () => {

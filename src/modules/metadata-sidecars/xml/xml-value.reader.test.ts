@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { readXmlDocument } from "./xml-document.reader";
-import { readXmlObject, readXmlText, readXmlTexts } from "./xml-value.reader";
+import { readXmlAttr, readXmlObject, readXmlText, readXmlTexts, readXmlValue } from "./xml-value.reader";
 
 async function parse(input: string): Promise<Readonly<Record<string, unknown>>> {
 	const document = await readXmlDocument(input);
@@ -20,6 +20,29 @@ describe("readXmlObject", () => {
 		expect(readXmlObject({ values: catalog }, "fanart")).toEqual({ thumb: "poster.jpg" });
 		expect(readXmlObject({ values: catalog }, "title")).toBeUndefined();
 		expect(readXmlObject({ values: catalog }, "missing")).toBeUndefined();
+	});
+});
+
+describe("readXmlAttr", () => {
+	test("reads an attribute by name from a parsed element", async () => {
+		const catalog = await parse('<catalog><rating name="imdb" max="10">8.5</rating></catalog>');
+		const rating = readXmlObject({ values: catalog }, "rating");
+		if (!rating) throw new Error("test fixture is missing the rating element");
+
+		expect(readXmlAttr(rating, "name")).toBe("imdb");
+		expect(readXmlAttr(rating, "max")).toBe("10");
+		expect(readXmlAttr(rating, "missing")).toBeUndefined();
+	});
+
+	test("keeps an attribute readable on a document the lenient fallback parses", async () => {
+		// The undeclared entity sends the document through the fast-xml-parser
+		// fallback; its attribute keys must still match the reader's `@name` lookup.
+		const catalog = await parse('<catalog><uniqueid type="imdb">tt1&nbsp;2</uniqueid></catalog>');
+		const uniqueid = readXmlObject({ values: catalog }, "uniqueid");
+		if (!uniqueid) throw new Error("test fixture is missing the uniqueid element");
+
+		expect(readXmlAttr(uniqueid, "type")).toBe("imdb");
+		expect(readXmlValue(uniqueid)).toBe("tt1&nbsp;2");
 	});
 });
 
