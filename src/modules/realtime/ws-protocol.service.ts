@@ -11,6 +11,7 @@ import { isProfileLocked } from "@/utils/profiles/profile-unlock.utils";
 import { safeParseJson } from "@/utils/text/json.utils";
 import { isRecord } from "@/utils/types/type.utils";
 
+import { REALTIME_MAX_INBOUND_BYTES } from "./realtime.constants";
 import { realtimeService } from "./realtime.service";
 import type { RealtimeSocket } from "./realtime.types";
 
@@ -45,8 +46,11 @@ const clientStates = new WeakMap<object, WebSocketClientState>();
 const pendingOpens = new WeakMap<object, Promise<void>>();
 
 /** Inbound frames are tiny control messages (ping/subscribe/command); anything
- * bigger is hostile or broken — drop before parsing. */
-const WS_MAX_INBOUND_CHARS = 16_384;
+ * bigger is hostile or broken — drop before parsing. The bound is in bytes like
+ * the transport's `maxPayloadLength` (see REALTIME_MAX_INBOUND_BYTES): a UTF-16
+ * length is never larger than the UTF-8 byte length, so a character check would
+ * accept multibyte frames the transport already kills with 1009. */
+const WS_MAX_INBOUND_BYTES = REALTIME_MAX_INBOUND_BYTES;
 /** Inbound frames per connection per window; playback commands also go through
  * the HTTP limiter, this only stops a runaway socket from burning the loop. */
 const WS_MESSAGE_LIMIT = 240;
@@ -172,7 +176,7 @@ export const wsProtocol = {
 		if (wsState) realtimeService.touch(wsState.connectionId);
 
 		// Every frame, ping included, is size-checked before it is parsed or answered.
-		if (typeof message === "string" && message.length > WS_MAX_INBOUND_CHARS) return;
+		if (typeof message === "string" && Buffer.byteLength(message, "utf8") > WS_MAX_INBOUND_BYTES) return;
 
 		const msg = parseFrame(message);
 		if (!msg || typeof msg.type !== "string") return;

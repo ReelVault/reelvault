@@ -6,6 +6,7 @@ import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-j
 
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { withTopLevelTransactionCount } from "../../../../tests/helpers/transaction-count.helper";
+import { RETENTION_JOB_PAGE_SIZE } from "./retention.writer";
 import { workerOperationRepository } from "./worker-operation.repository";
 
 const testDb = useTestDatabase();
@@ -342,6 +343,26 @@ describe("workerOperationRepository retention", () => {
 		expect(count).toBe(2);
 		expect(timerRan).toBe(true);
 		expect(rowCount(db, "worker_operations")).toBe(0);
+		expect(rowCount(db, "worker_jobs")).toBe(0);
+	});
+
+	test("hands the loop back between job pages of one operation bigger than a page", async () => {
+		const db = testDb.sqlite();
+		const now = Math.floor(Date.now() / 1000);
+		seedOperationBacklog(db, 1, { retentionSecondsFromNow: -86_400, jobsPerOperation: RETENTION_JOB_PAGE_SIZE + 1, nowSeconds: now });
+
+		// The timer records whether the chunk was still open when it ran: the
+		// operation row is only deleted after the last job page, so only a hand-back
+		// inside the chunk lets the timer see it.
+		let sawOpenChunk = false;
+		const timer = setTimeout(() => {
+			sawOpenChunk = db.query("SELECT 1 AS live FROM worker_operations WHERE id = 'op-0'").get() !== null;
+		}, 0);
+		const result = await workerOperationRepository.cleanupExpired(new Date(now * 1000));
+		clearTimeout(timer);
+
+		expect(result).toBe(1);
+		expect(sawOpenChunk).toBe(true);
 		expect(rowCount(db, "worker_jobs")).toBe(0);
 	});
 

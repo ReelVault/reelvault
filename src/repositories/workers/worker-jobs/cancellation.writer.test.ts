@@ -46,6 +46,24 @@ function pendingRows(db: Database, operationId?: string): number {
 	return row.count;
 }
 
+/**
+ * Runs `work` with a 0 ms timer pending: the timer is a macrotask, so it only
+ * runs if the loop was handed back before the promise resolves its continuation.
+ */
+async function withPendingTimer<T>(work: () => Promise<T>): Promise<{ result: T; timerRan: boolean }> {
+	let timerRan = false;
+	const timer = setTimeout(() => {
+		timerRan = true;
+	}, 0);
+	try {
+		const result = await work();
+
+		return { result, timerRan };
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 describe("cancelAllPending", () => {
 	test("cancels a backlog larger than one chunk in bounded, duplicate-free batches", async () => {
 		const db = testDb.sqlite();
@@ -71,6 +89,44 @@ describe("cancelAllPending", () => {
 		expect(pendingRows(db)).toBe(0);
 		expect(operationCounters(db, "op-a")).toEqual({ status: "cancelled", pending: 0, cancelled: opACount });
 		expect(operationCounters(db, "op-b")).toEqual({ status: "cancelled", pending: 0, cancelled: total - opACount });
+	});
+
+	test("hands the loop back between chunks so a pending timer runs before the pass returns", async () => {
+		const db = testDb.sqlite();
+		seedOperation(db, "op-yield", CHUNK + 1);
+		seedPendingJobs(
+			db,
+			Array.from({ length: CHUNK + 1 }, (_, index) => ({ id: `job-${String(index).padStart(7, "0")}`, operationId: "op-yield" })),
+		);
+
+		const { result, timerRan } = await withPendingTimer(async () => await cancelAllPending());
+
+		// Two chunks with no timer work of their own: the 0 ms timer only runs if
+		// the loop was actually handed back between them.
+		expect(result).toBe(CHUNK + 1);
+		expect(timerRan).toBe(true);
+		expect(pendingRows(db, "op-yield")).toBe(0);
+	});
+
+	test("stops at the backlog snapshotted at the start instead of chasing rows enqueued mid-pass", async () => {
+		const db = testDb.sqlite();
+		seedOperation(db, "op-cap", CHUNK);
+		seedPendingJobs(
+			db,
+			Array.from({ length: CHUNK }, (_, index) => ({ id: `job-${String(index).padStart(7, "0")}`, operationId: "op-cap" })),
+		);
+
+		let inserted = false;
+		const count = await cancelAllPending(undefined, () => {
+			if (inserted) return;
+			inserted = true;
+			seedPendingJobs(db, [{ id: "late-job", operationId: "op-cap" }]);
+		});
+
+		// The pass covers the backlog it read once: the row enqueued during it is
+		// the next call's work, so a yielded loop cannot chase a moving target.
+		expect(count).toBe(CHUNK);
+		expect(pendingRows(db, "op-cap")).toBe(1);
 	});
 
 	test("a later chunk failing keeps the rows and counters of the chunks already committed", async () => {
@@ -99,6 +155,20 @@ describe("cancelAllPending", () => {
 		const cancelled = db.query("SELECT COUNT(*) AS count FROM worker_jobs WHERE status = 'cancelled'").get() as { count: number };
 		expect(cancelled.count).toBe(CHUNK);
 	});
+	test("counts a dependent cascaded by an earlier chunk, not just the rows its own chunk transitioned", async () => {
+		const db = testDb.sqlite();
+		seedOperation(db, "op-chain", CHUNK + 1);
+
+		const parentId = `job-${String(0).padStart(7, "0")}`;
+		const roots = Array.from({ length: CHUNK }, (_, index) => ({ id: `job-${String(index).padStart(7, "0")}`, operationId: "op-chain" }));
+		// The 501st pending row depends on the first root: the first chunk cancels it
+		// through the cascade, so a root-only count would report 500.
+		seedPendingJobs(db, [...roots, { id: `job-${String(CHUNK).padStart(7, "0")}`, operationId: "op-chain", dependsOn: parentId }]);
+
+		expect(await cancelAllPending()).toBe(CHUNK + 1);
+		expect(pendingRows(db, "op-chain")).toBe(0);
+		expect(operationCounters(db, "op-chain")).toEqual({ status: "cancelled", pending: 0, cancelled: CHUNK + 1 });
+	});
 });
 
 describe("cancelPendingByOperation", () => {
@@ -126,7 +196,9 @@ describe("cancelPendingByOperation", () => {
 
 		const count = await cancelPendingByOperation("op-target");
 
-		expect(count).toBe(targetRoots);
+		// The count covers every job the pass cancelled, including the dependents
+		// cascaded from op-other - the same set onCancelled reports.
+		expect(count).toBe(targetRoots + dependents);
 		expect(pendingRows(db, "op-target")).toBe(0);
 		expect(pendingRows(db, "op-other")).toBe(otherRows);
 		expect(operationCounters(db, "op-target")).toEqual({ status: "cancelled", pending: 0, cancelled: targetRoots });

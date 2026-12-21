@@ -1608,6 +1608,40 @@ describe("RealtimeService resync queue overflow", () => {
 		]);
 		expect(messageTypes(replay.messages)).toEqual(["plugin:enabled", "resync.reset"]);
 	});
+
+	test("closes a connection whose reset frame is dropped instead of leaving it silently behind", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		service.broadcast("plugin:enabled", {});
+
+		const sent: string[] = [];
+		const closes: Array<{ code: number | undefined; reason: string | undefined }> = [];
+		let burstSent = false;
+		const socket = {
+			send: (message: string) => {
+				if (!burstSent && JSON.parse(message).type === "plugin:enabled") {
+					burstSent = true;
+					for (let index = 0; index < 2_001; index++) service.broadcast("plugin:enabled", {});
+				}
+				// The overflow reset is the one frame this socket cannot take.
+				if (JSON.parse(message).type === "resync.reset") return 0;
+				sent.push(message);
+
+				return 1;
+			},
+			close: (code?: number, reason?: string) => {
+				closes.push({ code, reason });
+			},
+		};
+
+		service.register({ connectionId: "conn-reset-drop", userId: "user-1", socket, resync: { since: 0 } });
+		service.broadcast("notification:created", { id: "after" });
+
+		// The queue was cleared and resyncPending is false: a dropped reset would
+		// leave the client missing events while the connection stays open. It is
+		// closed instead, so the client reconnects and resyncs from `since`.
+		expect(closes).toEqual([{ code: 1013, reason: "Resync reset could not be delivered" }]);
+		expect(messageTypes(sent)).toEqual(["plugin:enabled"]);
+	});
 });
 
 describe("RealtimeService resync queue byte accounting", () => {

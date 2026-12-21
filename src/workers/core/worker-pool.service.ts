@@ -5,9 +5,9 @@ import { MINUTE } from "@/config/server/server.constants";
 import { workerConfig } from "@/config/server/workers.config";
 import { RESTART_CAPPED_WORKER_IDS } from "@/config/worker-ids.utils";
 import { realtimeService } from "@/modules/realtime/realtime.service";
+import type { WorkerItem } from "@/repositories/workers/worker-jobs.types";
 import { cancelRunningWithSchedule, type ScheduleFold } from "@/repositories/workers/worker-jobs/claims.writer";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
-import type { WorkerItem } from "@/repositories/workers/worker-jobs.types";
 import { type WorkerExecutionRecord, workerSchedulesRepository } from "@/repositories/workers/worker-schedules.repository";
 import { adminFailureNotificationService } from "@/services/admin/dashboard/admin-failure-notification.service";
 import { detach } from "@/utils/async/promise.utils";
@@ -16,6 +16,7 @@ import { createLogger } from "@/utils/logging/logger.utils";
 import { safeParseJson } from "@/utils/text/json.utils";
 import { unprimeCancelledMetadataRefreshes } from "@/workers/utils/metadata-refresh-cancel.utils";
 import { buildAbandonedWorkerFailureDetails, buildWorkerFailureDetails } from "@/workers/utils/worker-failure.utils";
+
 import type { ActiveExecution, BatchingOptions, ExecutionAbortReason } from "./worker-pool.types";
 import { WorkerProgressBatcher } from "./worker-progress.writer";
 import { WorkerTerminalBatcher } from "./worker-terminal.writer";
@@ -187,12 +188,15 @@ export class WorkerExecutionPoolService {
 			updateProgress: (percent: number) => {
 				// Handlers that report floor(done*100/total) repeat the same integer
 				// percent for long stretches; rewriting it every throttle window only
-				// churns the WAL and the admin sockets. 100 always lands.
+				// churns the WAL and the admin sockets. 100 always lands. The repeat
+				// check runs before the clock read: a repeated percent returns without
+				// paying for Date.now().
 				const flooredPercent = Math.floor(percent);
-				const now = Date.now();
 				const repeats = percent !== 100 && flooredPercent === exec.lastProgressPercent;
+				if (repeats) return Promise.resolve();
+				const now = Date.now();
 				const throttled = percent < 100 && now - (exec.lastProgressWriteAt ?? 0) < PROGRESS_WRITE_MIN_INTERVAL_MS;
-				if (repeats || throttled) return Promise.resolve();
+				if (throttled) return Promise.resolve();
 				exec.lastProgressWriteAt = now;
 				exec.lastProgressPercent = flooredPercent;
 				this.progressBatcher.enqueue(item, percent);

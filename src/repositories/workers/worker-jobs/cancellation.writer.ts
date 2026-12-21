@@ -15,6 +15,7 @@ import {
 } from "@/repositories/workers/worker-jobs.utils";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { toMap, unique } from "@/utils/array/array.utils";
+import { createLoopYielder } from "@/utils/async/event-loop.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isNullish } from "@/utils/types/type.utils";
 
@@ -190,12 +191,22 @@ export async function cancelRunning(id: string, claimToken?: string): Promise<bo
 export const CANCEL_PENDING_CHUNK_SIZE = 500;
 
 /**
+ * A chunk commits and then hands the loop back. The awaits between
+ * bun:sqlite transactions are microtasks only, so without this explicit wait
+ * timers still run after the whole pass (measured: a 100k-row cancel blocked
+ * 1.45 s while its longest chunk was 28 ms).
+ */
+const CANCEL_PENDING_SLICE_MS = 0;
+
+/**
  * Cancels every pending row matching `where`, cascades to their dependents and
  * lets the caller sync the operation counters per chunk. Work is split into
  * bounded transactions so a large backlog never blocks the event loop for the
  * whole pass; each chunk commits its own rows, cascade and counters, so the
  * operation counters stay reconciled with the rows already cancelled even if a
- * later chunk fails. `onCancelled` is called once per committed chunk.
+ * later chunk fails. `onCancelled` is called once per committed chunk and the
+ * returned count covers every job it reported: roots and cascaded dependents,
+ * each exactly once.
  */
 async function cancelPendingWhere(
 	where: SQL | undefined,
@@ -213,15 +224,24 @@ async function cancelPendingWhere(
 	// UPDATE keyed on the primary key alone (a second status predicate makes
 	// SQLite scan the whole pending index for every chunk).
 	const pendingWhere = sql`${where} AND ${eq(items.status, "pending")}`;
-	let count = 0;
-	for (;;) {
+	// The backlog is read once: a yielded loop lets other work enqueue new
+	// pending rows, and chasing them would keep the pass alive indefinitely.
+	// The pass is capped at that count of roots (plus the dependents its cascade
+	// takes); a row enqueued meanwhile may still be picked up in a later chunk,
+	// and whatever is left over is the next call's work.
+	let remaining = await databaseFactory.getClient().$count(items, pendingWhere);
+	const yieldLoop = createLoopYielder(CANCEL_PENDING_SLICE_MS);
+	let cancelledCount = 0;
+	while (remaining > 0) {
 		const outcome = await cancelPendingChunk(pendingWhere, now, applyCounts);
 		if (outcome.cancelled.length > 0) onCancelled?.(outcome.cancelled);
-		count += outcome.count;
-		if (outcome.count < CANCEL_PENDING_CHUNK_SIZE) break;
+		cancelledCount += outcome.cancelled.length;
+		remaining -= outcome.roots;
+		if (outcome.roots < CANCEL_PENDING_CHUNK_SIZE) break;
+		await yieldLoop();
 	}
 
-	return count;
+	return cancelledCount;
 }
 
 /** One bounded transaction of {@link cancelPendingWhere}. */
@@ -229,12 +249,12 @@ async function cancelPendingChunk(
 	pendingWhere: SQL,
 	now: Date,
 	applyCounts: (tx: DatabaseTransaction, rows: Array<{ operationId: string | null }>) => Promise<void>,
-): Promise<{ count: number; cancelled: CancelledClaimJob[] }> {
+): Promise<{ roots: number; cancelled: CancelledClaimJob[] }> {
 	return await databaseFactory.transaction(async (tx) => {
 		const chunkIds = (await tx.select({ id: items.id }).from(items).where(pendingWhere).limit(CANCEL_PENDING_CHUNK_SIZE)).map(
 			(row) => row.id,
 		);
-		if (chunkIds.length === 0) return { count: 0, cancelled: [] };
+		if (chunkIds.length === 0) return { roots: 0, cancelled: [] };
 
 		// The chunk was read pending in this same transaction (the write lock is
 		// held), so the id list is the exact set to transition.
@@ -258,7 +278,7 @@ async function cancelPendingChunk(
 		);
 		await applyCounts(tx, updated);
 
-		return { count: updated.length, cancelled: [...updated, ...cascaded] };
+		return { roots: updated.length, cancelled: [...updated, ...cascaded] };
 	});
 }
 

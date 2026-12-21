@@ -44,6 +44,15 @@ export const RESYNC_LIVE_QUEUE_MAX_MESSAGES = 2_000;
 export const RESYNC_LIVE_QUEUE_MAX_BYTES = 8 * 1024 * 1024;
 
 /**
+ * Inbound frame ceiling, in BYTES. The transport applies it as
+ * `maxPayloadLength` and the protocol repeats it in the same unit before
+ * parsing. Bytes, not UTF-16 units: a multibyte frame can be under 16,384
+ * characters and still over 16 KiB, and the transport would kill it with 1009
+ * before `onMessage` - so the byte bound is the one that wins everywhere.
+ */
+export const REALTIME_MAX_INBOUND_BYTES = 16 * 1024;
+
+/**
  * Bun WebSocket transport bounds for the realtime socket, applied as server config:
  * Elysia 1.4.32 stores per-route ws options on the route but never forwards them to
  * `Bun.serve`, so an option declared inside `.ws(...)` has no effect (verified: a
@@ -56,7 +65,7 @@ export const RESYNC_LIVE_QUEUE_MAX_BYTES = 8 * 1024 * 1024;
  * dropping its events; the client reconnects and resynchronizes from `since`.
  */
 export const REALTIME_WEBSOCKET_OPTIONS = {
-	maxPayloadLength: 16 * 1024,
+	maxPayloadLength: REALTIME_MAX_INBOUND_BYTES,
 	backpressureLimit: RESYNC_LIVE_QUEUE_MAX_BYTES,
 	closeOnBackpressureLimit: true,
 } as const;

@@ -575,7 +575,15 @@ export class RealtimeService {
 		connection.clearQueuedWhileResyncing();
 		connection.resyncPending = false;
 		this.logger.warn("Realtime resync queue overflow; resetting client", { connectionId: connection.connectionId });
-		this.sendOne(connection, this.resyncFrame("resync.reset", connection.lastReplayedSeq, "gap"));
+		const outcome = this.sendOneOutcome(connection, this.resyncFrame("resync.reset", connection.lastReplayedSeq, "gap"));
+		if (outcome !== "dropped") return;
+
+		// The reset frame is the client's only signal that its stream has a gap:
+		// the live queue is already cleared and resyncPending is false, so a lost
+		// reset leaves it silently missing events. Close instead - the client
+		// reconnects and resynchronizes from `since`.
+		connection.close(WS_CLOSE_TRY_AGAIN_LATER, "Resync reset could not be delivered");
+		this.unregister(connection.connectionId);
 	}
 
 	/** Sends each socket the wire shape it negotiated, returns how many were delivered. */

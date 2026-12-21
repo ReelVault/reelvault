@@ -132,3 +132,35 @@ test("an inbound frame over the 16 KiB transport bound is refused while one at t
 	expect(accepted).toEqual([16 * 1024]);
 	expect(closed).toBe(true);
 });
+
+test("the inbound bound is bytes: a multibyte frame under the old character bound is refused over 16 KiB", async () => {
+	const accepted: number[] = [];
+	const app = new Elysia({ websocket: REALTIME_WEBSOCKET_OPTIONS }).ws("/ws", {
+		message(_ws, message) {
+			if (typeof message === "string") accepted.push(message.length);
+		},
+	});
+	app.listen(0);
+	let closeCode = 0;
+	try {
+		const client = new WebSocket(`ws://127.0.0.1:${app.server?.port ?? 0}/ws`);
+		// Resolves on the close the transport sends for the oversized frame; frames
+		// on one socket are ordered, so the accepted one was handled before it.
+		const closed = new Promise<number>((resolve) => {
+			client.addEventListener("close", (event) => resolve(event.code));
+		});
+		await new Promise<void>((resolve) => {
+			client.addEventListener("open", () => resolve());
+		});
+		// 5,000 '€' is 5,000 UTF-16 units but 15,000 UTF-8 bytes: inside the bound.
+		client.send("€".repeat(5_000));
+		// 8,192 '€' is 8,192 units - a character check accepts it - but 24,576 bytes.
+		client.send("€".repeat(8_192));
+		closeCode = await closed;
+	} finally {
+		await app.stop(true);
+	}
+
+	expect(accepted).toEqual([5_000]);
+	expect(closeCode).toBe(1009);
+});

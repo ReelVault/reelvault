@@ -55,7 +55,7 @@ function pingFrameOfLength(length: number): string {
 }
 
 describe("wsProtocol inbound frame size", () => {
-	test("answers a ping frame at the 16,384-character limit", async () => {
+	test("answers a ping frame at the 16 KiB bound (16,384 ASCII bytes)", async () => {
 		const { socket, sent } = connect();
 		const frame = pingFrameOfLength(16_384);
 		expect(frame.length).toBe(16_384);
@@ -65,10 +65,25 @@ describe("wsProtocol inbound frame size", () => {
 		expect(sent.map((message) => JSON.parse(message).type)).toEqual(["pong"]);
 	});
 
-	test("ignores a ping frame one character over the 16,384-character limit", async () => {
+	test("ignores a ping frame one byte over the 16 KiB bound", async () => {
 		const { socket, sent } = connect();
 		const frame = pingFrameOfLength(16_385);
 		expect(frame.length).toBe(16_385);
+
+		await wsProtocol.onMessage(socket, frame, "user-1");
+
+		expect(sent).toEqual([]);
+	});
+
+	test("ignores a multibyte ping frame under 16,384 characters but over 16 KiB", async () => {
+		const { socket, sent } = connect();
+		const prefix = '{"type":"ping","pad":"';
+		const suffix = '"}';
+		// 6,000 '€' is 6,000 UTF-16 units (a character check accepts it) but
+		// 18,000 UTF-8 bytes, over the transport's 16 KiB byte bound.
+		const frame = `${prefix}${"€".repeat(6_000)}${suffix}`;
+		expect(frame.length).toBeLessThan(16_384);
+		expect(Buffer.byteLength(frame, "utf8")).toBeGreaterThan(16 * 1024);
 
 		await wsProtocol.onMessage(socket, frame, "user-1");
 

@@ -17,6 +17,16 @@ import { createLoopYielder } from "@/utils/async/event-loop.utils";
  */
 const RETENTION_SLICE_MS = 0;
 
+/**
+ * Jobs one delete statement may remove before the loop is handed back. A chunk
+ * bounds expired OPERATIONS, not the rows under them: one library-scan
+ * operation held 30k jobs and a single chunk's job delete blocked the loop for
+ * ~0.95 s on the 1 GB copy while its other chunks stayed at 1-4 ms. The paged
+ * delete keeps every synchronous slice at the same few-ms scale as a
+ * cancellation chunk.
+ */
+export const RETENTION_JOB_PAGE_SIZE = 500;
+
 /** Stamps terminal operations that have no retention deadline yet. Returns how many were stamped. */
 export async function finalizeTerminalOperations(now: Date = new Date(), retentionDays = 7): Promise<number> {
 	const retentionUntil = new Date(now.getTime() + retentionDays * DAY);
@@ -79,7 +89,24 @@ export async function cleanupExpiredOperations(now: Date = new Date(), retention
 			// read above must keep its row and jobs. The job delete follows the
 			// same still-expired set, so a resumed operation loses neither.
 			const stillExpired = and(inArray(operations.id, chunkIds), expiredOperationsWhere(now));
-			await tx.delete(jobs).where(inArray(jobs.operationId, tx.select({ id: operations.id }).from(operations).where(stillExpired)));
+			const expiredIds = tx.select({ id: operations.id }).from(operations).where(stillExpired);
+			// One operation can hold tens of thousands of jobs, so the job delete is
+			// paged: every statement is bounded and the loop is handed back between
+			// pages. The transaction stays open across the hand-back on purpose - a
+			// resume either commits before it (row and jobs kept whole) or waits,
+			// and then finds the row and jobs deleted whole, never half-deleted.
+			for (;;) {
+				const jobsResult = await tx
+					.delete(jobs)
+					.where(
+						inArray(
+							jobs.id,
+							tx.select({ id: jobs.id }).from(jobs).where(inArray(jobs.operationId, expiredIds)).limit(RETENTION_JOB_PAGE_SIZE),
+						),
+					);
+				if (jobsResult.changes < RETENTION_JOB_PAGE_SIZE) break;
+				await yieldLoop();
+			}
 			const result = await tx.delete(operations).where(stillExpired);
 
 			return result.changes;

@@ -161,6 +161,7 @@
 
 ### Fixes
 
+- **A realtime reset that cannot be delivered closes the connection** - the client is no longer left on a stale cursor with its queued events cleared, and the inbound frame cap counts bytes like the transport does.
 - **A dropped realtime frame no longer skips an event forever** - Bun's send status 0 (dropped) is now counted and the socket closed after five instead of being reported as delivered, so the replay cursor never advances past a lost event; frames sent while the socket was still opening wait instead of being silently discarded.
 - **A failed restore keeps its rollback markers and an empty staged release can no longer report success** - markers are removed only when the restore fully succeeded, and moving a release that yields nothing fails the install instead of silently clearing the swap.
 - **Migration retries no longer pile up full database snapshots** - a matching pre-migration snapshot is reused (same version, tags and bytes) and old ones pruned to the retention setting, a legacy v0 journal is upgraded instead of bricking boot, the free-space guard reserves the migration WAL on the database volume, and a corrupt pre-restore copy is refused instead of installed.
@@ -491,6 +492,7 @@
 
 ### Performance
 
+- **Bulk cancellation and retention cleanup hand the loop back between chunks** - max timer gap 214 -> 29.5 ms at 16k rows and 1,479 -> 32.8 ms at 100k for cancellation, retention 993 -> 267 ms with identical rows deleted, and a repeated progress report skips the clock read (32 -> 3.8 ns).
 - **Long subtitle decodes, marker exports and wrapped analytics stop blocking the server** - the 20 MiB legacy subtitle decode max gap drops 57.6 -> 4.0 ms, a 50k-marker export 7.5 -> 2.0 ms, wrapped analytics 56.7 -> 40.1 ms (hydrated rows 2,500 -> 5 per type), and the analytics worker idle-terminates after 120 s instead of retaining ~51 MiB.
 - **The artifacts budget gate resolves its volume ancestor once per 30 s** - a path->ancestor memo turns 1,200 stats per 300-write burst into 1, wall 13.57 -> 2.13 ms (the statfs reading was already cached); an expired API-key cache entry is also dropped on the expiry branch.
 - **Small hot-path wins in the plugin limiter and live-session logs** - the limiter waiter queue is a moving-head FIFO (10k queued acquirers 0.53 -> 0.31 ms) and the live-session log uses TextEncoder instead of a dynamic fflate import (first call 6.19 -> 0.058 ms, identical bytes).
