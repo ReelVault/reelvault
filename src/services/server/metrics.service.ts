@@ -6,6 +6,7 @@ import { systemResourcesService } from "@/config/system-resources.service";
 import { API_CONTRACT_VERSION, SERVER_VERSION } from "@/config/version.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
+import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { adminStatsRepository } from "@/repositories/admin/admin-stats.repository";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import { playbackEventsRepository } from "@/repositories/playback/playback-events.repository";
@@ -72,9 +73,27 @@ function formatLabels(labels: Record<string, string>): string {
 
 /** Every series carries its own HELP/TYPE pair, as Prometheus text format requires. */
 function gauge(name: string, help: string, value: number, labels: Record<string, string> = {}): string {
+	return gaugeFamily(name, help, [{ labels, value }]);
+}
+
+/**
+ * One metric family with several label series: HELP/TYPE may appear only once
+ * per family, so a metric with label values is rendered in one call.
+ */
+function gaugeFamily(name: string, help: string, entries: ReadonlyArray<{ labels?: Record<string, string>; value: number }>): string {
+	const series = entries.filter((entry) => Number.isFinite(entry.value));
+	if (series.length === 0) return "";
+
+	const lines = series.map((entry) => `${name}${formatLabels(entry.labels ?? {})} ${String(entry.value)}`);
+
+	return `# HELP ${name} ${help}\n# TYPE ${name} gauge\n${lines.join("\n")}\n`;
+}
+
+/** Same shape as {@link gauge} for a monotonic total, so Prometheus `rate()` applies. */
+function counter(name: string, help: string, value: number, labels: Record<string, string> = {}): string {
 	if (!Number.isFinite(value)) return "";
 
-	return `# HELP ${name} ${help}\n# TYPE ${name} gauge\n${name}${formatLabels(labels)} ${String(value)}\n`;
+	return `# HELP ${name} ${help}\n# TYPE ${name} counter\n${name}${formatLabels(labels)} ${String(value)}\n`;
 }
 
 function ageSeconds(timestamp: number, now: number): number {
@@ -217,6 +236,19 @@ export const metricsService = {
 		}
 
 		lines.push(...discoverGauges());
+
+		const pluginHosting = pluginRegistry.getRuntimeModeCounts();
+		lines.push(
+			gaugeFamily("reelvault_plugins_hosted", "Plugins loaded right now, by hosting mode.", [
+				{ labels: { mode: "in-process" }, value: pluginHosting["in-process"] },
+				{ labels: { mode: "worker" }, value: pluginHosting.worker },
+			]),
+			counter(
+				"reelvault_plugin_worker_terminations_total",
+				"Plugin Workers terminated since the server started.",
+				pluginRegistry.getWorkerTerminations(),
+			),
+		);
 
 		lines.push(
 			gauge("reelvault_build_info", "Build and contract version of the running server.", 1, {

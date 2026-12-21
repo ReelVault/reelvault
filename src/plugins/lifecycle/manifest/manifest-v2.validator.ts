@@ -3,6 +3,7 @@ import {
 	PLUGIN_CONTRIBUTION_LIMITS,
 	PLUGIN_HOST_NAME_PATTERN,
 	PLUGIN_ID_PATTERN,
+	PLUGIN_ISOLATION_MODE_SET,
 	PLUGIN_MANIFEST_MAX_CONFLICTS,
 	PLUGIN_MANIFEST_MAX_DEPENDENCIES,
 	PLUGIN_MANIFEST_MAX_HOST_LENGTH,
@@ -69,11 +70,11 @@ function validateApiVersion(value: unknown): void {
 }
 
 function validateIsolation(value: unknown): void {
-	if (value === undefined || value === "in-process") return;
+	if (value === undefined || (typeof value === "string" && PLUGIN_ISOLATION_MODE_SET.has(value))) return;
 
-	throw validationError("plugin.isolation_unsupported", `Plugin manifest isolation ${display(value)} is not supported in 1.4.0`, {
+	throw validationError("plugin.isolation_unsupported", `Plugin manifest isolation ${display(value)} is not supported`, {
 		isolation: display(value),
-		supported: "in-process",
+		supported: [...PLUGIN_ISOLATION_MODE_SET].join(","),
 	});
 }
 

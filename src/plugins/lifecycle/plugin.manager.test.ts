@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { serverConfig } from "@/config/server/server.config";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { KeyedMutex } from "@/utils/async/concurrency.utils";
 import { PromiseTimeoutError } from "@/utils/async/promise.utils";
 import { removeTree } from "@/utils/filesystem/directory.utils";
@@ -121,6 +122,10 @@ interface PackageOptions {
 	name?: string;
 	/** Extra members of the default export, such as a `config` definition. */
 	exportMembers?: string;
+	/** Extra manifest fields, such as an isolation opt-in. */
+	manifest?: Record<string, unknown>;
+	/** Full replacement of the entry module source. */
+	source?: string;
 }
 
 /** A plugin source directory with a manifest and an entry module. The directory is outside the plugins root. */
@@ -135,9 +140,10 @@ async function writePackage(id: string, version: string, options: PackageOptions
 			version,
 			entry: "./index.mjs",
 			capabilities: ["eventHandler"],
+			...options.manifest,
 		}),
 	);
-	await writeFile(join(directory, "index.mjs"), entrySource(id, version, options.exportMembers ?? ""));
+	await writeFile(join(directory, "index.mjs"), options.source ?? entrySource(id, version, options.exportMembers ?? ""));
 
 	return directory;
 }
@@ -852,6 +858,96 @@ describe("plugin lifecycle guard", () => {
 		await expect(runLifecycle(state, () => Promise.resolve("later"))).rejects.toMatchObject({
 			category: "timeout",
 			code: "plugin.lifecycle_unavailable",
+		});
+	});
+});
+
+/**
+ * Reports the thread the plugin ran on. The main thread is 0; any Worker has a
+ * positive id, so the report file is the proof of where the code was hosted.
+ */
+function threadReportSource(reportPath: string): string {
+	return `import { appendFileSync } from "node:fs";
+import { threadId } from "node:worker_threads";
+
+appendFileSync(${JSON.stringify(reportPath)}, threadId + "\\n");
+
+export default {
+	async setup() {},
+};
+`;
+}
+
+async function reportedThreadIds(reportPath: string): Promise<number[]> {
+	const content = await readFile(reportPath, "utf8").catch(() => "");
+
+	return content
+		.split("\n")
+		.filter((line) => line.length > 0)
+		.map(Number);
+}
+
+describe("PluginManager plugin isolation", () => {
+	afterEach(() => {
+		systemSettingsStore.deleteRuntimeValues(["plugins.isolation"]);
+	});
+
+	/** Runs one case on a real manager and unloads it (terminating any Worker) while its record still exists. */
+	async function withManager(run: (manager: PluginManager) => Promise<void>): Promise<void> {
+		const manager = new PluginManager();
+		try {
+			await run(manager);
+		} finally {
+			await manager.shutdown();
+		}
+	}
+
+	async function installThreadReporter(manager: PluginManager, pluginId: string, manifest: Record<string, unknown>): Promise<string> {
+		const reportPath = join(sourcesRoot, `${pluginId}-threads.log`);
+		await manager.installFromDirectory(await writePackage(pluginId, "1.0.0", { manifest, source: threadReportSource(reportPath) }), {
+			source: "test",
+		});
+
+		return reportPath;
+	}
+
+	test("a manifest that opts into worker isolation is hosted in a Worker", async () => {
+		const terminationsBefore = pluginRegistry.getWorkerTerminations();
+		await withManager(async (manager) => {
+			const pluginId = "org.reelvault.worker-optin";
+			const reportPath = await installThreadReporter(manager, pluginId, { isolation: "worker" });
+
+			expect(pluginRegistry.getRuntimeMode(pluginId)).toBe("worker");
+			expect((await manager.getStatus()).find((status) => status.id === pluginId)?.runtimeMode).toBe("worker");
+			// The plugin itself ran off the main thread - an in-process import would report 0.
+			const threadIds = await reportedThreadIds(reportPath);
+			expect(threadIds).toHaveLength(1);
+			expect(threadIds[0]).not.toBe(0);
+		});
+		// Shutdown terminated the Worker and the loader reported it once for the metrics.
+		expect(pluginRegistry.getWorkerTerminations()).toBe(terminationsBefore + 1);
+	});
+
+	test("a manifest without the opt-in stays in the server process", async () => {
+		await withManager(async (manager) => {
+			const pluginId = "org.reelvault.in-process-default";
+			const reportPath = await installThreadReporter(manager, pluginId, {});
+
+			expect(pluginRegistry.getRuntimeMode(pluginId)).toBe("in-process");
+			expect((await manager.getStatus()).find((status) => status.id === pluginId)?.runtimeMode).toBe("in-process");
+			expect((await reportedThreadIds(reportPath))[0]).toBe(0);
+		});
+	});
+
+	test("the in-process policy keeps an opting-in manifest in the server process", async () => {
+		systemSettingsStore.setRuntimeValue("plugins.isolation", "in-process");
+
+		await withManager(async (manager) => {
+			const pluginId = "org.reelvault.worker-forced-in-process";
+			const reportPath = await installThreadReporter(manager, pluginId, { isolation: "worker" });
+
+			expect(pluginRegistry.getRuntimeMode(pluginId)).toBe("in-process");
+			expect((await reportedThreadIds(reportPath))[0]).toBe(0);
 		});
 	});
 });

@@ -4,6 +4,7 @@ import type { PluginManifest, PluginRuntime, PluginStatus, SubtitleProvider, Sub
 import { serverConfig } from "@/config/server/server.config";
 import type { PluginScopeRuntimeContributions } from "@/plugins/lifecycle/host/plugin.scope";
 import { PluginLockfileStore } from "@/plugins/lifecycle/installer/lockfile.store";
+import { selectPluginIsolation } from "@/plugins/lifecycle/plugin-isolation.policy";
 import { PluginConfig } from "@/plugins/lifecycle/plugin.config";
 import { PluginInstaller } from "@/plugins/lifecycle/plugin.installer";
 import { PluginLoader } from "@/plugins/lifecycle/plugin.loader";
@@ -42,7 +43,7 @@ export class PluginManager {
 				verified: integrityVerified,
 			},
 			// The recovery of a failed worker unloads the plugin under the shared lifecycle lock.
-			undefined,
+			selectPluginIsolation,
 			(work) => runLifecycle(this.state, work),
 		);
 		this.state = {

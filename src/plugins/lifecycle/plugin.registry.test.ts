@@ -61,6 +61,22 @@ describe("plugin registry", () => {
 		expect(registry.getRuntimeMode("worker-hosted")).toBeUndefined();
 	});
 
+	it("counts live plugins per hosting mode and the terminated Workers", () => {
+		registry.register(createRuntime("worker-hosted"), []);
+		registry.register(createRuntime("process-hosted"), []);
+		registry.setRuntimeMode("worker-hosted", "worker");
+		registry.setRuntimeMode("process-hosted", "in-process");
+		registry.recordWorkerTermination();
+		registry.recordWorkerTermination();
+
+		expect(registry.getRuntimeModeCounts()).toEqual({ "in-process": 1, worker: 1 });
+		expect(registry.getWorkerTerminations()).toBe(2);
+
+		// A failed record is kept for the admin, but it is not hosted anymore.
+		registry.fail("worker-hosted", new Error("Worker crashed"));
+		expect(registry.getRuntimeModeCounts()).toEqual({ "in-process": 1, worker: 0 });
+	});
+
 	it("registers and removes subtitle providers independently from metadata providers", () => {
 		const provider = createSubtitleProvider("opensubtitles");
 		registry.register(createRuntime("subtitles", [], [provider]), [], [], [provider]);

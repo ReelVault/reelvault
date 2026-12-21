@@ -31,6 +31,10 @@ export const SYSTEM_SETTINGS_DEFINITIONS = defineSettings(
 		onChange: { class: "cache", invalidate: ["providerDetails"] },
 	}),
 	creator.string("plugins.http.allowedDomains", ""),
+	// How plugin code is hosted: "in-process" keeps every plugin in the server process,
+	// "opt-in" runs a plugin in its own Worker only when its manifest declares isolation "worker".
+	// Applies to the next plugin load or reload; a change does not restart running plugins.
+	creator.enum("plugins.isolation", ["in-process", "opt-in"], "opt-in"),
 	// Maximum lifetime of a plugin blob in days — plugin-declared TTLs are capped by it.
 	creator.number("plugins.blobs.retentionDays", 1, 365, 30),
 	// Per-plugin notifications per day; 0 blocks plugin notifications entirely.

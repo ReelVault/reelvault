@@ -29217,6 +29217,10 @@
 							"minimum": 0,
 							"type": "integer"
 						},
+						"runtimeMode": {
+							"type": "string",
+							"enum": ["in-process", "worker"]
+						},
 						"errorCode": {
 							"$id": "ErrorCode",
 							"description": "Stable error code: one of the catalogued `ErrorCode` values (a newer server may add codes).",
@@ -29768,6 +29772,10 @@
 						"minimum": 0,
 						"type": "integer"
 					},
+					"runtimeMode": {
+						"type": "string",
+						"enum": ["in-process", "worker"]
+					},
 					"errorCode": {
 						"$id": "ErrorCode",
 						"description": "Stable error code: one of the catalogued `ErrorCode` values (a newer server may add codes).",
@@ -30316,6 +30324,10 @@
 					"jobs": {
 						"minimum": 0,
 						"type": "integer"
+					},
+					"runtimeMode": {
+						"type": "string",
+						"enum": ["in-process", "worker"]
 					},
 					"errorCode": {
 						"$id": "ErrorCode",
@@ -74648,6 +74660,10 @@
 											"jobs": {
 												"minimum": 0,
 												"type": "integer"
+											},
+											"runtimeMode": {
+												"type": "string",
+												"enum": ["in-process", "worker"]
 											},
 											"errorCode": {
 												"$id": "ErrorCode",

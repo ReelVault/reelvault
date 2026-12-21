@@ -158,6 +158,16 @@ describe("validatePluginPackage manifest v2", () => {
 		await expect(validatePluginPackage(root, [])).resolves.toMatchObject({ valid: true, issues: [] });
 	});
 
+	test("keeps a v2 package that opts into worker isolation installable", async () => {
+		const root = await createPackage({
+			apiVersion: 2,
+			isolation: "worker",
+			permissions: [{ name: "eventHandler", reason: "observe library events" }],
+		});
+
+		await expect(validatePluginPackage(root, [])).resolves.toMatchObject({ valid: true, issues: [] });
+	});
+
 	test("blocks a v2 package whose capabilities have no permissions", async () => {
 		const root = await createPackage({ apiVersion: 2 });
 

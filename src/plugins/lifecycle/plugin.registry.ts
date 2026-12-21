@@ -7,6 +7,7 @@ import type {
 	PluginLoadPhase,
 	PluginManifest,
 	PluginRuntime,
+	PluginRuntimeMode,
 	PluginStatus,
 	PluginUiManifest,
 	ProviderStatus,
@@ -46,10 +47,9 @@ function alreadyRegistered(pluginId: string): DomainError {
 /**
  * How a plugin's code is hosted. A runtime fact recorded by the loader, not a
  * preference: `worker` means the plugin's module graph lives in a killable
- * Worker. The SDK status shows it from the rollout on; the registry keeps it
- * server-side until then.
+ * Worker. The SDK status carries it from the rollout on.
  */
-export type PluginRuntimeMode = "in-process" | "worker";
+export type { PluginRuntimeMode };
 
 export class PluginRegistry {
 	readonly logger: Logger = createLogger("PluginRegistry");
@@ -60,6 +60,8 @@ export class PluginRegistry {
 	private readonly uiManifests = new Map<string, PluginUiManifest>();
 	/** Hosting mode of each plugin's last runtime, set by the loader; dropped with the record. */
 	private readonly runtimeModes = new Map<string, PluginRuntimeMode>();
+	/** Workers the loader terminated since boot; a runtime fact the metrics scrape reports. */
+	private workerTerminations = 0;
 	/** Admin choice per plugin id: its declared CSP sources are not applied. Survives reloads; uninstall clears it. */
 	private readonly cspDisabledPlugins = new Set<string>();
 	/**
@@ -84,6 +86,8 @@ export class PluginRegistry {
 		const existing = this.plugins.get(manifest.id);
 		if (existing && existing.state !== "failed") throw alreadyRegistered(manifest.id);
 
+		// A new attempt starts without a hosting mode; the loader records it when the import begins.
+		this.runtimeModes.delete(manifest.id);
 		this.plugins.set(manifest.id, {
 			manifest,
 			state: "discovered",
@@ -296,6 +300,28 @@ export class PluginRegistry {
 		return this.runtimeModes.get(pluginId);
 	}
 
+	/** Live plugins per hosting mode, for the metrics scrape; a failed record is not hosted anymore. */
+	getRuntimeModeCounts(): Record<PluginRuntimeMode, number> {
+		const counts: Record<PluginRuntimeMode, number> = { "in-process": 0, worker: 0 };
+		for (const [pluginId, mode] of this.runtimeModes) {
+			const runtime = this.plugins.get(pluginId);
+			if (!runtime || runtime.state === "failed") continue;
+			counts[mode] += 1;
+		}
+
+		return counts;
+	}
+
+	/** One terminated plugin Worker; the loader that killed it reports it here. */
+	recordWorkerTermination(): void {
+		this.workerTerminations += 1;
+	}
+
+	/** Plugin Workers terminated since boot (or since the last {@link clear}). */
+	getWorkerTerminations(): number {
+		return this.workerTerminations;
+	}
+
 	/**
 	 * CSP sources declared by loaded plugins, merged per directive and sorted for
 	 * stable headers. Cached per generation — a manifest never changes while its
@@ -348,6 +374,7 @@ export class PluginRegistry {
 				subtitleProviders: runtime.subtitleProviderIds.length,
 				jobs: runtime.jobNames.length,
 				description: runtime.manifest.description,
+				runtimeMode: this.runtimeModes.get(runtime.manifest.id),
 				errorCode: runtime.errorCode,
 				failurePhase: runtime.failurePhase,
 			}),
@@ -365,6 +392,7 @@ export class PluginRegistry {
 					state: "failed",
 					errorCode: runtime.errorCode,
 					description: runtime.manifest.description,
+					runtimeMode: this.runtimeModes.get(runtime.manifest.id),
 					failurePhase: runtime.failurePhase,
 				}),
 			);
@@ -412,6 +440,7 @@ export class PluginRegistry {
 		this.uiManifests.clear();
 		this.reloads.clear();
 		this.reloadTotal = 0;
+		this.workerTerminations = 0;
 		this.cspCache = null;
 	}
 

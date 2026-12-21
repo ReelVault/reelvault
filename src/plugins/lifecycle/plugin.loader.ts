@@ -427,7 +427,6 @@ export class PluginLoader {
 			// isolate has a fresh module registry, so the UUID mirror (and the ESM
 			// cache growth it exists to defeat) is only needed in process.
 			const workerIsolated = this.isolationFor(manifest) === "worker";
-			this.registry.setRuntimeMode(manifest.id, workerIsolated ? "worker" : "in-process");
 			if (workerIsolated) assertWorkerCapabilities(manifest);
 			let runtimeDirectory: string | undefined;
 			if (!workerIsolated) runtimeDirectory = await materializePluginRuntime(pluginDir, this.runtimeRoot);
@@ -438,6 +437,9 @@ export class PluginLoader {
 
 			await this.loadUiManifest(pluginDir, scope, loadedManifest.contributes?.ui ?? "./ui.json");
 
+			// The mode is a fact of an actual runtime: record it when the import (the step that
+			// creates the Worker or the module graph) starts, not for an attempt that failed earlier.
+			this.registry.setRuntimeMode(manifest.id, workerIsolated ? "worker" : "in-process");
 			// A worker-hosted plugin is imported by its Worker from the stable path;
 			// an in-process one from its fresh mirror (narrowed here, never empty).
 			let loadedPlugin: ReelVaultPlugin;
@@ -633,8 +635,13 @@ export class PluginLoader {
 
 	/** Kills one plugin's Worker and forgets it; idempotent and immediate, so no plugin code outlives its record. */
 	private terminateWorker(pluginId: string): void {
-		this.pluginAdapters.get(pluginId)?.terminate();
+		const adapter = this.pluginAdapters.get(pluginId);
+		if (!adapter) return;
+
+		adapter.terminate();
 		this.pluginAdapters.delete(pluginId);
+		this.registry.recordWorkerTermination();
+		this.logger.info("Plugin Worker terminated", { pluginId });
 	}
 
 	/**

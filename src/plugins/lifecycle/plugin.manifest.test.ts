@@ -155,7 +155,7 @@ describe("plugin manifest v2 fields", () => {
 		);
 	});
 
-	it("refuses isolation modes that 1.4.0 does not run", () => {
+	it("refuses isolation modes the host does not run", () => {
 		for (const isolation of ["process", "wasm"]) {
 			expect(() => validatePluginManifest({ ...validManifest, isolation })).toThrow(
 				expect.objectContaining({ category: "validation", code: "plugin.isolation_unsupported" }),

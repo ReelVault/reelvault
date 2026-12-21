@@ -1,5 +1,5 @@
 import { type ErrorCode, isErrorCode } from "@reelvault/sdk/common";
-import type { PluginLifecycleState, PluginLoadPhase, PluginStatus } from "@reelvault/sdk/plugin";
+import type { PluginLifecycleState, PluginLoadPhase, PluginRuntimeMode, PluginStatus } from "@reelvault/sdk/plugin";
 
 import { DomainError } from "@/utils/errors/domain.errors";
 import { pickDefined } from "@/utils/types/type.utils";
@@ -13,6 +13,7 @@ export interface PluginStatusInput {
 	subtitleProviders?: number | undefined;
 	jobs?: number | undefined;
 	description?: string | undefined;
+	runtimeMode?: PluginRuntimeMode | undefined;
 	errorCode?: ErrorCode | undefined;
 	failurePhase?: PluginLoadPhase | undefined;
 }
@@ -63,6 +64,7 @@ export function createPluginStatus(input: PluginStatusInput): PluginStatus {
 		jobs: input.jobs ?? 0,
 		...pickDefined({
 			description: input.description,
+			runtimeMode: input.runtimeMode,
 			errorCode: input.errorCode,
 			failurePhase: input.failurePhase,
 		}),
