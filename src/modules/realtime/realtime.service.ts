@@ -137,7 +137,7 @@ export class RealtimeService {
 		if (!Number.isInteger(request.since) || request.since < 0 || request.since > currentSeq || this.isGapTooOld(request.since)) {
 			connection.resyncPending = false;
 			connection.clearQueuedWhileResyncing();
-			this.sendOne(connection, this.resyncFrame("resync.reset", currentSeq, "gap"));
+			this.sendResyncReset(connection, currentSeq);
 
 			return;
 		}
@@ -520,18 +520,27 @@ export class RealtimeService {
 	private trimReplayBuffer(at: number): void {
 		const cutoff = at - RESYNC_BUFFER_MAX_AGE_MS;
 		let head = this.replayDropped - this.replayBase;
-		let oldest = this.replayBuffer[head];
-		while (
-			oldest &&
-			(this.replayBuffer.length - head > RESYNC_BUFFER_MAX_EVENTS ||
-				oldest.at < cutoff ||
-				(this.replayBufferBytes > RESYNC_BUFFER_MAX_BYTES && this.replayBuffer.length - head > 1))
-		) {
-			this.replayBuffer[head] = undefined;
-			this.replayBufferBytes -= oldest.bytes;
-			head++;
-			this.replayDropped++;
-			oldest = this.replayBuffer[head];
+		for (;;) {
+			const oldest = this.replayBuffer[head];
+			if (!oldest) break;
+			// One seq is one fan-out and its entries stay adjacent. Dropping only
+			// part of the group would tell a member whose own entry went that it is
+			// caught up (isGapTooOld sees the surviving seq) while it misses the
+			// event, so a group is dropped whole or kept whole.
+			let groupEnd = head + 1;
+			while (this.replayBuffer[groupEnd]?.seq === oldest.seq) groupEnd++;
+			const live = this.replayBuffer.length - head;
+			const overBytes = this.replayBufferBytes > RESYNC_BUFFER_MAX_BYTES && groupEnd < this.replayBuffer.length;
+			if (live <= RESYNC_BUFFER_MAX_EVENTS && oldest.at >= cutoff && !overBytes) break;
+
+			for (let index = head; index < groupEnd; index++) {
+				const entry = this.replayBuffer[index];
+				if (!entry) continue;
+				this.replayBuffer[index] = undefined;
+				this.replayBufferBytes -= entry.bytes;
+			}
+			this.replayDropped += groupEnd - head;
+			head = groupEnd;
 		}
 		this.compactReplayBuffer();
 	}
@@ -575,14 +584,26 @@ export class RealtimeService {
 		connection.clearQueuedWhileResyncing();
 		connection.resyncPending = false;
 		this.logger.warn("Realtime resync queue overflow; resetting client", { connectionId: connection.connectionId });
-		const outcome = this.sendOneOutcome(connection, this.resyncFrame("resync.reset", connection.lastReplayedSeq, "gap"));
+		this.sendResyncReset(connection, connection.lastReplayedSeq);
+	}
+
+	/**
+	 * Sends the reset frame that tells a client its stream has a gap. A dropped
+	 * reset would leave it silently missing events (the live queue is already
+	 * cleared), so an undeliverable one closes the socket: the client reconnects
+	 * and resynchronizes from `since`.
+	 */
+	private sendResyncReset(connection: ClientConnection, seq: number): void {
+		const outcome = this.sendOneOutcome(connection, this.resyncFrame("resync.reset", seq, "gap"));
 		if (outcome !== "dropped") return;
 
-		// The reset frame is the client's only signal that its stream has a gap:
-		// the live queue is already cleared and resyncPending is false, so a lost
-		// reset leaves it silently missing events. Close instead - the client
-		// reconnects and resynchronizes from `since`.
-		connection.close(WS_CLOSE_TRY_AGAIN_LATER, "Resync reset could not be delivered");
+		const reason = "Resync reset could not be delivered";
+		this.logger.warn("Realtime resync reset could not be delivered; closing client", {
+			connectionId: connection.connectionId,
+			seq,
+			reason,
+		});
+		connection.close(WS_CLOSE_TRY_AGAIN_LATER, reason);
 		this.unregister(connection.connectionId);
 	}
 

@@ -152,6 +152,27 @@ describe("worker operations resume", () => {
 		expect(new Set(pending.map((job) => job.operationId))).toEqual(new Set(["op-resume"]));
 	});
 
+	test("hands the loop back between resume pages", async () => {
+		await insertOperations(["op-yield"], "cancelled");
+		await insertCancelledJobs("op-yield", 6000);
+
+		// A 0 ms timer only runs when the loop is handed back: the count it sees
+		// pins a yield between pages. Without one it runs only after the whole
+		// resume, when every job is pending again.
+		const handBackCount = new Promise<number>((resolve) => {
+			setTimeout(() => {
+				resolve((db.sqlite().query("SELECT count(*) AS n FROM worker_jobs WHERE status = 'pending'").get() as { n: number }).n);
+			}, 0);
+		});
+		const result = await workerOperationsService.resume("op-yield");
+		const pendingAtHandBack = await handBackCount;
+
+		expect(result).toEqual({ resumed: 6000 });
+		// Exactly one page re-enqueued at the first hand-back: the yield sits
+		// between pages (the second page had not started yet).
+		expect(pendingAtHandBack).toBe(5000);
+	});
+
 	test("refuses to resume an operation that is not cancelled", async () => {
 		await insertOperations(["op-running"], "pending");
 

@@ -366,6 +366,27 @@ describe("workerOperationRepository retention", () => {
 		expect(rowCount(db, "worker_jobs")).toBe(0);
 	});
 
+	test("hands the loop back between job pages of a terminal purge", async () => {
+		const db = testDb.sqlite();
+		const now = Math.floor(Date.now() / 1000);
+		seedOperationBacklog(db, 1, { retentionSecondsFromNow: null, jobsPerOperation: RETENTION_JOB_PAGE_SIZE + 1, nowSeconds: now });
+
+		// The operation row is deleted after its last job page: only a hand-back
+		// between job pages lets the timer still see it. A single job DELETE runs
+		// to completion before any timer can.
+		const sawOperation = new Promise<boolean>((resolve) => {
+			setTimeout(() => {
+				resolve(db.query("SELECT 1 AS live FROM worker_operations WHERE id = 'op-0'").get() !== null);
+			}, 0);
+		});
+		const result = await workerOperationRepository.purgeTerminalOperations({ status: "all_terminal" });
+		const operationSeenAtHandBack = await sawOperation;
+
+		expect(result).toEqual({ deletedOperationsCount: 1, deletedJobsCount: RETENTION_JOB_PAGE_SIZE + 1 });
+		expect(operationSeenAtHandBack).toBe(true);
+		expect(rowCount(db, "worker_jobs")).toBe(0);
+	});
+
 	test("keeps an operation resumed between two chunks with its jobs", async () => {
 		const db = testDb.sqlite();
 		const now = Math.floor(Date.now() / 1000);

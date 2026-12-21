@@ -3,6 +3,7 @@ import { and, asc, gt, inArray, isNotNull, isNull, lt, type SQL } from "drizzle-
 
 import { DAY, serverConstants } from "@/config/server/server.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
+import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { collectKeysetPages } from "@/integrations/drizzle-orm/query/keyset/keyset-pages.utils";
 import { forEachChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import type { TerminalRowsPurgeOptions } from "@/repositories/workers/worker-jobs.types";
@@ -26,6 +27,31 @@ const RETENTION_SLICE_MS = 0;
  * cancellation chunk.
  */
 export const RETENTION_JOB_PAGE_SIZE = 500;
+
+/**
+ * Deletes the jobs matching `operationScope` in bounded pages, handing the loop
+ * back between them. A chunk bounds expired OPERATIONS, not the rows under
+ * them: one operation can hold tens of thousands of jobs, so every statement
+ * stays bounded. The transaction stays open across the hand-back on purpose - a
+ * resume either commits before it (row and jobs kept whole) or waits, and then
+ * finds the row and jobs deleted whole, never half-deleted.
+ */
+async function deleteOperationJobsPaged(
+	tx: DatabaseTransaction,
+	operationScope: SQL,
+	yieldLoop: () => Promise<void> | undefined,
+): Promise<number> {
+	let deleted = 0;
+	for (;;) {
+		const jobsResult = await tx
+			.delete(jobs)
+			.where(inArray(jobs.id, tx.select({ id: jobs.id }).from(jobs).where(operationScope).limit(RETENTION_JOB_PAGE_SIZE)));
+		deleted += jobsResult.changes;
+		if (jobsResult.changes < RETENTION_JOB_PAGE_SIZE) return deleted;
+
+		await yieldLoop();
+	}
+}
 
 /** Stamps terminal operations that have no retention deadline yet. Returns how many were stamped. */
 export async function finalizeTerminalOperations(now: Date = new Date(), retentionDays = 7): Promise<number> {
@@ -92,21 +118,8 @@ export async function cleanupExpiredOperations(now: Date = new Date(), retention
 			const expiredIds = tx.select({ id: operations.id }).from(operations).where(stillExpired);
 			// One operation can hold tens of thousands of jobs, so the job delete is
 			// paged: every statement is bounded and the loop is handed back between
-			// pages. The transaction stays open across the hand-back on purpose - a
-			// resume either commits before it (row and jobs kept whole) or waits,
-			// and then finds the row and jobs deleted whole, never half-deleted.
-			for (;;) {
-				const jobsResult = await tx
-					.delete(jobs)
-					.where(
-						inArray(
-							jobs.id,
-							tx.select({ id: jobs.id }).from(jobs).where(inArray(jobs.operationId, expiredIds)).limit(RETENTION_JOB_PAGE_SIZE),
-						),
-					);
-				if (jobsResult.changes < RETENTION_JOB_PAGE_SIZE) break;
-				await yieldLoop();
-			}
+			// pages.
+			await deleteOperationJobsPaged(tx, inArray(jobs.operationId, expiredIds), yieldLoop);
 			const result = await tx.delete(operations).where(stillExpired);
 
 			return result.changes;
@@ -132,11 +145,13 @@ export async function purgeTerminalOperations(
 ): Promise<{ deletedOperationsCount: number; deletedJobsCount: number }> {
 	const where = terminalOperationsWhere(options);
 	const pageSize = serverConstants.database.queryChunkSize;
+	const yieldLoop = createLoopYielder(RETENTION_SLICE_MS);
 	let deletedJobsCount = 0;
 
 	// Keyset-page instead of loading every matching operation id at once; each
 	// page's job+operation deletes run in one transaction so a failure cannot
-	// leave jobs deleted while their operation survives.
+	// leave jobs deleted while their operation survives. The jobs of a page are
+	// deleted in bounded pages too: one operation can hold tens of thousands.
 	const deletedOperationsCount = await collectKeysetPages({
 		pageSize,
 		fetchPage: (cursor) =>
@@ -150,12 +165,13 @@ export async function purgeTerminalOperations(
 		onPage: async (page) => {
 			const opIds = page.map((row) => row.id);
 			deletedJobsCount += await databaseFactory.transaction(async (tx) => {
-				const jobsResult = await databaseFactory.getClient({ tx }).delete(jobs).where(inArray(jobs.operationId, opIds));
-				await databaseFactory.getClient({ tx }).delete(operations).where(inArray(operations.id, opIds));
+				const deletedJobs = await deleteOperationJobsPaged(tx, inArray(jobs.operationId, opIds), yieldLoop);
+				await tx.delete(operations).where(inArray(operations.id, opIds));
 
-				return jobsResult.changes;
+				return deletedJobs;
 			});
 		},
+		betweenPages: yieldLoop,
 	});
 
 	return { deletedOperationsCount, deletedJobsCount };

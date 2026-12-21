@@ -1109,6 +1109,65 @@ describe("RealtimeService resync gaps", () => {
 		});
 		expect(frames.at(-1)).toEqual({ type: "resync.complete", version: 1, seq: 501, occurredAt: FIXED_TIMESTAMP });
 	});
+
+	test("closes a connection whose gap reset is dropped instead of leaving it silently behind", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		for (let index = 0; index < 501; index++) service.broadcast("plugin:enabled", {});
+
+		const sent: string[] = [];
+		const closes: Array<{ code: number | undefined; reason: string | undefined }> = [];
+		const warnings: unknown[][] = [];
+		activeStubs.push(
+			stubMethod(service.logger, "warn", (...args: never[]) => {
+				warnings.push(args);
+			}),
+		);
+		const socket = {
+			send: (message: string) => {
+				// The gap reset is the one frame this socket cannot take.
+				if (JSON.parse(message).type === "resync.reset") return 0;
+				sent.push(message);
+
+				return 1;
+			},
+			close: (code?: number, reason?: string) => {
+				closes.push({ code, reason });
+			},
+		};
+
+		service.register({ connectionId: "conn-gap-reset-drop", userId: "user-1", socket, resync: { since: 0 } });
+
+		// The cursor is a gap, the queue is cleared and nothing else will tell the
+		// client: a dropped reset closes the socket so it reconnects and resyncs.
+		expect(closes).toEqual([{ code: 1013, reason: "Resync reset could not be delivered" }]);
+		expect(sent).toEqual([]);
+		expect(service.getConnectedCount()).toBe(0);
+		// The close is an operator-visible loss, not a debug detail.
+		expect(warnings).toEqual([
+			[
+				"Realtime resync reset could not be delivered; closing client",
+				{ connectionId: "conn-gap-reset-drop", seq: 501, reason: "Resync reset could not be delivered" },
+			],
+		]);
+	});
+
+	test("keeps a connection whose gap reset is delivered", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		for (let index = 0; index < 501; index++) service.broadcast("plugin:enabled", {});
+
+		const closes: Array<{ code: number | undefined; reason: string | undefined }> = [];
+		const socket = {
+			send: () => 1,
+			close: (code?: number, reason?: string) => {
+				closes.push({ code, reason });
+			},
+		};
+
+		service.register({ connectionId: "conn-gap-reset-ok", userId: "user-1", socket, resync: { since: 0 } });
+
+		expect(closes).toEqual([]);
+		expect(service.getConnectedCount()).toBe(1);
+	});
 });
 
 describe("RealtimeService replay boundary", () => {
@@ -1196,17 +1255,20 @@ describe("RealtimeService replay buffer wrap", () => {
 		]);
 	});
 
-	test("keeps a surviving multi-scope entry when trimming lands inside its duplicate group", () => {
+	test("drops a whole multi-scope sequence group when trimming, so no member is told complete while missing it", () => {
 		service = new RealtimeService(() => FIXED_NOW);
 		service.sendSerializedToUsers(["user-1", "user-2", "user-3"], "plugin:org.example:room", ROOM_PLAY);
 		for (let index = 0; index < 499; index++) service.broadcast("plugin:enabled", {});
 
-		const surviving = recordingSocket();
+		// Trimming one entry at a time kept user-3's entry: user-3 replayed seq 1
+		// while user-1 was told resync.complete without ever seeing it. The group
+		// is now atomic, so both are a gap and get a reset.
+		const survivor = recordingSocket();
 		service.register({
 			connectionId: "conn-group-survivor",
 			userId: "user-3",
 			compact: true,
-			socket: surviving.socket,
+			socket: survivor.socket,
 			resync: { since: 0 },
 		});
 		const dropped = recordingSocket();
@@ -1218,20 +1280,9 @@ describe("RealtimeService replay buffer wrap", () => {
 			resync: { since: 0 },
 		});
 
-		const survivingFrames = surviving.messages.map((message) => JSON.parse(message));
-		const droppedFrames = dropped.messages.map((message) => JSON.parse(message));
-		expect(survivingFrames).toHaveLength(501);
-		expect(survivingFrames[0]).toEqual({
-			version: 1,
-			type: "plugin:org.example:room",
-			seq: 1,
-			timestamp: FIXED_TIMESTAMP,
-			data: { roomId: "watch-1", type: "play", data: { position: 12 } },
-		});
-		expect(survivingFrames[1]).toEqual({ version: 1, type: "plugin:enabled", seq: 2, timestamp: FIXED_TIMESTAMP, data: {} });
-		expect(droppedFrames).toHaveLength(500);
-		expect(droppedFrames[0]).toEqual({ version: 1, type: "plugin:enabled", seq: 2, timestamp: FIXED_TIMESTAMP, data: {} });
-		expect(droppedFrames.at(-1)).toEqual({ type: "resync.complete", version: 1, seq: 500, occurredAt: FIXED_TIMESTAMP });
+		const reset = { type: "resync.reset", version: 1, seq: 500, reason: "gap", occurredAt: FIXED_TIMESTAMP };
+		expect(survivor.messages.map((message) => JSON.parse(message))).toEqual([reset]);
+		expect(dropped.messages.map((message) => JSON.parse(message))).toEqual([reset]);
 	});
 });
 

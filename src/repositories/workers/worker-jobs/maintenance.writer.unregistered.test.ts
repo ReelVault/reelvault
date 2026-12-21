@@ -60,3 +60,37 @@ test("fails only pending jobs of the unregistered worker and moves their operati
 		{ id: "job-running", status: "running" },
 	]);
 });
+
+test("terminalizes a multi-page backlog page by page and reconciles its operation counters", async () => {
+	const db = testDb.sqlite();
+	const now = Math.floor(Date.now() / 1000);
+	db.run(
+		"INSERT INTO worker_operations (id, type, status, cancel_requested, total_items, pending_items, running_items, completed_items, failed_items, cancelled_items, created_at, updated_at) VALUES ('op-big','test','pending',0,1200,1200,0,0,0,0,?,?)",
+		[now, now],
+	);
+	const insert = db.prepare(
+		"INSERT INTO worker_jobs (id, worker_id, operation_id, data, status, attempts, run_at, created_at, updated_at) VALUES (?, 'w-gone', 'op-big', '{}', 'pending', 0, ?, ?, ?)",
+	);
+	db.transaction(() => {
+		for (let index = 0; index < 1200; index++) insert.run(`job-${String(index).padStart(4, "0")}`, now, now, now);
+	})();
+
+	// One bounded page per transaction: a 0 ms timer only runs between pages,
+	// while pending jobs are still left. A single whole-backlog transaction
+	// would finish before the timer ever runs.
+	const pendingAtHandBack = new Promise<number>((resolve) => {
+		setTimeout(() => {
+			resolve((db.query("SELECT count(*) AS n FROM worker_jobs WHERE status = 'pending'").get() as { n: number }).n);
+		}, 0);
+	});
+	const failed = await terminalizePendingForUnregisteredWorker("w-gone");
+	const pendingSeen = await pendingAtHandBack;
+
+	expect(failed).toBe(1200);
+	expect(pendingSeen).toBeGreaterThan(0);
+	expect(pendingSeen).toBeLessThan(1200);
+	const operation = db
+		.query("SELECT status, pending_items AS pending, failed_items AS failed FROM worker_operations WHERE id = 'op-big'")
+		.get();
+	expect(operation).toEqual({ status: "failed", pending: 0, failed: 1200 });
+});

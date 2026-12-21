@@ -4,6 +4,7 @@ import type { WorkerItem } from "@/repositories/workers/worker-jobs.types";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import type { WorkerOperationRecord, WorkerOperationStatus } from "@/repositories/workers/worker-operation.types";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
+import { createLoopYielder } from "@/utils/async/event-loop.utils";
 import { mapConcurrent } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
@@ -272,6 +273,9 @@ export const workerOperationsService = {
 		// cancelled, so copying the old id would strand the child on the next poll.
 		const replacementIds = new Map<string, string>();
 		const insertedOldIds = new Set<string>();
+		// One page is 5,000 rows read and re-enqueued: a synchronous stretch that
+		// grows with the backlog. Hand the loop back between pages like retention.
+		const yieldLoop = createLoopYielder(0);
 		try {
 			for (;;) {
 				const items = await workerJobRepository.findCancelledByOperation(id, RESUME_PAGE_SIZE, cursor);
@@ -285,6 +289,7 @@ export const workerOperationsService = {
 				resumed += await enqueueResumePage(items, id, replacementIds, insertedOldIds);
 
 				if (items.length < RESUME_PAGE_SIZE) break;
+				await yieldLoop();
 			}
 		} catch (error) {
 			// Re-enqueue failed part-way: cancel what was inserted and rebuild the
