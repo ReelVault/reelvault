@@ -117,7 +117,10 @@ const NON_LATIN1_CHARACTERS = /[\u0100-\u{10ffff}]/gu;
 
 /** A filename for the quoted `Content-Disposition` form: a quote or backslash is escaped and control characters are dropped. */
 function quotedFilename(filename: string): string {
-	return filename.replaceAll(CONTROL_CHARACTERS, "").replaceAll("\\", String.raw`\\`).replaceAll('"', String.raw`\"`);
+	return filename
+		.replaceAll(CONTROL_CHARACTERS, "")
+		.replaceAll("\\", String.raw`\\`)
+		.replaceAll('"', String.raw`\"`);
 }
 
 /**
