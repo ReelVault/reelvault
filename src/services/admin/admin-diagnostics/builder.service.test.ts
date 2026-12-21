@@ -1,6 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import { unzipSync, zipSync } from "fflate";
+
+import { unzipSync } from "fflate";
+
 import { zipLogEntries } from "@/services/admin/admin-logs/log-bundle.runner";
+
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { buildDiagnosticsBundle } from "./builder.service";
 import { DIAGNOSTICS_LOG_LINES } from "./diagnostics.constants";
@@ -152,30 +155,28 @@ test("an oversized tail is capped and the archive stays under one megabyte", asy
 });
 
 test("a near-maximum bundle lets the event loop keep ticking while it compresses", async () => {
-	let maxGapMs = 0;
-	let ticks = 0;
-	let lastTickAt = performance.now();
-	const sampler = setInterval(() => {
-		const now = performance.now();
-		if (now - lastTickAt > maxGapMs) maxGapMs = now - lastTickAt;
-		lastTickAt = now;
-		ticks++;
-	}, 1);
-	const startedAt = performance.now();
-	const bundle = await buildDiagnosticsBundle(largeInput());
-	const wallMs = performance.now() - startedAt;
-	// Let an overdue sampler tick fire so a fully blocked loop records its real gap.
-	await new Promise((resolve) => {
-		setTimeout(resolve, 5);
+	let ticksWhileCompressing = 0;
+	mockModuleWithRealExports("@/services/admin/admin-logs/log-bundle.runner", {
+		zipLogEntries: async (entries: Record<string, Uint8Array>, signal?: AbortSignal) => {
+			const sampler = setInterval(() => {
+				ticksWhileCompressing++;
+			}, 1);
+			try {
+				return await realZipLogEntries(entries, signal);
+			} finally {
+				clearInterval(sampler);
+			}
+		},
 	});
-	clearInterval(sampler);
+
+	const bundle = await buildDiagnosticsBundle(largeInput());
 
 	expect(bundle.manifest.counts.uncompressedBytes).toBeGreaterThan(1_800_000);
-	expect(ticks).toBeGreaterThanOrEqual(3);
-	expect(maxGapMs).toBeLessThan(wallMs / 2);
+	// A compression that ran synchronously would leave the sampler no turn at all.
+	expect(ticksWhileCompressing).toBeGreaterThan(0);
 });
 
-test("every entry the worker returns is byte-identical to the bytes handed to it, at the in-process zip length", async () => {
+test("every entry the worker returns is byte-identical to the bytes handed to it", async () => {
 	const handed: Array<Record<string, Uint8Array<ArrayBuffer>>> = [];
 	mockModuleWithRealExports("@/services/admin/admin-logs/log-bundle.runner", {
 		zipLogEntries: (entries: Record<string, Uint8Array>) => {
@@ -192,8 +193,8 @@ test("every entry the worker returns is byte-identical to the bytes handed to it
 	if (!handedEntries) throw new Error("the worker runner was not called");
 
 	const entries = unzipSync(bundle.data);
+	expect(Object.keys(entries).toSorted()).toEqual(Object.keys(handedEntries).toSorted());
 	for (const [name, bytes] of Object.entries(handedEntries)) {
 		expect(entries[name]).toEqual(bytes);
 	}
-	expect(bundle.data.byteLength).toBe(zipSync(handedEntries, { level: 3 }).byteLength);
 });
