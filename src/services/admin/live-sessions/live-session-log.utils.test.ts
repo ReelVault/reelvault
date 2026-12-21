@@ -1,11 +1,13 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 
 import { strFromU8, strToU8, unzipSync } from "fflate";
 
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import {
 	buildSessionLogArchive,
 	isSessionOperationLog,
 	sessionLogArchiveName,
+	type SessionLogFile,
 	sessionLogSegments,
 	summarizeFfmpegLog,
 } from "./live-session-log.utils";
@@ -28,6 +30,22 @@ const LOG_TEXT = [
 	"error: ffmpeg exited with status 1",
 	"=== FFmpeg operation finished ===",
 ].join("\n");
+
+/** One stderr line of a real transcode; repeated, it makes a log file that takes several yield slices to summarize. */
+const STDERR_LINE = "[stderr] frame=  123 fps= 30 q=28.0 size=    1024kB time=00:00:34.10 bitrate= 245.9kbits/s speed=1.01x\n";
+const LARGE_LOG_FILE_BYTES = 4 * 1024 * 1024;
+const LARGE_LOG_FILE_COUNT = 8;
+
+function largeSessionFiles(): SessionLogFile[] {
+	const body = STDERR_LINE.repeat(Math.ceil(LARGE_LOG_FILE_BYTES / STDERR_LINE.length));
+
+	return Array.from({ length: LARGE_LOG_FILE_COUNT }, (_, index) => ({
+		name: `2026-10-09/run-${index}.log`,
+		bytes: strToU8(`${LOG_TEXT}\n${body}`),
+	}));
+}
+
+afterEach(() => restoreModuleMocks());
 
 describe("isSessionOperationLog", () => {
 	test("matches the operation id that follows the start time", () => {
@@ -118,6 +136,25 @@ describe("buildSessionLogArchive", () => {
 		await expect(
 			buildSessionLogArchive("sess-1", [{ name: "2026-10-09/first.log", bytes: strToU8(LOG_TEXT) }], false, controller.signal),
 		).rejects.toMatchObject({ name: "CancellationError" });
+	});
+
+	test("lets queued work run between log files instead of summarizing the whole archive in one block", async () => {
+		let timerRan = false;
+		let timerRanWhenZipped: boolean | undefined;
+		mockModuleWithRealExports("@/services/admin/admin-logs/log-bundle.runner", {
+			zipLogEntries: () => {
+				timerRanWhenZipped = timerRan;
+
+				return new Uint8Array();
+			},
+		});
+		setTimeout(() => {
+			timerRan = true;
+		}, 0);
+
+		await buildSessionLogArchive("sess-1", largeSessionFiles(), false);
+
+		expect(timerRanWhenZipped).toBe(true);
 	});
 });
 

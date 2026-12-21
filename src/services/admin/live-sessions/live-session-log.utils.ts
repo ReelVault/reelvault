@@ -8,6 +8,7 @@ import { serverConfig } from "@/config/server/server.config";
 import { operationLogSegment } from "@/integrations/ffmpeg/process/ffmpeg.operation-log";
 import { zipLogEntries } from "@/services/admin/admin-logs/log-bundle.runner";
 import { archiveTimestamp, LOG_ARCHIVE_MAX_BYTES } from "@/services/admin/filesystem/admin-files.utils";
+import { createLoopYielder } from "@/utils/async/event-loop.utils";
 import { isMissingFile } from "@/utils/errors/domain.errors";
 
 /** `FfmpegOperationLog` file names end with the operation id, after the date and time it started. */
@@ -111,6 +112,9 @@ export async function readSessionLogFiles(segments: readonly string[]): Promise<
 	return { files, truncated };
 }
 
+/** Work between event-loop hand-backs while summarizing: bounds one stall to roughly one log file. */
+const SUMMARY_SLICE_MS = 2;
+
 /** A zip with every log file of the session under `ffmpeg/` and a `timeline.json` of its runs by start time. */
 export async function buildSessionLogArchive(
 	sessionId: string,
@@ -120,9 +124,15 @@ export async function buildSessionLogArchive(
 ): Promise<Uint8Array> {
 	const decoder = new TextDecoder();
 	const encoder = new TextEncoder();
-	const runs = files
-		.map((file) => summarizeFfmpegLog(file.name, decoder.decode(file.bytes)))
-		.toSorted((a, b) => (a.startedAt ?? "").localeCompare(b.startedAt ?? ""));
+	const yieldLoop = createLoopYielder(SUMMARY_SLICE_MS);
+	const runs: FfmpegRunSummary[] = [];
+	for (const file of files) {
+		const pending = yieldLoop();
+		if (pending) await pending;
+
+		runs.push(summarizeFfmpegLog(file.name, decoder.decode(file.bytes)));
+	}
+	runs.sort((a, b) => (a.startedAt ?? "").localeCompare(b.startedAt ?? ""));
 
 	const entries: Record<string, Uint8Array> = {
 		"timeline.json": encoder.encode(JSON.stringify({ sessionId, truncated, runs }, null, 2)),
