@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { serverConfig } from "@/config/server/server.config";
 import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
 import { assertFreeSpaceFor, assertRollbackPreconditions, assertSameApiContract } from "@/services/updates/install/preconditions.guard";
 import type { UpdateInstallState } from "@/services/updates/install/update-install.types";
@@ -130,6 +131,51 @@ describe("assertFreeSpaceFor", () => {
 			params: { requiredBytes: 150, freeBytes: 120 },
 		});
 		await expect(assertFreeSpaceFor(state, 10, () => Promise.resolve({ bsize: 1, bavail: 150 }))).resolves.toBeUndefined();
+	});
+
+	test("measures the .previous tree again after a swap replaced it", async () => {
+		const root = createRoot();
+		mkdirSync(join(root, ".previous", "server"), { recursive: true });
+		writeFileSync(join(root, ".previous", "server", "payload"), new Uint8Array(100));
+		const state = installState(root);
+
+		// 5 * 10 archive bytes + 100 bytes of .previous = 150; 140 free is not enough.
+		await expect(assertFreeSpaceFor(state, 10, () => Promise.resolve({ bsize: 1, bavail: 140 }))).rejects.toMatchObject({
+			code: "update.insufficient_disk_space",
+			params: { requiredBytes: 150, freeBytes: 140 },
+		});
+
+		// A swap moves the old tree aside and a 300-byte one in, which also moves the directory's mtime.
+		mkdirSync(join(root, ".previous", "web"), { recursive: true });
+		writeFileSync(join(root, ".previous", "web", "payload"), new Uint8Array(300));
+		utimesSync(join(root, ".previous"), new Date("2023-01-01T00:00:00Z"), new Date("2023-01-01T00:00:00Z"));
+
+		// The new state is 5 * 10 + 400 = 450, so the stale 150 must not be reused.
+		await expect(assertFreeSpaceFor(state, 10, () => Promise.resolve({ bsize: 1, bavail: 440 }))).rejects.toMatchObject({
+			code: "update.insufficient_disk_space",
+			params: { requiredBytes: 450, freeBytes: 440 },
+		});
+	});
+
+	test("refuses the install when the data root holding the archive is full, though the install root has room", async () => {
+		const installRoot = createRoot();
+		const dataRoot = createRoot();
+		const originalTasks = serverConfig.paths.tasks;
+		serverConfig.paths.tasks = dataRoot;
+		try {
+			// The install root answers 1000 free bytes for a 50-byte requirement, the data root only 1 for the 10-byte archive.
+			await expect(
+				assertFreeSpaceFor(installState(installRoot), 10, (path) =>
+					Promise.resolve(path === dataRoot ? { bsize: 1, bavail: 1 } : { bsize: 1, bavail: 1000 }),
+				),
+			).rejects.toMatchObject({
+				category: "validation",
+				code: "update.insufficient_disk_space",
+				params: { requiredBytes: 10, freeBytes: 1 },
+			});
+		} finally {
+			serverConfig.paths.tasks = originalTasks;
+		}
 	});
 });
 

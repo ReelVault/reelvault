@@ -1,9 +1,10 @@
 import { existsSync, readdirSync } from "node:fs";
 import { readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import type { AdminUpdateAsset, AdminUpdateRelease } from "@reelvault/sdk/common";
 
+import { serverConfig } from "@/config/server/server.config";
 import { resolveWebVersion } from "@/config/server/web-dist.utils";
 import { contractVersionOf, SERVER_VERSION } from "@/config/version.constants";
 import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
@@ -16,7 +17,8 @@ import {
 	type UpdateComponent,
 } from "@/services/updates/update-environment.utils";
 import { findReleaseAsset, releaseAssetName } from "@/services/updates/update-release.utils";
-import { withTimeout } from "@/utils/async/promise.utils";
+import { timeoutSignal } from "@/utils/async/cancellation.utils";
+import { detachCatching, withTimeout } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { getFileStats, statfsWithTimeout } from "@/utils/filesystem/file.utils";
 import { isNewerVersion, minServerVersionError } from "@/utils/release/semver.utils";
@@ -40,21 +42,78 @@ type DiskStatfsReader = (path: string) => Promise<DiskStatfs>;
 
 const defaultDiskStatfsReader: DiskStatfsReader = (target) => statfsWithTimeout(target, DISK_STATFS_TIMEOUT_MS);
 
-/** Bytes held by the previous rollback trees the update must keep until the swap discards them. */
-async function directoryBytes(directory: string): Promise<number> {
+/**
+ * The last `.previous/` measurement and the swap state it described. A preview, its confirm
+ * re-preview and the start of the install run the guard three times; the tree is walked again
+ * only after a swap or rollback changed it (the directory's mtime moves on every rename,
+ * marker write and unlink), or for another install root. One entry: one install root per process.
+ */
+let previousTreeMeasurement: { root: string; signature: number | null; bytes: number } | null = null;
+
+/** Cheap swap-state signature: `.previous` changes on every swap, rollback and marker write. */
+async function previousTreeSignature(root: string): Promise<number | null> {
+	const stats = await getFileStats(join(root, PREVIOUS_DIR)).catch(() => null);
+
+	return stats?.mtimeMs ?? null;
+}
+
+/**
+ * Bytes held by the previous rollback trees the update must keep until the swap discards them.
+ * The walk stops at its next entry once `signal` aborts, so a walk that ran past its deadline
+ * does not keep statting the tree while the download runs.
+ */
+async function directoryBytes(directory: string, signal: AbortSignal): Promise<number> {
 	const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
 	let bytes = 0;
 	for (const entry of entries) {
+		signal.throwIfAborted();
 		const path = join(directory, entry.name);
-		if (entry.isDirectory()) bytes += await directoryBytes(path);
+		if (entry.isDirectory()) bytes += await directoryBytes(path, signal);
 		else if (entry.isFile()) bytes += (await getFileStats(path))?.size ?? 0;
 	}
 
 	return bytes;
 }
 
-function previousTreeBytes(root: string): Promise<number> {
-	return directoryBytes(join(root, PREVIOUS_DIR));
+/** Bytes of `.previous/`, walked once per swap state and kept until the state changes. */
+async function measurePreviousTree(root: string, timeoutMs: number): Promise<number> {
+	const signature = await previousTreeSignature(root);
+	const cached = previousTreeMeasurement;
+	if (cached?.root === root && cached.signature === signature) return cached.bytes;
+
+	const signal = timeoutSignal(timeoutMs);
+	const walk = directoryBytes(join(root, PREVIOUS_DIR), signal);
+	// The deadline below may win the race; the aborted walk's rejection is then owned here.
+	detachCatching(walk);
+	const bytes = await withTimeout(walk, timeoutMs, `measure ${PREVIOUS_DIR}`);
+	// A swap during the walk changed the tree under it: keep the result only for the state it measured.
+	if ((await previousTreeSignature(root)) === signature) previousTreeMeasurement = { root, signature, bytes };
+
+	return bytes;
+}
+
+/** Free bytes on the volume holding `path`, or null when the reading cannot answer within the deadline. */
+async function freeBytesAt(path: string, readStatfs: DiskStatfsReader, timeoutMs: number): Promise<number | null> {
+	// Bounded here as well as in the default reader, so a reading that never
+	// settles reads as unavailable (the `catch` below), exactly like a failure.
+	const stats = await withTimeout(readStatfs(path), timeoutMs, `statfs ${path}`).catch(() => null);
+
+	return stats ? stats.bavail * stats.bsize : null;
+}
+
+/** Free bytes on the volume the archives download into; `tasks/` is created by the first download, so before that its data root is measured. */
+async function dataRootFreeBytes(readStatfs: DiskStatfsReader, timeoutMs: number): Promise<number | null> {
+	const tasks = serverConfig.paths.tasks;
+	const root = (await getFileStats(tasks).catch(() => null)) ? tasks : dirname(tasks);
+
+	return await freeBytesAt(root, readStatfs, timeoutMs);
+}
+
+function insufficientDiskSpace(requiredBytes: number, freeBytes: number): DomainError {
+	return new DomainError("validation", "The disk does not have enough free space for this update", {
+		code: "update.insufficient_disk_space",
+		params: { requiredBytes, freeBytes },
+	});
 }
 
 /** Refuses an install whose archives, unpacked, the disk cannot hold. The bytes are the archives' sizes, before headroom. */
@@ -64,20 +123,21 @@ export async function assertFreeSpaceFor(
 	readStatfs: DiskStatfsReader = defaultDiskStatfsReader,
 	timeoutMs: number = DISK_STATFS_TIMEOUT_MS,
 ): Promise<void> {
-	// Bounded here as well as in the default reader, so a reading that never
-	// settles reads as unavailable (the `catch` below), exactly like a failure.
-	const stats = await withTimeout(readStatfs(state.root), timeoutMs, `statfs ${state.root}`).catch(() => null);
-	if (!stats) return; // free space cannot be read here; a disk that fills up still fails the install loudly
+	// The install needs room beside the running version, and the archive downloads under the data
+	// root, which can be another filesystem: the three readings are independent, so they overlap.
+	const [installFreeBytes, dataFreeBytes, previousBytes] = await Promise.all([
+		freeBytesAt(state.root, readStatfs, timeoutMs),
+		dataRootFreeBytes(readStatfs, timeoutMs),
+		measurePreviousTree(state.root, timeoutMs).catch(() => 0),
+	]);
+	// Free space cannot be read on the install root; a disk that fills up still fails the install loudly.
+	if (installFreeBytes === null) return;
 
-	const previousBytes = await withTimeout(previousTreeBytes(state.root), timeoutMs, `measure ${PREVIOUS_DIR}`).catch(() => 0);
 	const requiredBytes = archiveBytes * DISK_HEADROOM_FACTOR + previousBytes;
-	const freeBytes = stats.bavail * stats.bsize;
-	if (freeBytes < requiredBytes) {
-		throw new DomainError("validation", "The disk does not have enough free space for this update", {
-			code: "update.insufficient_disk_space",
-			params: { requiredBytes, freeBytes },
-		});
-	}
+	if (installFreeBytes < requiredBytes) throw insufficientDiskSpace(requiredBytes, installFreeBytes);
+
+	// The archive alone must fit where it is downloaded, even when the install root is another disk.
+	if (dataFreeBytes !== null && dataFreeBytes < archiveBytes) throw insufficientDiskSpace(archiveBytes, dataFreeBytes);
 }
 
 /** Refuses an install the disk cannot hold, before anything is downloaded. */
