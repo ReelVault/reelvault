@@ -6,7 +6,7 @@ import { type ConfigDefinition, isConfigDefinition, type PluginConfig, type Reel
 import { isReelVaultPlugin } from "@/plugins/lifecycle/plugin-loader.utils";
 import { detach } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
-import { isRecord } from "@/utils/types/type.utils";
+import { isNullish, isRecord } from "@/utils/types/type.utils";
 
 import {
 	PLUGIN_WORKER_LOG_BATCH_SIZE,
@@ -179,18 +179,35 @@ function postLog(entry: PluginWorkerLogEntry): void {
  * level the host logger would drop costs no bridge message at all.
  */
 function createWorkerLogger(childContext: LogMeta = {}): Logger {
+	const childContextIsEmpty = Object.keys(childContext).length === 0;
+	/**
+	 * The meta one entry carries, or undefined when there is nothing to send;
+	 * always a fresh object, since a caller may still mutate its meta while the
+	 * line waits in the batch.
+	 */
+	const entryMeta = (meta: LogMeta | undefined): LogMeta | undefined => {
+		if (isNullish(meta)) return childContextIsEmpty ? undefined : { ...childContext };
+		if (childContextIsEmpty && Object.keys(meta).length === 0) return undefined;
+
+		return { ...childContext, ...meta };
+	};
 	const write = (level: LogLevel, message: string, meta?: LogMeta): void => {
 		if (!isLogLevelEnabled(level)) return;
-		const merged = { ...childContext, ...meta };
-		postLog({ level, message, ...(Object.keys(merged).length === 0 ? {} : { meta: merged }) });
+		const merged = entryMeta(meta);
+		if (merged === undefined) {
+			postLog({ level, message });
+
+			return;
+		}
+		postLog({ level, message, meta: merged });
 	};
 	const writeError = (level: "error" | "fatal", message: string, error?: unknown, meta?: LogMeta): void => {
 		if (!isLogLevelEnabled(level)) return;
-		const merged = { ...childContext, ...meta };
+		const merged = entryMeta(meta);
 		postLog({
 			level,
 			message,
-			...(Object.keys(merged).length === 0 ? {} : { meta: merged }),
+			...(merged === undefined ? {} : { meta: merged }),
 			...(error === undefined ? {} : { error: serializePluginWorkerError(error) }),
 		});
 	};

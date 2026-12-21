@@ -127,6 +127,26 @@ test("drops only the log line that cannot cross the worker boundary", async () =
 	expect(entries[0]?.meta).toEqual({ value: 1 });
 });
 
+test("carries a child logger's context into every entry it writes", async () => {
+	const { logger, entries } = createRecordingLogger();
+
+	await startWorker(
+		`export default {
+			async setup(host) {
+				const child = host.logger.child({ handler: "child" });
+				child.info("with meta", { extra: 1 });
+				child.info("without meta");
+			},
+		};`,
+		hostWith(logger),
+	);
+
+	expect(entries).toEqual([
+		{ level: "info", message: "with meta", meta: { handler: "child", extra: 1 } },
+		{ level: "info", message: "without meta", meta: { handler: "child" } },
+	]);
+});
+
 test("sends a burst of log lines as a few batched messages, in order", async () => {
 	const { logger } = createRecordingLogger();
 	const { received, restore } = countReceivedMessages();
