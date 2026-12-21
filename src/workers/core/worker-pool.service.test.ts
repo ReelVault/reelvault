@@ -1,19 +1,23 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
+
 import type { WorkerDefinition } from "@reelvault/sdk/common";
 import { eq } from "drizzle-orm";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { type WorkerItem, workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { metadataRefreshCoordinator } from "@/services/catalog/metadata/refresh/metadata-refresh.coordinator";
 import { DomainError } from "@/utils/errors/domain.errors";
+import { WORKER_DEFERRED } from "@/workers/worker.types";
+
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { withTopLevelTransactionCount } from "../../../tests/helpers/transaction-count.helper";
 import { waitFor } from "../../../tests/helpers/wait.helper";
 import { createMockWorkerRuntime, restoreWorkerRuntime } from "../../../tests/helpers/worker-runtime.helper";
-import { setWorkerRuntime } from "./worker.runtime";
 import { WorkerExecutionPoolService } from "./worker-pool.service";
 import { WorkerWatchdogService } from "./worker-watchdog.service";
+import { setWorkerRuntime } from "./worker.runtime";
 
 // Jobs, schedule stats and admin notifications run against the migrated test database. Every job goes
 // through the real claim, so the pool gets the runner, claim token and attempt count a production run gets.
@@ -125,6 +129,41 @@ describe("worker execution pool: outcomes", () => {
 		expect(await scheduleRow()).toMatchObject({ lastStatus: "completed" });
 		expect(pool.totalRunningCount).toBe(0);
 		expect(freed).toBe(1);
+	});
+
+	test("announces a completed job but not one whose handler deferred it", async () => {
+		setSystemTime(new Date(0));
+		await insertPendingJob(3);
+		const completedJobIds: string[] = [];
+		activeStubs.push(
+			stubMethod(realtimeService, "broadcastToAdmins", (event: string, payload: { jobId?: string }) => {
+				if (event === "worker:job:completed" && payload.jobId) completedJobIds.push(payload.jobId);
+			}),
+		);
+
+		pool.start(
+			makeDefinition(() => ({ ok: true })),
+			await claimJob(),
+		);
+		await pool.drain();
+		// Positive control: a real completion is announced.
+		expect(completedJobIds).toEqual([JOB_ID]);
+
+		await insertPendingJob(3, WORKER_ID, "job-deferred");
+		pool.start(
+			makeDefinition(async ({ taskId, attempt }) => {
+				const deferred = await workerJobRepository.deferRunning(taskId, attempt, new Date(Date.now() + 60_000), "deferred by the test");
+				if (!deferred) throw new Error("Expected the running job to be deferred");
+
+				return WORKER_DEFERRED;
+			}),
+			await claimJob(),
+		);
+		await pool.drain();
+
+		// The deferred job was announced neither as completed nor as anything else.
+		expect(completedJobIds).toEqual([JOB_ID]);
+		expect(await jobRow("job-deferred")).toMatchObject({ status: "pending", runAt: new Date(60_000) });
 	});
 
 	test("commits a completed job and its schedule run in one terminal transaction", async () => {

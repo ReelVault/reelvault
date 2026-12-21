@@ -18,6 +18,7 @@ import {
 	claimNextBatch,
 	claimNextBatchMany,
 	complete,
+	deferRunning,
 	fail,
 	postponePending,
 	recoverOrphanedRunning,
@@ -72,6 +73,7 @@ class WorkerJobRepository {
 	readonly claimNextBatchMany = claimNextBatchMany;
 	readonly complete = complete;
 	readonly retry = retry;
+	readonly deferRunning = deferRunning;
 	readonly fail = fail;
 	readonly postponePending = postponePending;
 	readonly cancelPending = cancelPending;

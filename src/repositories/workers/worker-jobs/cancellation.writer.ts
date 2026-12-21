@@ -404,12 +404,14 @@ export async function terminalizeRunning(
 		id,
 		runnerId,
 		claimToken,
+		attempts,
 		values,
 		afterUpdated,
 	}: {
 		id: string;
 		runnerId?: string | undefined;
 		claimToken?: string | undefined;
+		attempts?: number | undefined;
 		values: SQLiteUpdateSetSource<typeof items>;
 		afterUpdated: (updatedJob: { operationId: string | null }, tx: DatabaseTransaction) => Promise<void>;
 	},
@@ -417,7 +419,7 @@ export async function terminalizeRunning(
 	const updated = await tx
 		.update(items)
 		.set(values)
-		.where(runningJobWhere(id, runnerId, claimToken))
+		.where(runningJobWhere(id, runnerId, claimToken, attempts))
 		.returning({ id: items.id, operationId: items.operationId });
 
 	const updatedJob = updated[0];

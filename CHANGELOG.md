@@ -161,6 +161,7 @@
 
 ### Fixes
 
+- **Trickplay jobs skipped for a full disk or memory pressure are retried later** - they stay pending with a 5 minute delay (capped) instead of being marked completed, so previews are not silently lost.
 - **In-flight request deduplication keys on `if-modified-since`** - a follower without validators no longer receives the leader's 304.
 - **Identity responses of compressible bodies advertise `Vary: Accept-Encoding`** so shared caches keep the variants apart.
 - **HEAD on a public GET path takes the anonymous early-out** - no session lookup when a cookie is present.

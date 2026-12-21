@@ -16,6 +16,7 @@ import { createLogger } from "@/utils/logging/logger.utils";
 import { safeParseJson } from "@/utils/text/json.utils";
 import { unprimeCancelledMetadataRefreshes } from "@/workers/utils/metadata-refresh-cancel.utils";
 import { buildAbandonedWorkerFailureDetails, buildWorkerFailureDetails } from "@/workers/utils/worker-failure.utils";
+import { isWorkerDeferred } from "@/workers/worker.types";
 
 import type { ActiveExecution, BatchingOptions, ExecutionAbortReason } from "./worker-pool.types";
 import { WorkerProgressBatcher } from "./worker-progress.writer";
@@ -229,6 +230,14 @@ export class WorkerExecutionPoolService {
 		// The last progress report must land before the terminal write clears the claim token.
 		await this.progressBatcher.flush();
 		if (await this.handleAbortAfterCompletion(item, exec, startedAt, durationMs)) return;
+		// The handler already settled its own row (deferred it): a terminal write would
+		// be a guarded no-op, and announcing a completion would be a lie. Buffered
+		// completions of the operation settle at this boundary as on a requeue.
+		if (isWorkerDeferred(result)) {
+			await this.terminalBatcher.flush(item.operationId ?? undefined);
+
+			return;
+		}
 		const outcome = {
 			workerId: item.workerId,
 			execution: { status: "completed" as const, startedAt, completedAt: new Date(), durationMs },

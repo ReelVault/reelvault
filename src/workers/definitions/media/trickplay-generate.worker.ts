@@ -1,14 +1,21 @@
 import { serverConfig } from "@/config/server/server.config";
 import { MINUTE } from "@/config/server/server.constants";
-import { trickplayService } from "@/modules/trickplay/trickplay.service";
+import { type TrickplayGenerationResult, trickplayService } from "@/modules/trickplay/trickplay.service";
 import type { WorkerItem } from "@/repositories/workers/worker-jobs.types";
+import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { KeyedMutex } from "@/utils/async/concurrency.utils";
 import { withDomainError } from "@/utils/errors/domain.errors";
 import { anyAttachedToOperation, attachedToOperation, enqueueWithOperation } from "@/workers/core/worker-operation.service";
 import { workerService } from "@/workers/worker.service";
-import { createWorkerDefinition, type WorkerClaimPacing, type WorkerEnqueueOptions, withClaimPacing } from "@/workers/worker.types";
+import {
+	createWorkerDefinition,
+	withClaimPacing,
+	WORKER_DEFERRED,
+	type WorkerClaimPacing,
+	type WorkerEnqueueOptions,
+} from "@/workers/worker.types";
 
 // ─── Worker Definition ────────────────────────────────────────────────────────
 
@@ -24,11 +31,39 @@ const trickplayClaimPacing: WorkerClaimPacing = {
 	pausedUntilMs: 0,
 };
 
+/** Skips an external condition caused: a later attempt may find storage or memory available. */
+const RETRYABLE_SKIP_REASONS: ReadonlySet<NonNullable<TrickplayGenerationResult["skipped"]>> = new Set([
+	"storage-budget",
+	"storage-degraded",
+	"memory-pressure",
+]);
+
+/** How long a skipped job waits before its next claim. */
+const SKIP_RETRY_DELAY_MS = 5 * MINUTE;
+
+/**
+ * Claims a skipped job may spend retrying before it finishes as skipped
+ * (11 retries, ~55 minutes at the delay above): a permanently full artifacts
+ * volume stops retrying instead of keeping the backlog alive forever.
+ *
+ * The cap counts `attempts`, the same claim counter as the failure/restart
+ * budget (`maxAttempts`, 2 for this worker). Deferrals spend it, so after the
+ * first one a real failure is permanent, lease recovery may fail a running
+ * attempt, and a shutdown during a real generation fails instead of requeueing
+ * (trickplay is restart-capped). That is the accepted price of outlasting a
+ * transient storage or memory condition.
+ */
+export const SKIP_RETRY_ATTEMPT_LIMIT = 12;
+
+function isRetryableSkip(reason: TrickplayGenerationResult["skipped"]): reason is NonNullable<TrickplayGenerationResult["skipped"]> {
+	return reason !== undefined && RETRYABLE_SKIP_REASONS.has(reason);
+}
+
 export const trickplayGenerateWorker = withClaimPacing(
 	createWorkerDefinition<{ mediaFileId: string }>(
 		"trickplay-generate",
 		() => serverConfig.workers.definitions.trickplayGenerate,
-		({ data, logger, signal, extendTimeout }) =>
+		({ data, logger, signal, extendTimeout, taskId, attempt }) =>
 			withDomainError(
 				`Trickplay generation failed: ${data.mediaFileId}`,
 				async () => {
@@ -47,10 +82,31 @@ export const trickplayGenerateWorker = withClaimPacing(
 					}
 					// Storage-budget skips are reported once per window by the generator.
 
-					// The cooldown is a claim gate, not a backlog rewrite: the next claim of
-					// this worker waits until it ends, and this handler returns at once.
-					const cooldownMs = serverConfig.trickplay.jobCooldownMs;
-					if (cooldownMs > 0) trickplayClaimPacing.pausedUntilMs = Date.now() + cooldownMs;
+					if (result.skipped === undefined) {
+						// The cooldown spaces ffmpeg runs: a skip did no work, so it must not
+						// pace the next claim (a full volume used to grind the backlog at one
+						// no-op job per cooldown).
+						const cooldownMs = serverConfig.trickplay.jobCooldownMs;
+						if (cooldownMs > 0) trickplayClaimPacing.pausedUntilMs = Date.now() + cooldownMs;
+
+						return result;
+					}
+
+					if (isRetryableSkip(result.skipped) && attempt < SKIP_RETRY_ATTEMPT_LIMIT) {
+						// The condition is external, so the job goes back to the queue with a
+						// later run time instead of finishing: once storage or memory frees,
+						// the next claim generates the file with no admin pass. This spends
+						// an attempt from the shared failure/restart budget (see the cap).
+						const deferred = await workerJobRepository.deferRunning(
+							taskId,
+							attempt,
+							new Date(Date.now() + SKIP_RETRY_DELAY_MS),
+							`Trickplay generation deferred: ${result.skipped}`,
+						);
+						// Tells the pool the row already left `running`: no terminal write, no
+						// completion announcement for a job that is waiting again.
+						if (deferred) return WORKER_DEFERRED;
+					}
 
 					return result;
 				},

@@ -344,7 +344,7 @@ export async function terminalizeSchedule({ workerId, execution }: ScheduleFold)
  * what the operation records afterwards.
  */
 async function terminalizeJob(
-	job: { id: string; runnerId?: string; claimToken?: string | undefined },
+	job: { id: string; runnerId?: string | undefined; claimToken?: string | undefined; attempts?: number | undefined },
 	values: SQLiteUpdateSetSource<typeof items>,
 	afterUpdated: (updatedJob: { operationId: string | null }, tx: DatabaseTransaction, cancelledJobs: CancelledClaimJob[]) => Promise<void>,
 	schedule?: ScheduleFold,
@@ -393,11 +393,18 @@ export async function complete(
 	return terminalized;
 }
 
-export async function retry(id: string, runnerId: string, runAt: Date, error: string, claimToken?: string): Promise<boolean> {
+export async function retry(
+	id: string,
+	runnerId: string | undefined,
+	runAt: Date,
+	error: string,
+	claimToken?: string,
+	attempts?: number,
+): Promise<boolean> {
 	const now = new Date();
 
 	const { terminalized } = await terminalizeJob(
-		{ id, runnerId, claimToken },
+		{ id, runnerId, claimToken, attempts },
 		{
 			status: "pending",
 			runAt,
@@ -416,6 +423,20 @@ export async function retry(id: string, runnerId: string, runAt: Date, error: st
 	);
 
 	return terminalized;
+}
+
+/**
+ * Delayed retry of a running job requested by its own handler: the work was
+ * skipped for an external condition (storage budget, memory pressure), so the
+ * job goes back to the queue with a later `runAt` instead of finishing. The
+ * operation counters move it from running back to pending like any retry.
+ *
+ * A handler has no runner/claim token, so the guard is the row id plus the
+ * attempt it ran as: a force-released attempt that a newer claim already
+ * replaced cannot move the newer row. Returns false when that guard lost.
+ */
+export async function deferRunning(id: string, attempts: number, runAt: Date, reason: string): Promise<boolean> {
+	return await retry(id, undefined, runAt, reason, undefined, attempts);
 }
 
 /**

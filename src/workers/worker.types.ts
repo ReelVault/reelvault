@@ -93,6 +93,18 @@ export function getWorkerClaimPacing(definition: WorkerDefinition): WorkerClaimP
 	return claimPacingByWorkerId.get(definition.id);
 }
 
+/**
+ * Returned by a handler that already put its own job back in the queue (a
+ * deferred retry): the pool must then write no terminal outcome. The guarded
+ * update would be lost anyway, but the pool would also announce a completion
+ * that never happened and log a false claim race.
+ */
+export const WORKER_DEFERRED = Symbol("worker-deferred");
+
+export function isWorkerDeferred(result: unknown): result is typeof WORKER_DEFERRED {
+	return result === WORKER_DEFERRED;
+}
+
 /** Drops a worker's pacing when its definition is unregistered, so a re-registered id starts unpaced. */
 export function clearWorkerClaimPacing(workerId: string): void {
 	claimPacingByWorkerId.delete(workerId);

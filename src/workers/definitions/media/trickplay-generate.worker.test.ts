@@ -1,23 +1,35 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
+import { truncate } from "node:fs/promises";
+import { join } from "node:path";
 
 import type { WorkerDefinition } from "@reelvault/sdk";
-import type { Logger } from "@reelvault/sdk/common";
+import { eq } from "drizzle-orm";
 
+import { serverConfig } from "@/config/server/server.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
+import { CORE_ARTIFACTS_OWNER } from "@/integrations/drizzle-orm/constants/media-artifacts.constants";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import { trickplayService } from "@/modules/trickplay/trickplay.service";
+import { mediaArtifactsRepository } from "@/repositories/artifacts/media-artifacts.repository";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
+import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
+import { GIB } from "@/utils/bytes/bytes.utils";
 import { WorkerQueueService } from "@/workers/core/worker-queue.service";
 import { getWorkerRuntime, setWorkerRuntime } from "@/workers/core/worker.runtime";
-import { getWorkerClaimPacing } from "@/workers/worker.types";
+import { getWorkerClaimPacing, WORKER_DEFERRED } from "@/workers/worker.types";
 
+import { noopLogger } from "../../../../tests/helpers/logger.helper";
+import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
+import { insertLibraryPaths } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { createMockWorkerRuntime } from "../../../../tests/helpers/worker-runtime.helper";
 import {
 	enqueueTrickplayGeneration,
 	enqueueTrickplayGenerationForLibrary,
 	enqueueTrickplayGenerationMany,
+	SKIP_RETRY_ATTEMPT_LIMIT,
 	trickplayGenerateWorker,
 } from "./trickplay-generate.worker";
 
@@ -54,32 +66,78 @@ async function jobRows() {
 	return await db.client().select().from(schema.workerJobs);
 }
 
-function noopLogger(): Logger {
-	const noop = () => undefined;
-
-	return {
-		trace: noop,
-		debug: noop,
-		info: noop,
-		warn: noop,
-		error: noop,
-		fatal: noop,
-		child: () => noopLogger(),
-		time: () => () => undefined,
-	};
-}
-
-async function runTrickplayHandler(mediaFileId: string) {
+async function runTrickplayHandler(mediaFileId: string, options: { taskId?: string; attempt?: number } = {}) {
 	return await trickplayGenerateWorker.handler({
-		taskId: "task-1",
+		taskId: options.taskId ?? "task-1",
 		workerId: trickplayGenerateWorker.id,
 		data: { mediaFileId },
-		attempt: 1,
+		attempt: options.attempt ?? 1,
 		signal: new AbortController().signal,
 		updateProgress: () => Promise.resolve(),
 		extendTimeout: () => undefined,
 		logger: noopLogger(),
 	});
+}
+
+const DURATION_SECONDS = 600;
+const SPRITE_BYTES = 200;
+
+/** Every WebP target in an ffmpeg command. */
+function webpOutputs(args: readonly string[]): string[] {
+	return args.filter((arg) => arg.endsWith(".webp") && !arg.startsWith("-") && !arg.includes("%"));
+}
+
+async function seedMediaFile(name: string): Promise<string> {
+	const mediaFileId = await insertMovieMediaFile(db.client(), `/media/${name}.mkv`, `metadata-${name}`);
+	await db.client().update(schema.mediaFiles).set({ duration: DURATION_SECONDS }).where(eq(schema.mediaFiles.id, mediaFileId));
+	const [existingRoot] = await db
+		.client()
+		.select({ id: schema.libraryPaths.id })
+		.from(schema.libraryPaths)
+		.where(eq(schema.libraryPaths.path, "/media"));
+	if (!existingRoot) {
+		const [mediaFile] = await db
+			.client()
+			.select({ libraryId: schema.mediaFiles.libraryId })
+			.from(schema.mediaFiles)
+			.where(eq(schema.mediaFiles.id, mediaFileId));
+		if (!mediaFile) throw new Error("Expected a media file row");
+		await insertLibraryPaths(db.client(), { libraryId: mediaFile.libraryId, stableKey: "test-root-media", path: "/media" });
+	}
+
+	return mediaFileId;
+}
+
+/** Stores a trickplay artifact whose sparse file is stretched to `bytes`, so storage totals see the size. */
+async function storeArtifactOfSize(mediaFileId: string, bytes: number): Promise<void> {
+	const artifact = await mediaArtifactsService.write(CORE_ARTIFACTS_OWNER, {
+		mediaFileId,
+		kind: "trickplay",
+		contentType: "image/webp",
+		content: new Uint8Array(16),
+	});
+	const row = await mediaArtifactsRepository.findById(artifact.id);
+	if (!row) throw new Error("Expected the artifact row to exist");
+
+	await truncate(join(serverConfig.paths.artifacts, row.storageKey), bytes);
+	await mediaArtifactsService.invalidateByteTotals();
+}
+
+async function insertRunningJob(mediaFileId: string, attempts: number, operationId?: string): Promise<void> {
+	await db
+		.client()
+		.insert(schema.workerJobs)
+		.values({
+			id: "task-1",
+			workerId: trickplayGenerateWorker.id,
+			operationId,
+			data: JSON.stringify({ mediaFileId }),
+			status: "running",
+			attempts,
+			runAt: new Date(0),
+			startedAt: new Date(0),
+			leaseUntil: new Date(60_000),
+		});
 }
 
 describe("trickplayGenerateWorker handler cooldown", () => {
@@ -122,6 +180,144 @@ describe("trickplayGenerateWorker handler cooldown", () => {
 		const item = await enqueueTrickplayGeneration("mf-after");
 
 		expect(item.runAt).toEqual(new Date(60_000));
+	});
+});
+
+describe("trickplayGenerateWorker handler skip retry", () => {
+	test("a skipped file keeps its job queued for a later claim and does not arm the claim gate", async () => {
+		setSystemTime(new Date(0));
+		systemSettingsStore.setRuntimeValues({ "trickplay.jobCooldownMs": 60_000 });
+		stubs.push(
+			stubMethod(trickplayService, "generateForMediaFile", () => ({
+				mediaFileId: "mf-1",
+				frames: 0,
+				sprites: 0,
+				skipped: "storage-budget",
+			})),
+		);
+		await insertRunningJob("mf-1", 1);
+
+		const result = await runTrickplayHandler("mf-1");
+
+		// The marker is what keeps the pool from writing a terminal outcome.
+		expect(result).toBe(WORKER_DEFERRED);
+		// The job is pending again, due after the retry delay: a later claim retries it.
+		const [job] = await jobRows();
+		expect(job).toMatchObject({ status: "pending", runAt: new Date(300_000) });
+		// A no-op job must not pace the next claim at the cooldown.
+		expect(getWorkerClaimPacing(trickplayGenerateWorker)?.pausedUntilMs).toBe(0);
+	});
+
+	test("a deferred job moves its operation back from running to pending", async () => {
+		setSystemTime(new Date(0));
+		stubs.push(
+			stubMethod(trickplayService, "generateForMediaFile", () => ({
+				mediaFileId: "mf-1",
+				frames: 0,
+				sprites: 0,
+				skipped: "storage-budget",
+			})),
+		);
+		await db
+			.client()
+			.insert(schema.workerOperations)
+			.values({ id: "op-defer", type: trickplayGenerateWorker.id, status: "running", totalItems: 1, runningItems: 1 });
+		await insertRunningJob("mf-1", 1, "op-defer");
+
+		const result = await runTrickplayHandler("mf-1");
+
+		expect(result).toBe(WORKER_DEFERRED);
+		// The deferred job is waiting again, so the operation cannot stay running.
+		const [operation] = await operationRows();
+		expect(operation).toMatchObject({ status: "pending", pendingItems: 1, runningItems: 0 });
+	});
+
+	test("a stale attempt cannot defer the row a newer claim owns", async () => {
+		setSystemTime(new Date(0));
+		stubs.push(
+			stubMethod(trickplayService, "generateForMediaFile", () => ({
+				mediaFileId: "mf-1",
+				frames: 0,
+				sprites: 0,
+				skipped: "storage-budget",
+			})),
+		);
+		// The force-released first attempt still runs while the row was requeued and
+		// re-claimed (attempt 2). Its late skip must not move the newer attempt's row.
+		await insertRunningJob("mf-1", 2);
+
+		const result = await runTrickplayHandler("mf-1", { attempt: 1 });
+
+		// The guard lost: the late skip result flows through instead of deferring.
+		expect(result).toEqual({ mediaFileId: "mf-1", frames: 0, sprites: 0, skipped: "storage-budget" });
+		const [job] = await jobRows();
+		expect(job?.status).toBe("running");
+	});
+
+	test("a permanently blocked file stops retrying at the attempt cap", async () => {
+		setSystemTime(new Date(0));
+		stubs.push(
+			stubMethod(trickplayService, "generateForMediaFile", () => ({
+				mediaFileId: "mf-1",
+				frames: 0,
+				sprites: 0,
+				skipped: "storage-budget",
+			})),
+		);
+		await insertRunningJob("mf-1", SKIP_RETRY_ATTEMPT_LIMIT);
+
+		const result = await runTrickplayHandler("mf-1", { attempt: SKIP_RETRY_ATTEMPT_LIMIT });
+
+		// No defer left: the skip result flows through and the pool finishes the job.
+		expect(result).toEqual({ mediaFileId: "mf-1", frames: 0, sprites: 0, skipped: "storage-budget" });
+		const [job] = await jobRows();
+		expect(job?.status).toBe("running");
+	});
+
+	test("a budget-skipped job generates on its next claim once the budget is freed, without an admin pass", async () => {
+		setSystemTime(new Date(0));
+		systemSettingsStore.setRuntimeValue("system.artifacts.coreMaxStorageGb", 1);
+		await mediaArtifactsService.invalidateByteTotals();
+		stubs.push(
+			stubMethod(ffMpegService, "runToCompletion", async (args: string[]) => {
+				const outputs = webpOutputs(args);
+				if (outputs.length === 0) throw new Error("The ffmpeg command has no output path");
+				for (const path of outputs) await Bun.write(path, new Uint8Array(SPRITE_BYTES));
+
+				return { exitCode: 0, stderr: "" };
+			}),
+		);
+		const mediaFileId = await seedMediaFile("movie");
+		const otherFileId = await seedMediaFile("other");
+		// Another file's previews fill the whole budget, so this file's generation is refused.
+		await storeArtifactOfSize(otherFileId, GIB);
+		await insertRunningJob(mediaFileId, 1);
+
+		const first = await runTrickplayHandler(mediaFileId);
+
+		expect(first).toBe(WORKER_DEFERRED);
+		const [deferred] = await jobRows();
+		expect(deferred).toMatchObject({ status: "pending", runAt: new Date(300_000) });
+
+		// The previews holding the budget are removed and five minutes pass: the job
+		// is due again and the ordinary claim path picks it up, no admin pass involved.
+		const otherArtifacts = await mediaArtifactsService.list(otherFileId);
+		await mediaArtifactsService.deleteByIds(
+			otherFileId,
+			otherArtifacts.map((artifact) => artifact.id),
+		);
+		await mediaArtifactsService.invalidateByteTotals();
+		setSystemTime(new Date(300_000));
+		const [claimed] = await workerJobRepository.claimNextBatch(
+			{ workerId: trickplayGenerateWorker.id, runnerId: "runner-1", concurrency: 1, timeoutMs: 60_000, now: new Date() },
+			1,
+		);
+		if (!claimed) throw new Error("Expected the deferred job to be claimable");
+
+		const second = await runTrickplayHandler(mediaFileId, { attempt: claimed.attempts });
+
+		expect(second).toEqual({ mediaFileId, frames: 60, sprites: 3 });
+		expect(await mediaArtifactsService.list(mediaFileId)).toHaveLength(4);
 	});
 });
 
