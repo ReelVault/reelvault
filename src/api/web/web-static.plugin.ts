@@ -522,6 +522,7 @@ function createStaticAssetHandler(root: string, asset: StaticAsset): WebStaticRo
 				bunFile(asset.identity.path),
 				rangeHeader,
 				secure ? headerCache.rangeSecure : headerCache.rangeInsecure,
+				request.headers.get("if-range"),
 			);
 			if (ranged) return ranged;
 		}
@@ -741,7 +742,7 @@ export const webStaticPlugin = new Elysia({ name: "WebStatic" }).get("/*", async
 	};
 
 	const handle = bunFile(served.path);
-	const ranged = byteRangeResponse(handle, served.rangeHeader, headers);
+	const ranged = byteRangeResponse(handle, served.rangeHeader, headers, request.headers.get("if-range"));
 	if (ranged) return ranged;
 
 	// A 206 was built from identity bytes above; only the full representation

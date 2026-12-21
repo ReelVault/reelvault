@@ -18,11 +18,11 @@ export interface CachedResponseBody {
 	expiresAt: number;
 	encoded: Map<string, Uint8Array<ArrayBuffer>>;
 	/**
-	 * Prebuilt base Headers keyed by the Vary value, created lazily by the
-	 * serving path (see buildJsonResponse) so cache hits skip rebuilding the
-	 * 4-field record per request.
+	 * Prebuilt Responses keyed by Vary value and negotiated encoding, created
+	 * lazily by the serving path (see buildJsonResponse) so cache hits clone a
+	 * ready Response instead of constructing one. Clones share body bytes.
 	 */
-	prebuiltHeaders?: Map<string, Headers>;
+	prebuiltResponses?: Map<string, Response>;
 }
 
 /** Hard ceiling on a cacheable response body — oversized payloads are still served, just not cached. */

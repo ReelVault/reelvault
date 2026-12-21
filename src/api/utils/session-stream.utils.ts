@@ -67,7 +67,7 @@ export async function serveSessionSegment(
 		// Aborted clients must release the server-side segment wait (and never
 		// trigger a fast seek) instead of holding it for the full timeout.
 		const blob = await segmentService.get(sessionId, segment, request.signal);
-		const ranged = byteRangeResponse(blob, request.headers.get("range"), baseHeaders);
+		const ranged = byteRangeResponse(blob, request.headers.get("range"), baseHeaders, request.headers.get("if-range"));
 		if (ranged) return ranged;
 
 		set.headers["Content-Type"] = contentType;

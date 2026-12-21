@@ -46,12 +46,46 @@ export function contentRangeFor(range: ByteRange, size: number): string {
 	return `bytes ${range.start}-${range.end}/${size}`;
 }
 
+/** Case-insensitive header lookup on the plain record the range helper extends. */
+function headerValue(headers: Record<string, string>, name: string): string | undefined {
+	const target = name.toLowerCase();
+	for (const key of Object.keys(headers)) {
+		if (key.toLowerCase() === target) return headers[key];
+	}
+
+	return undefined;
+}
+
+/**
+ * RFC 9110 §13.1.5 If-Range evaluation: the Range header is processed only
+ * when the validator matches the selected representation. An entity-tag uses
+ * the strong comparison, so a weak tag on either side never matches. A date
+ * validator needs the representation's Last-Modified date, which no caller
+ * exposes, so it cannot match and the range is ignored (a full 200 is always
+ * a valid answer).
+ */
+function matchesIfRange(ifRangeHeader: string | null | undefined, etag: string | undefined): boolean {
+	if (!ifRangeHeader) return true;
+	if (!(ifRangeHeader.startsWith('"') || ifRangeHeader.startsWith("W/"))) return false;
+	if (!etag || etag.startsWith("W/")) return false;
+
+	return ifRangeHeader === etag;
+}
+
 /**
  * Builds the 206/416 response for a ranged request over a blob (Bun's file
  * handles are Blobs, so slicing stays minimal-copy). Returns undefined when
- * the caller should serve the resource in full.
+ * the caller should serve the resource in full: no (supported) Range header,
+ * or an If-Range validator that no longer matches the representation.
  */
-export function byteRangeResponse(blob: Blob, rangeHeader: string | null, baseHeaders: Record<string, string>): Response | undefined {
+export function byteRangeResponse(
+	blob: Blob,
+	rangeHeader: string | null,
+	baseHeaders: Record<string, string>,
+	ifRangeHeader?: string | null,
+): Response | undefined {
+	if (!matchesIfRange(ifRangeHeader, headerValue(baseHeaders, "ETag"))) return undefined;
+
 	const range = parseByteRange(rangeHeader, blob.size);
 	if (range === undefined) return undefined;
 

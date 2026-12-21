@@ -484,6 +484,7 @@
 
 ### Performance
 
+- **Conditional ranges and cached responses do less work** - a Range request with a stale `If-Range` validator now returns the full 200 instead of stitching bytes from two file versions, and cache hits clone a memoized Response: the response-cache bench moves 310k -> 323k req/s at concurrency 1 and 351k -> 372k at 50.
 - **Credential detection scans the cookie header once** - the session-token extraction answers the credential question instead of a second regex pass: -12-14% on authenticated cookie requests and -28-57% on cookie-bearing unauthenticated ones (the match-session cell stays within noise), with the per-request cookie scheme memoized.
 - **The recommendation census no longer stalls boot** - the 10.1 MB snapshot is read, parsed and built in a worker while boot continues: the largest census stall drops 48.8 -> 7.4 ms (event-loop lag p95 49 -> 7 ms), boot->listen 1039 -> 964 ms and the first request stays flat instead of +51.5 ms; a worker failure falls back to the synchronous load.
 - **`unwatchedFirst` pages no longer scan the whole metadata table** - the sort is a UNION ALL partition of the base order instead of a CASE prefix that forced a temp B-tree: 1.04 -> 0.15 ms at offset 0, 4.83 -> 0.58 ms at page 42 and 6.30 -> 1.37 ms at limit 500/page 3 (5,102 titles), with identical rows and totals.

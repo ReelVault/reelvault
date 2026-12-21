@@ -35,13 +35,14 @@ export interface JsonResponseOptions {
 	/** When provided, compressed variants are memoized here (response-cache hits). */
 	encoded?: Map<string, Uint8Array<ArrayBuffer>> | undefined;
 	/**
-	 * When provided, the base 4-field Headers are memoized here keyed by the
-	 * Vary value, so a cache hit clones a prebuilt Headers inside the Response
-	 * constructor instead of re-parsing a record on every request. The caller
-	 * owns the map per cache entry, so etag and cacheControl are entry
-	 * constants — the same contract as `encoded`.
+	 * When provided, whole Responses are memoized here keyed by Vary value and
+	 * negotiated encoding, so a cache hit clones a ready Response instead of
+	 * constructing one. A clone owns its headers and shares the body bytes with
+	 * the memoized response — nothing is copied or re-encoded. The caller owns
+	 * the map per cache entry, so etag and cacheControl are entry constants —
+	 * the same contract as `encoded`.
 	 */
-	prebuiltHeaders?: Map<string, Headers> | undefined;
+	prebuiltResponses?: Map<string, Response> | undefined;
 }
 
 /** The body as a Buffer view for the compressor: encodes a string, wraps bytes without copying. */
@@ -52,38 +53,58 @@ function bodyAsBuffer(body: string | Uint8Array<ArrayBuffer>): Buffer<ArrayBuffe
 	return Buffer.from(body);
 }
 
+/** Separates memo key parts; NUL never appears in a Vary value or an encoding name. */
+const MEMO_KEY_SEPARATOR = "\u0000";
+
 /**
- * Vary variants per entry are few in practice (the CORS merge adds Origin on
- * requests carrying one: at most two realistic values), so the memo is
- * capped small and cleared wholesale rather than growing without bound on
- * unexpected Vary strings.
+ * Variants one cache entry keeps: at most two Vary values per route (the CORS
+ * merge adds Origin on requests carrying one), four negotiated encodings and a
+ * 304 per Vary, with headroom. Cleared wholesale past the cap, so an unexpected
+ * key can never grow an entry without bound.
  */
-const PREBUILT_HEADERS_MAX_VARIANTS = 4;
+const PREBUILT_RESPONSES_MAX_VARIANTS = 16;
+
+function memoKey(status: number, vary: string, encoding = ""): string {
+	return `${status}${MEMO_KEY_SEPARATOR}${vary}${MEMO_KEY_SEPARATOR}${encoding}`;
+}
+
+/**
+ * An independent clone of the memoized Response, or the freshly built one after
+ * memoizing it. Clone headers are copied and body bytes are shared by the
+ * runtime, so serving a variant never re-reads or re-encodes the body, and a
+ * caller mutating or consuming its response cannot affect the next hit.
+ */
+function memoizedResponse(memo: Map<string, Response> | undefined, key: string, build: () => Response): Response {
+	const memoized = memo?.get(key);
+	if (memoized) return memoized.clone();
+
+	const response = build();
+	if (!memo) return response;
+	if (memo.size >= PREBUILT_RESPONSES_MAX_VARIANTS) memo.clear();
+	memo.set(key, response);
+
+	return response.clone();
+}
 
 /**
  * The base headers in the record order the fresh-build path has always used
- * (ETag, Vary, Cache-Control, Content-Type). With a memo the built Headers is
- * kept and handed to each Response constructor, which copies it — the memo
- * object itself is never mutated or exposed, and Content-Encoding is set on
- * the constructed response (appended last, as before).
+ * (ETag, Vary, Cache-Control, Content-Type). Built only when a variant is not
+ * memoized yet; Content-Encoding is appended to the constructed response.
  */
-function resolveHeaders(options: JsonResponseOptions): Headers {
-	const memo = options.prebuiltHeaders;
-	const memoized = memo?.get(options.vary);
-	if (memoized) return memoized;
-
-	const headers = new Headers({
+function baseHeaders(options: JsonResponseOptions): Headers {
+	return new Headers({
 		ETag: options.etag,
 		Vary: options.vary,
 		"Cache-Control": options.cacheControl,
 		"Content-Type": "application/json; charset=utf-8",
 	});
-	if (memo) {
-		if (memo.size >= PREBUILT_HEADERS_MAX_VARIANTS) memo.clear();
-		memo.set(options.vary, headers);
-	}
+}
 
-	return headers;
+function encodedResponse(body: BodyInit, headers: Headers, encoding: string): Response {
+	const response = new Response(body, { status: 200, headers });
+	response.headers.set("Content-Encoding", encoding);
+
+	return response;
 }
 
 /**
@@ -97,34 +118,31 @@ function resolveHeaders(options: JsonResponseOptions): Headers {
  * async. Callers that `await` the result are unaffected.
  */
 export function buildJsonResponse(options: JsonResponseOptions): Response | Promise<Response> {
-	const headers = resolveHeaders(options);
+	const memo = options.prebuiltResponses;
 
 	if (matchesIfNoneMatch(options.ifNoneMatch, options.etag)) {
-		return notModifiedResponse(headers);
+		return memoizedResponse(memo, memoKey(304, options.vary), () => notModifiedResponse(baseHeaders(options)));
 	}
 
 	const body = options.body;
 	const byteLength = options.bodyByteLength ?? (typeof body === "string" ? Buffer.byteLength(body) : body.byteLength);
 	const encoding = negotiateEncoding(options.acceptEncoding, byteLength);
 	if (encoding && byteLength >= serverConfig.compression.minSizeBytes) {
-		const compressed = options.encoded?.get(encoding);
-		if (compressed) {
-			const response = new Response(compressed, { status: 200, headers });
-			response.headers.set("Content-Encoding", encoding);
+		const key = memoKey(200, options.vary, encoding);
+		const memoized = memo?.get(key);
+		if (memoized) return memoized.clone();
 
-			return response;
-		}
+		const compressed = options.encoded?.get(encoding);
+		if (compressed) return memoizedResponse(memo, key, () => encodedResponse(compressed, baseHeaders(options), encoding));
 
 		return compressBuffer(bodyAsBuffer(body), encoding).then((fresh) => {
 			options.encoded?.set(encoding, fresh);
-			const response = new Response(fresh, { status: 200, headers });
-			response.headers.set("Content-Encoding", encoding);
 
-			return response;
+			return memoizedResponse(memo, key, () => encodedResponse(fresh, baseHeaders(options), encoding));
 		});
 	}
 
-	return new Response(body, { status: 200, headers });
+	return memoizedResponse(memo, memoKey(200, options.vary), () => new Response(body, { status: 200, headers: baseHeaders(options) }));
 }
 
 /**
@@ -165,7 +183,7 @@ export async function withEtagResponse<T>(
 		body: string | Uint8Array<ArrayBuffer>,
 		etag: string,
 		bodyByteLength?: number,
-		prebuiltHeaders?: Map<string, Headers>,
+		prebuiltResponses?: Map<string, Response>,
 	): Response | Promise<Response> => {
 		const vary = mergeVary(set.headers.vary, ETAG_VARY);
 		set.headers.ETag = etag;
@@ -180,15 +198,15 @@ export async function withEtagResponse<T>(
 			vary,
 			acceptEncoding,
 			ifNoneMatch,
-			prebuiltHeaders,
+			prebuiltResponses,
 		});
 	};
 
 	if (cacheKey) {
 		const cached = getCachedResponseBody(cacheKey);
 		if (cached) {
-			cached.prebuiltHeaders ??= new Map();
-			return await respond(cached.body, cached.etag, cached.bodyByteLength, cached.prebuiltHeaders);
+			cached.prebuiltResponses ??= new Map();
+			return await respond(cached.body, cached.etag, cached.bodyByteLength, cached.prebuiltResponses);
 		}
 	}
 

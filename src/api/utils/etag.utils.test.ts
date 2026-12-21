@@ -120,9 +120,9 @@ describe("withEtagResponse", () => {
 	});
 });
 
-describe("buildJsonResponse prebuilt headers", () => {
+describe("buildJsonResponse prebuilt responses", () => {
 	test("serves each Vary variant from the shared memo with its own Vary value", async () => {
-		const prebuiltHeaders = new Map<string, Headers>();
+		const prebuiltResponses = new Map<string, Response>();
 		const build = (vary: string) =>
 			buildJsonResponse({
 				body: '{"hello":"world"}',
@@ -131,7 +131,7 @@ describe("buildJsonResponse prebuilt headers", () => {
 				vary,
 				acceptEncoding: "",
 				ifNoneMatch: null,
-				prebuiltHeaders,
+				prebuiltResponses,
 			});
 
 		const origin = await build("Origin, Accept-Encoding, Cookie");
@@ -146,7 +146,7 @@ describe("buildJsonResponse prebuilt headers", () => {
 	});
 
 	test("a compressed response sharing the memo leaves a following identity response without Content-Encoding", async () => {
-		const prebuiltHeaders = new Map<string, Headers>();
+		const prebuiltResponses = new Map<string, Response>();
 		const encoded = new Map<string, Uint8Array<ArrayBuffer>>();
 		const gzipOptions = {
 			body: JSON.stringify({ text: "reelvault".repeat(400) }),
@@ -156,12 +156,12 @@ describe("buildJsonResponse prebuilt headers", () => {
 			acceptEncoding: "gzip",
 			ifNoneMatch: null,
 			encoded,
-			prebuiltHeaders,
+			prebuiltResponses,
 		};
 
 		// First build compresses (async branch); the repeat serves the memoized
-		// bytes (cached branch). Neither may write Content-Encoding into the
-		// shared prebuilt headers the identity build below reuses.
+		// Response (cached branch). Neither may leak Content-Encoding into the
+		// identity variant built below from the same memo.
 		const compressed = await buildJsonResponse(gzipOptions);
 		compressed.headers.set("ETag", '"hacked"');
 		const compressedAgain = await buildJsonResponse(gzipOptions);
@@ -173,7 +173,7 @@ describe("buildJsonResponse prebuilt headers", () => {
 			vary: "Accept-Encoding, Cookie",
 			acceptEncoding: "",
 			ifNoneMatch: null,
-			prebuiltHeaders,
+			prebuiltResponses,
 		});
 
 		expect(compressed.headers.get("Content-Encoding")).toBe("gzip");
@@ -192,7 +192,7 @@ describe("buildJsonResponse prebuilt headers", () => {
 			vary: "Accept-Encoding, Cookie",
 			acceptEncoding: "",
 			ifNoneMatch: '"abc123"',
-			prebuiltHeaders: new Map<string, Headers>(),
+			prebuiltResponses: new Map<string, Response>(),
 		});
 
 		expect(response.status).toBe(304);
@@ -201,6 +201,96 @@ describe("buildJsonResponse prebuilt headers", () => {
 		expect(response.headers.get("Cache-Control")).toBe("private, no-cache");
 		expect(response.headers.get("Content-Type")).toBe("application/json; charset=utf-8");
 		expect(await response.text()).toBe("");
+	});
+});
+
+describe("buildJsonResponse memoized Response", () => {
+	test("a repeat build clones the memoized Response instead of constructing a new one", async () => {
+		const prebuiltResponses = new Map<string, Response>();
+		const options = {
+			body: '{"hello":"world"}',
+			etag: '"abc123"',
+			cacheControl: "private, no-cache",
+			vary: "Accept-Encoding, Cookie",
+			acceptEncoding: "",
+			ifNoneMatch: null,
+			prebuiltResponses,
+		};
+
+		const first = await buildJsonResponse(options);
+		const second = await buildJsonResponse(options);
+		const memoized = [...prebuiltResponses.values()][0];
+
+		expect(prebuiltResponses.size).toBe(1);
+		if (!memoized) throw new Error("the first build must memoize its Response");
+		// The memo holds the pristine instance; every served response is a clone of it.
+		expect(second).not.toBe(memoized);
+		expect(second.headers).not.toBe(memoized.headers);
+		expect(await first.text()).toBe('{"hello":"world"}');
+		expect(await second.text()).toBe('{"hello":"world"}');
+	});
+
+	test("consuming one response leaves the memoized variant readable for the next hit", async () => {
+		const prebuiltResponses = new Map<string, Response>();
+		const build = () =>
+			buildJsonResponse({
+				body: "payload",
+				etag: '"abc123"',
+				cacheControl: "private, no-cache",
+				vary: "Accept-Encoding, Cookie",
+				acceptEncoding: "",
+				ifNoneMatch: null,
+				prebuiltResponses,
+			});
+
+		const first = await build();
+		expect(await first.text()).toBe("payload");
+		const second = await build();
+		expect(await second.text()).toBe("payload");
+	});
+
+	test("memoizes one response per negotiated encoding", async () => {
+		const prebuiltResponses = new Map<string, Response>();
+		const text = "reelvault".repeat(400);
+		const build = (acceptEncoding: string) =>
+			buildJsonResponse({
+				body: JSON.stringify({ text }),
+				etag: '"abc123"',
+				cacheControl: "private, no-cache",
+				vary: "Accept-Encoding, Cookie",
+				acceptEncoding,
+				ifNoneMatch: null,
+				prebuiltResponses,
+			});
+
+		const gzip = await build("gzip");
+		const br = await build("br");
+
+		expect(prebuiltResponses.size).toBe(2);
+		expect(gzip.headers.get("Content-Encoding")).toBe("gzip");
+		expect(br.headers.get("Content-Encoding")).toBe("br");
+		expect(JSON.parse(gunzipSync(new Uint8Array(await gzip.arrayBuffer())).toString())).toEqual({ text });
+	});
+
+	test("memoizes a 304 separately from the 200 of the same Vary", async () => {
+		const prebuiltResponses = new Map<string, Response>();
+		const options = {
+			body: '{"hello":"world"}',
+			etag: '"abc123"',
+			cacheControl: "private, no-cache",
+			vary: "Accept-Encoding, Cookie",
+			acceptEncoding: "",
+			ifNoneMatch: null,
+			prebuiltResponses,
+		};
+
+		const ok = await buildJsonResponse(options);
+		const notModified = await buildJsonResponse({ ...options, ifNoneMatch: '"abc123"' });
+
+		expect(prebuiltResponses.size).toBe(2);
+		expect(ok.status).toBe(200);
+		expect(notModified.status).toBe(304);
+		expect(await notModified.text()).toBe("");
 	});
 });
 

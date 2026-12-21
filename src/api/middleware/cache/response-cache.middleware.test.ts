@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { brotliDecompressSync } from "node:zlib";
+
 import Elysia from "elysia";
+
 import { responseCacheMiddleware } from "./response-cache.middleware";
 
 const ETAG_PATTERN = /^"[0-9a-f]+"$/;
@@ -312,17 +314,43 @@ describe("responseCacheMiddleware oversized bodies", () => {
 		expect(runs).toBe(2);
 	});
 
-	test("runs the handler for HEAD instead of answering from the cache", async () => {
+	test("answers HEAD from the warm cache with the GET representation's headers", async () => {
+		const cachedBody = '{"data":"head","run":1}';
 		let runs = 0;
 		const app = new Elysia()
 			.use(responseCacheMiddleware)
-			.get("/head-check", () => ({ data: "head", run: ++runs }), { cache: { maxAge: 60 } });
+			.get("/head-cached", () => ({ data: "head", run: ++runs }), { cache: { maxAge: 60 } });
 
-		await app.handle(new Request("http://localhost/head-check"));
-		const head = await app.handle(new Request("http://localhost/head-check", { method: "HEAD" }));
+		const get = await app.handle(new Request("http://localhost/head-cached"));
+		const head = await app.handle(new Request("http://localhost/head-cached", { method: "HEAD" }));
 
 		expect(head.status).toBe(200);
-		expect(head.headers.get("ETag")).toBeNull();
-		expect(runs).toBe(2);
+		expect(head.headers.get("ETag")).toBe(get.headers.get("ETag"));
+		expect(head.headers.get("Cache-Control")).toBe("public, max-age=60");
+		expect(head.headers.get("Vary")).toBe("Accept-Encoding");
+		expect(head.headers.get("Content-Length")).toBe(String(Buffer.byteLength(cachedBody)));
+		expect(runs).toBe(1);
+	});
+
+	test("answers 304 to a HEAD carrying the cached validator", async () => {
+		const app = makeApp();
+		const first = await app.handle(new Request("http://localhost/cached"));
+		const etag = first.headers.get("ETag") as string;
+
+		const response = await app.handle(new Request("http://localhost/cached", { method: "HEAD", headers: { "if-none-match": etag } }));
+
+		expect(response.status).toBe(304);
+		expect(response.headers.get("ETag")).toBe(etag);
+	});
+
+	test("a HEAD miss carries the same validators a GET would", async () => {
+		const app = new Elysia().use(responseCacheMiddleware).get("/head-miss", () => ({ data: "miss" }), { cache: { maxAge: 60 } });
+
+		const head = await app.handle(new Request("http://localhost/head-miss", { method: "HEAD" }));
+
+		expect(head.status).toBe(200);
+		expect(head.headers.get("ETag")).toMatch(ETAG_PATTERN);
+		expect(head.headers.get("Cache-Control")).toBe("public, max-age=60");
+		expect(head.headers.get("Vary")).toBe("Accept-Encoding");
 	});
 });

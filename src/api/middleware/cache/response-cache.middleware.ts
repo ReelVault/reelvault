@@ -81,7 +81,7 @@ function cacheKeyFor(request: Request, resolvedProfileId?: string): string {
  * repeat hits skip both serialization and compression.
  */
 function responseFromBody(request: Request, entry: CachedResponseBody, cacheControl: string, vary: string): Response | Promise<Response> {
-	entry.prebuiltHeaders ??= new Map();
+	entry.prebuiltResponses ??= new Map();
 	return buildJsonResponse({
 		body: entry.body,
 		bodyByteLength: entry.bodyByteLength,
@@ -91,7 +91,7 @@ function responseFromBody(request: Request, entry: CachedResponseBody, cacheCont
 		acceptEncoding: request.headers.get("accept-encoding") ?? "",
 		ifNoneMatch: request.headers.get("if-none-match"),
 		encoded: entry.encoded,
-		prebuiltHeaders: entry.prebuiltHeaders,
+		prebuiltResponses: entry.prebuiltResponses,
 	});
 }
 
@@ -117,7 +117,9 @@ export const responseCacheMiddleware = new Elysia({ name: "ResponseCache" })
 			return {
 				beforeHandle(context): Response | Promise<Response> | undefined {
 					const { request, set } = context;
-					if (request.method !== "GET") return undefined;
+					// HEAD shares the GET representation: a warm entry answers it with
+					// the same status and headers, and Elysia drops the body on the wire.
+					if (request.method !== "GET" && request.method !== "HEAD") return undefined;
 
 					// A handler that builds its own Response must see the fields the
 					// cached representation varies on before it runs.
@@ -144,7 +146,7 @@ export const responseCacheMiddleware = new Elysia({ name: "ResponseCache" })
 					const { status, body: responseBody } = unwrapRouteResponse(context.responseValue, set);
 					if (status !== 200) return undefined;
 
-					if (request.method !== "GET") return undefined;
+					if (request.method !== "GET" && request.method !== "HEAD") return undefined;
 
 					const varyValue = mergeVary(set.headers.vary, vary);
 					set.headers["Cache-Control"] = cacheControl;
@@ -163,15 +165,14 @@ export const responseCacheMiddleware = new Elysia({ name: "ResponseCache" })
 					const etag = jsonEtag(body);
 					set.headers.ETag = etag;
 
-					// Byte length first: an oversized body is served but never stored,
-					// so encoding it only to discard the bytes would waste the copy.
-					// Buffer.byteLength is the exact UTF-8 length (multi-byte aware),
-					// unlike body.length.
-					const bodyByteLength = Buffer.byteLength(body, "utf8");
-					if (bodyByteLength > RESPONSE_BODY_CACHE_MAX_BYTES) {
+					// A UTF-8 string never encodes shorter than its UTF-16 code unit
+					// count, so one already over the cap in code units is certainly
+					// over it in bytes: skip the exact count and let buildJsonResponse
+					// measure only if it has to compress. Otherwise encode once and
+					// read the exact size off the bytes the cache keeps anyway.
+					if (body.length > RESPONSE_BODY_CACHE_MAX_BYTES) {
 						return buildJsonResponse({
 							body,
-							bodyByteLength,
 							etag,
 							cacheControl,
 							vary: varyValue,
@@ -181,6 +182,18 @@ export const responseCacheMiddleware = new Elysia({ name: "ResponseCache" })
 					}
 
 					const bytes = Buffer.from(body, "utf8");
+					if (bytes.byteLength > RESPONSE_BODY_CACHE_MAX_BYTES) {
+						return buildJsonResponse({
+							body: bytes,
+							bodyByteLength: bytes.byteLength,
+							etag,
+							cacheControl,
+							vary: varyValue,
+							acceptEncoding: request.headers.get("accept-encoding") ?? "",
+							ifNoneMatch: request.headers.get("if-none-match"),
+						});
+					}
+
 					const entry: CachedResponseBody = {
 						etag,
 						body: bytes,

@@ -153,4 +153,34 @@ describe("byteRangeResponse", () => {
 		const response = byteRangeResponse(blob, "bytes=0-0", baseHeaders);
 		expect(response?.headers.get("Content-Type")).toBe("video/mp4");
 	});
+
+	test("serves the range when the If-Range entity-tag matches the current ETag", async () => {
+		const response = byteRangeResponse(blob, "bytes=2-4", { ...baseHeaders, ETag: '"current"' }, '"current"');
+
+		expect(response?.status).toBe(206);
+		expect(await response?.text()).toBe("234");
+	});
+
+	test("ignores the range when the If-Range entity-tag is stale", () => {
+		// A client resuming against a replaced file: 206 of the new bytes would corrupt it.
+		const response = byteRangeResponse(blob, "bytes=0-9", { ...baseHeaders, ETag: '"new"' }, '"old"');
+
+		expect(response).toBeUndefined();
+	});
+
+	test("ignores the range when If-Range is a weak validator", () => {
+		expect(byteRangeResponse(blob, "bytes=0-9", { ...baseHeaders, ETag: '"current"' }, 'W/"current"')).toBeUndefined();
+		expect(byteRangeResponse(blob, "bytes=0-9", { ...baseHeaders, ETag: 'W/"current"' }, '"current"')).toBeUndefined();
+	});
+
+	test("ignores the range when If-Range is a date or the response exposes no ETag", () => {
+		expect(byteRangeResponse(blob, "bytes=0-9", { ...baseHeaders, ETag: '"current"' }, "Wed, 21 Oct 2015 07:28:00 GMT")).toBeUndefined();
+		expect(byteRangeResponse(blob, "bytes=0-9", baseHeaders, '"current"')).toBeUndefined();
+	});
+
+	test("still answers 416 for an unsatisfiable range when If-Range matches", () => {
+		const response = byteRangeResponse(blob, "bytes=99-", { ...baseHeaders, ETag: '"current"' }, '"current"');
+
+		expect(response?.status).toBe(416);
+	});
 });

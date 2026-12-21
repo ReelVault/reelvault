@@ -21,7 +21,7 @@ interface SerializedSpec {
 	byteLength: number;
 	etag: string;
 	encoded: Map<string, Uint8Array<ArrayBuffer>>;
-	prebuiltHeaders: Map<string, Headers>;
+	prebuiltResponses: Map<string, Response>;
 }
 
 const specPath = `${serverConfig.api.openapi.path}/json`;
@@ -109,7 +109,7 @@ export function createOpenApiSpecCache(generate: (app: AnyElysia) => unknown): O
 			byteLength: Buffer.byteLength(body),
 			etag: `"${createHash("sha256").update(body).digest("hex")}"`,
 			encoded: new Map(),
-			prebuiltHeaders: new Map(),
+			prebuiltResponses: new Map(),
 		};
 		return serializedSpec;
 	};
@@ -245,7 +245,7 @@ if (serverConfig.api.openapi.enabled) {
 			acceptEncoding: request.headers.get("accept-encoding") ?? "",
 			ifNoneMatch: request.headers.get("if-none-match"),
 			encoded: spec.encoded,
-			prebuiltHeaders: spec.prebuiltHeaders,
+			prebuiltResponses: spec.prebuiltResponses,
 		});
 
 	// A warm hit skips the OpenAPI handler, the JSON.stringify and the compression
