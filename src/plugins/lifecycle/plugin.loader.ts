@@ -440,6 +440,7 @@ export class PluginLoader {
 			providers: runtime.providerIds.length,
 			subtitleProviders: runtime.subtitleProviderIds.length,
 			jobs: runtime.jobNames.length,
+			reloadTotal: this.registry.getReloadTotal(),
 		});
 	}
 

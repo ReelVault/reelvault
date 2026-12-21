@@ -33653,7 +33653,9 @@
             "subtitleProviders",
             "jobs",
             "capabilities",
-            "updateAvailable"
+            "updateAvailable",
+            "reloadCount",
+            "restartRecommended"
           ],
           "properties": {
             "id": {
@@ -33738,6 +33740,13 @@
               "type": "boolean"
             },
             "updateAvailable": {
+              "type": "boolean"
+            },
+            "reloadCount": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "restartRecommended": {
               "type": "boolean"
             },
             "actions": {
@@ -34262,7 +34271,9 @@
           "subtitleProviders",
           "jobs",
           "capabilities",
-          "updateAvailable"
+          "updateAvailable",
+          "reloadCount",
+          "restartRecommended"
         ],
         "properties": {
           "id": {
@@ -34347,6 +34358,13 @@
             "type": "boolean"
           },
           "updateAvailable": {
+            "type": "boolean"
+          },
+          "reloadCount": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "restartRecommended": {
             "type": "boolean"
           },
           "actions": {
@@ -34869,7 +34887,9 @@
           "subtitleProviders",
           "jobs",
           "capabilities",
-          "updateAvailable"
+          "updateAvailable",
+          "reloadCount",
+          "restartRecommended"
         ],
         "properties": {
           "id": {
@@ -34954,6 +34974,13 @@
             "type": "boolean"
           },
           "updateAvailable": {
+            "type": "boolean"
+          },
+          "reloadCount": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "restartRecommended": {
             "type": "boolean"
           },
           "actions": {

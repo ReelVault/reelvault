@@ -238,6 +238,59 @@ describe("plugin registry: registered plugin state", () => {
 	});
 });
 
+describe("plugin registry: reload counter", () => {
+	const registry = new PluginRegistry();
+
+	afterEach(() => registry.clear());
+
+	/** One successful load cycle: register, then unload as a reload does. */
+	function load(id: string): void {
+		registry.register(createRuntime(id), []);
+		registry.unregister(id);
+	}
+
+	it("counts every successful load after the first as one reload, per plugin id", () => {
+		load("org.example.a");
+		load("org.example.a");
+		load("org.example.a");
+		load("org.example.b");
+
+		expect([registry.getReloadCount("org.example.a"), registry.getReloadCount("org.example.b")]).toEqual([2, 0]);
+		expect(registry.getReloadTotal()).toBe(2);
+	});
+
+	it("keeps a plugin's reloads across a failed reload, which adds none", () => {
+		load("org.example.a");
+		load("org.example.a");
+
+		registry.begin(createRuntime("org.example.a").manifest);
+		registry.fail("org.example.a", new Error("Module could not be imported"));
+
+		expect(registry.getReloadCount("org.example.a")).toBe(1);
+
+		load("org.example.a");
+		expect(registry.getReloadCount("org.example.a")).toBe(2);
+	});
+
+	it("counts nothing for a first load that fails", () => {
+		registry.begin(createRuntime("org.example.broken").manifest);
+		registry.fail("org.example.broken", new Error("Module could not be imported"));
+
+		expect([registry.getReloadCount("org.example.broken"), registry.getReloadTotal()]).toEqual([0, 0]);
+	});
+
+	it("resets the counts only on clear, not on unload", () => {
+		load("org.example.a");
+		load("org.example.a");
+
+		registry.unregister("org.example.a");
+		expect(registry.getReloadCount("org.example.a")).toBe(1);
+
+		registry.clear();
+		expect([registry.getReloadCount("org.example.a"), registry.getReloadTotal()]).toEqual([0, 0]);
+	});
+});
+
 describe("plugin registry ui manifests", () => {
 	const registry = new PluginRegistry();
 

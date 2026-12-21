@@ -832,7 +832,7 @@ test("a plugin answers exactly its core row without contributions, config or gra
 
 	expect(response.status).toBe(200);
 	expect(Object.keys(body).toSorted().join(",")).toBe(
-		"actions,capabilities,id,jobs,name,providers,state,subtitleProviders,updateAvailable,version",
+		"actions,capabilities,id,jobs,name,providers,reloadCount,restartRecommended,state,subtitleProviders,updateAvailable,version",
 	);
 	expect(body.id).toBe(PLUGIN_ID);
 	expect(body.name).toBe("By-id route fixture");

@@ -1,13 +1,28 @@
 import { afterEach, expect, test } from "bun:test";
+import type { PluginRuntime } from "@reelvault/sdk/plugin";
 import { pluginCatalogService } from "@/plugins/catalog/plugin-catalog.service";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
+import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { pluginAdminService } from "./plugin-admin.service";
 
 const stubs: Array<{ restore(): void }> = [];
 afterEach(() => {
 	for (const stub of stubs.splice(0)) stub.restore();
+	pluginRegistry.clear();
 });
+
+function runtime(id: string): PluginRuntime {
+	return {
+		manifest: { id, name: id, version: "1.0.0", entry: "./dist/index.js", capabilities: [] },
+		plugin: { setup: async () => undefined },
+		state: "discovered",
+		providerIds: [],
+		subtitleProviderIds: [],
+		analyzerIds: [],
+		jobNames: [],
+	};
+}
 
 const STATUS_A = {
 	id: "org.example.a",
@@ -81,6 +96,8 @@ test("list attaches package details and update flags to every status", async () 
 			cspDisabled: false,
 			pinned: false,
 			updateAvailable: true,
+			reloadCount: 0,
+			restartRecommended: false,
 		},
 		{
 			id: "org.example.b",
@@ -92,6 +109,8 @@ test("list attaches package details and update flags to every status", async () 
 			jobs: 0,
 			capabilities: ["storage"],
 			updateAvailable: false,
+			reloadCount: 0,
+			restartRecommended: false,
 		},
 	]);
 });
@@ -123,7 +142,22 @@ test("get returns the matching plugin with its details and update flag", async (
 		jobs: 0,
 		capabilities: ["storage"],
 		updateAvailable: true,
+		reloadCount: 0,
+		restartRecommended: false,
 	});
+});
+
+test("list reports a plugin's reloads and the server-owned restart hint at the threshold", async () => {
+	stubReads(new Set());
+	for (let cycle = 0; cycle < 11; cycle += 1) {
+		pluginRegistry.register(runtime(STATUS_A.id), []);
+		pluginRegistry.unregister(STATUS_A.id);
+	}
+
+	const list = await pluginAdminService.list();
+
+	expect(list.find((plugin) => plugin.id === STATUS_A.id)).toMatchObject({ reloadCount: 10, restartRecommended: true });
+	expect(list.find((plugin) => plugin.id === STATUS_B.id)).toMatchObject({ reloadCount: 0, restartRecommended: false });
 });
 
 test("get returns undefined for an unknown plugin id", async () => {

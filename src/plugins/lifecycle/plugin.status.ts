@@ -33,6 +33,20 @@ export function pluginErrorCode(error: unknown, failurePhase?: PluginLoadPhase):
 }
 
 /**
+ * Reloads after which the admin status recommends a restart. Bun's ESM cache never releases a
+ * plugin's module graph: a measured real-plugin reload retains 0.57-1.69 MiB heap and 3.3-5.9 MiB
+ * RSS, so ten reloads of one plugin already hold roughly 6-17 MiB heap / 33-59 MiB RSS and a full
+ * plugin set holds hundreds of MiB. Conservative on purpose: a few config saves stay quiet, and
+ * the hint arrives before the retained memory matters.
+ */
+export const PLUGIN_RESTART_RECOMMENDED_RELOADS = 10;
+
+/** Server-owned policy behind the admin restart hint; a client only displays the result. */
+export function isRestartRecommended(reloadCount: number): boolean {
+	return reloadCount >= PLUGIN_RESTART_RECOMMENDED_RELOADS;
+}
+
+/**
  * Single construction point for the admin-facing PluginStatus shape: entity
  * counts default to zero, and absent optional fields are omitted (never
  * emitted as `undefined`) so API responses stay stable.

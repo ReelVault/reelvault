@@ -2,6 +2,8 @@ import { isErrorCode, type Permission, type PluginAdminStatus } from "@reelvault
 import type { PluginStatus } from "@reelvault/sdk/plugin";
 import { pluginCatalogService } from "@/plugins/catalog/plugin-catalog.service";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
+import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
+import { isRestartRecommended } from "@/plugins/lifecycle/plugin.status";
 import { pluginActions } from "@/services/auth/permissions/admin-actions.service";
 
 /**
@@ -16,9 +18,12 @@ async function withAdminDetails(
 ): Promise<PluginAdminStatus> {
 	const details = await pluginManager.getPackageDetails(status.id);
 	const { configReadError, ...packageDetails } = details;
+	const reloadCount = pluginRegistry.getReloadCount(status.id);
 	const view: PluginAdminStatus = {
 		...status,
 		...packageDetails,
+		reloadCount,
+		restartRecommended: isRestartRecommended(reloadCount),
 		updateAvailable: updatable.has(status.id),
 		...(configReadError !== undefined && isErrorCode(configReadError) ? { configReadError } : {}),
 	};

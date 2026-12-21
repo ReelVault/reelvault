@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { DomainError } from "@/utils/errors/domain.errors";
-import { pluginErrorCode } from "./plugin.status";
+import { isRestartRecommended, pluginErrorCode } from "./plugin.status";
 
 describe("pluginErrorCode", () => {
 	it("keeps the code of a domain error", () => {
@@ -22,5 +22,11 @@ describe("pluginErrorCode", () => {
 
 	it("falls back to a generic load failure without a phase", () => {
 		expect(pluginErrorCode("plain text")).toBe("plugin.load_failed");
+	});
+});
+
+describe("isRestartRecommended", () => {
+	it("recommends a restart from the documented ten reloads on, not at nine", () => {
+		expect([9, 10, 11].map(isRestartRecommended)).toEqual([false, true, true]);
 	});
 });

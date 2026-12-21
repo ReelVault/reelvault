@@ -58,6 +58,12 @@ export class PluginRegistry {
 	private generation = 0;
 	/** Merged plugin CSP sources, keyed by the generation they were computed for. */
 	private cspCache: { generation: number; directives: Record<string, string[]> } | null = null;
+	/**
+	 * Reloads per plugin id since boot: successful load cycles after the first one. Bun's ESM
+	 * cache never releases an imported module graph, so every reload keeps one more of them
+	 * until the process restarts. Kept across unload, disable and failed retries on purpose.
+	 */
+	private readonly reloads = new Map<string, number>();
 
 	begin(manifest: PluginManifest): void {
 		// A failed record is status-only: a retry replaces it instead of colliding with it.
@@ -120,6 +126,7 @@ export class PluginRegistry {
 		this.providers.register(pluginId, providers);
 		this.mediaAnalysis.register(pluginId, analyzers);
 		this.subtitleProviders.register(pluginId, subtitleProviders);
+		this.recordLoadCycle(pluginId);
 	}
 
 	enable(pluginId: string): void {
@@ -251,6 +258,22 @@ export class PluginRegistry {
 		return this.generation;
 	}
 
+	/** Reloads of one plugin since boot: successful load cycles after the first one. */
+	getReloadCount(pluginId: string): number {
+		return this.reloads.get(pluginId) ?? 0;
+	}
+
+	/**
+	 * Reloads of every plugin since boot: a lower bound on the module graphs the ESM cache keeps,
+	 * since a failed import or setup retains one without being counted.
+	 */
+	getReloadTotal(): number {
+		let total = 0;
+		for (const reloads of this.reloads.values()) total += reloads;
+
+		return total;
+	}
+
 	/**
 	 * CSP sources declared by loaded plugins, merged per directive and sorted for
 	 * stable headers. Cached per generation — a manifest never changes while its
@@ -364,6 +387,7 @@ export class PluginRegistry {
 		this.providers.clear();
 		this.mediaAnalysis.clear();
 		this.uiManifests.clear();
+		this.reloads.clear();
 		this.cspCache = null;
 	}
 
@@ -419,6 +443,12 @@ export class PluginRegistry {
 		}
 
 		return result;
+	}
+
+	/** One successful activation: the first cycle is the baseline, every later one is a reload. */
+	private recordLoadCycle(pluginId: string): void {
+		const previous = this.reloads.get(pluginId);
+		this.reloads.set(pluginId, previous === undefined ? 0 : previous + 1);
 	}
 
 	private transition(pluginId: string, state: "enabled" | "disabled"): void {

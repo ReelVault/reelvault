@@ -358,6 +358,16 @@ describe("PluginManager unload and uninstall", () => {
 		expect(await manager.getStatus()).toEqual([expect.objectContaining({ id: "org.reelvault.sleeping", state: "disabled" })]);
 	});
 
+	test("a real reload counts once for the plugin", async () => {
+		const manager = new PluginManager();
+		await manager.installFromDirectory(await writePackage("org.reelvault.counted", "1.0.0"), { source: "test" });
+		expect(pluginRegistry.getReloadCount("org.reelvault.counted")).toBe(0);
+
+		await manager.reload("org.reelvault.counted");
+
+		expect(pluginRegistry.getReloadCount("org.reelvault.counted")).toBe(1);
+	});
+
 	test("uninstalling removes the package and its disabled state", async () => {
 		const manager = new PluginManager();
 		await manager.installFromDirectory(await writePackage("org.reelvault.gone", "1.0.0"), { source: "test" });
