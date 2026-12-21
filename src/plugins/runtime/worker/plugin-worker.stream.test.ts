@@ -89,6 +89,27 @@ describe("plugin worker stream channel", () => {
 		expect(second.value).toEqual(new Uint8Array([2]));
 	});
 
+	test("cancels the producer when the consumer stops early", async () => {
+		let finalized = false;
+		async function* source(): AsyncIterable<Uint8Array> {
+			try {
+				yield new Uint8Array([1]);
+				yield new Uint8Array([2]);
+			} finally {
+				finalized = true;
+			}
+		}
+		const { sender, receiver } = createChannelPair();
+		const iterator = receiver.receiveStream(sender.sendStream(source()))[Symbol.asyncIterator]();
+		await iterator.next();
+
+		// The consumer breaks out of the stream while the producer still has a chunk to yield.
+		await iterator.return?.();
+
+		await waitFor(() => finalized, 50);
+		expect(finalized).toBe(true);
+	});
+
 	test("tells the producer its stream is gone when the channel closes", async () => {
 		let finalized = false;
 		const stalled = Promise.withResolvers<never>();

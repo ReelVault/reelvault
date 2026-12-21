@@ -12,6 +12,7 @@ import {
 } from "./plugin-worker.constants";
 import {
 	pluginWorkerAbortedError,
+	pluginWorkerCallbackReleasedError,
 	pluginWorkerCrashedError,
 	pluginWorkerTimeoutError,
 	pluginWorkerUnavailableError,
@@ -24,6 +25,7 @@ import { PluginWorkerStreamChannel } from "./plugin-worker.stream";
 import type {
 	PluginWorkerCallbackMessage,
 	PluginWorkerEvent,
+	PluginWorkerHostCallbackInvokeMessage,
 	PluginWorkerHostDescription,
 	PluginWorkerHostEntry,
 	PluginWorkerInvokeMessage,
@@ -32,7 +34,13 @@ import type {
 	PluginWorkerMessage,
 	PluginWorkerResultMessage,
 } from "./plugin-worker.types";
-import { decodePluginWorkerValue, encodePluginWorkerValue, isPlainRecord, type PluginWorkerValueTransfer } from "./plugin-worker.utils";
+import {
+	decodePluginWorkerValue,
+	encodePluginWorkerValue,
+	isPlainRecord,
+	type PluginWorkerValueTransfer,
+	serializePluginWorkerResponse,
+} from "./plugin-worker.utils";
 
 /**
  * Main-thread half of the worker-per-plugin runtime.
@@ -155,6 +163,13 @@ export class PluginWorkerAdapter {
 	private readonly pending = new Map<number, PendingCall>();
 	private readonly abortedCallbacks = new Set<number>();
 	private readonly queuedInvokes: PluginWorkerInvokeMessage[] = [];
+	/** Functions the worker may call back by id (an operation's `next`, an analyzer context's logger methods). */
+	private readonly hostCallbacks = new Map<number, (...args: unknown[]) => unknown>();
+	/** Callback ids each pending main->worker call handed out, released when that call settles. */
+	private readonly ownedHostCallbacks = new Map<number, number[]>();
+	/** Collects the callback ids one argument list registers while it is being encoded. */
+	private encodingHostCallbacks: number[] | undefined;
+	private nextHostCallbackId = 1;
 	private host: PluginHost | undefined;
 	private phase: AdapterPhase = "idle";
 	private nextCallbackId = 1;
@@ -263,15 +278,70 @@ export class PluginWorkerAdapter {
 
 	/** Posts one callback and tracks its reply; the payload is encoded before the entry exists, so a throw leaves nothing pending. */
 	private startCallback(handlerId: number, args: unknown[], contextId: number | undefined): { id: number; outcome: Promise<unknown> } {
-		const payload = encodePluginWorkerValue(args, this.transferFor(contextId));
+		const { payload, owned } = this.encodeCallbackArguments(args, contextId);
 		const id = this.nextCallbackId;
 		this.nextCallbackId += 1;
-		const outcome = this.registerPending(id, `callback ${handlerId}`, "callback");
 		const message: PluginWorkerCallbackMessage = { type: "callback", id, handlerId, payload };
 		if (contextId !== undefined) message.contextId = contextId;
-		this.post(message);
+		try {
+			// Posting before the reply entry exists is safe: a message is delivered
+			// on a later turn, never during this synchronous block. A refused post
+			// must not leave a pending entry (and its orphaned rejection) behind.
+			this.post(message);
+		} catch (error) {
+			for (const callbackId of owned) this.hostCallbacks.delete(callbackId);
+			throw error;
+		}
+		if (owned.length > 0) this.ownedHostCallbacks.set(id, owned);
+		const outcome = this.registerPending(id, `callback ${handlerId}`, "callback");
 
 		return { id, outcome };
+	}
+
+	/**
+	 * Encodes one callback's arguments, registering the functions inside them
+	 * (an operation's `next`, a logger method) so the worker can call them by
+	 * id. A failed encode drops what it registered: no owner would release it.
+	 */
+	private encodeCallbackArguments(args: unknown[], contextId: number | undefined): { payload: unknown; owned: number[] } {
+		const owned: number[] = [];
+		this.encodingHostCallbacks = owned;
+		try {
+			return { payload: encodePluginWorkerValue(args, this.callbackArgumentTransfer(contextId)), owned };
+		} catch (error) {
+			for (const id of owned) this.hostCallbacks.delete(id);
+			throw error;
+		} finally {
+			this.encodingHostCallbacks = undefined;
+		}
+	}
+
+	private registerHostCallback(callback: (...args: unknown[]) => unknown): number {
+		const owned = this.encodingHostCallbacks;
+		// Only a main->worker callback argument owns the functions it hands over;
+		// a function returned from a host method would have no owner to release it.
+		if (!owned) throw new Error("This direction of the plugin worker bridge cannot carry a function");
+
+		const id = this.nextHostCallbackId;
+		this.nextHostCallbackId += 1;
+		this.hostCallbacks.set(id, callback);
+		owned.push(id);
+
+		return id;
+	}
+
+	/**
+	 * Drops the host callbacks one settled (or aborted) main->worker call handed
+	 * out. Callbacks of a retained-callback surface (a registered analyzer) are
+	 * deliberately never owned here: they stay callable until the worker is
+	 * terminated, which bounds them by the worker's lifetime, not by one call.
+	 */
+	private releaseHostCallbacks(id: number): void {
+		const owned = this.ownedHostCallbacks.get(id);
+		if (!owned) return;
+
+		this.ownedHostCallbacks.delete(id);
+		for (const callbackId of owned) this.hostCallbacks.delete(callbackId);
 	}
 
 	private assertPhase(expected: AdapterPhase): void {
@@ -286,6 +356,11 @@ export class PluginWorkerAdapter {
 		this.sendToWorker(message);
 	}
 
+	/**
+	 * The transfer for one direction of values: peer callbacks and streams
+	 * resolve, but this side hands out no callback of its own - only a callback
+	 * argument does (see {@link callbackArgumentTransfer}).
+	 */
 	private transferFor(contextId?: number): PluginWorkerValueTransfer {
 		return {
 			resolveCallback:
@@ -295,6 +370,11 @@ export class PluginWorkerAdapter {
 			registerStream: (stream) => this.streams.sendStream(stream),
 			resolveStream: (id) => this.streams.receiveStream(id),
 		};
+	}
+
+	/** The transfer for encoding one callback's arguments: the functions inside them are registered for the worker to call. */
+	private callbackArgumentTransfer(contextId?: number): PluginWorkerValueTransfer {
+		return { ...this.transferFor(contextId), registerCallback: (callback) => this.registerHostCallback(callback) };
 	}
 
 	/** Calls a plugin function from host code (e.g. a storage updater) and waits for its result. */
@@ -310,9 +390,9 @@ export class PluginWorkerAdapter {
 
 		const id = this.nextCallbackId;
 		this.nextCallbackId += 1;
-		const outcome = this.registerPending(id, `lifecycle ${phase}`, "lifecycle");
+		// Post before tracking (see startCallback): a refused post must not leave an orphaned entry.
 		this.post({ type: "lifecycle", id, phase });
-		await outcome;
+		await this.registerPending(id, `lifecycle ${phase}`, "lifecycle");
 	}
 
 	private registerPending(id: number, operation: string, kind: PendingCall["kind"]): Promise<unknown> {
@@ -371,6 +451,7 @@ export class PluginWorkerAdapter {
 
 		this.pending.delete(id);
 		clearTimeout(pending.timer);
+		this.releaseHostCallbacks(id);
 
 		return pending;
 	}
@@ -389,6 +470,7 @@ export class PluginWorkerAdapter {
 		for (const [id, pending] of this.pending) {
 			this.pending.delete(id);
 			clearTimeout(pending.timer);
+			this.releaseHostCallbacks(id);
 			pending.reject(error);
 		}
 	}
@@ -410,6 +492,8 @@ export class PluginWorkerAdapter {
 		this.streams.close(error);
 		this.queuedInvokes.length = 0;
 		this.abortedCallbacks.clear();
+		this.hostCallbacks.clear();
+		this.ownedHostCallbacks.clear();
 		this.host = undefined;
 		this.loadOutcome?.reject(error);
 		this.loadOutcome = undefined;
@@ -455,6 +539,10 @@ export class PluginWorkerAdapter {
 			}
 			case "invoke":
 				detachCatching(this.handleInvoke(message), (error) => this.host?.logger.error("Plugin worker host call failed", error));
+
+				return;
+			case "host-callback":
+				detachCatching(this.handleHostCallback(message), (error) => this.host?.logger.error("Plugin worker host callback failed", error));
 
 				return;
 			case "result":
@@ -520,25 +608,57 @@ export class PluginWorkerAdapter {
 
 	/** Runs one host call and answers the worker; the returned error lets the setup barrier fail the load. */
 	private async executeInvoke(message: PluginWorkerInvokeMessage): Promise<Error | undefined> {
-		const parentId = message.parentId;
-		if (parentId !== undefined && this.abortedCallbacks.has(parentId)) {
+		return await this.runWithReply(
+			{ id: message.id, operation: message.method, contextId: message.contextId, parentId: message.parentId },
+			async () => await this.runHostMethod(message),
+		);
+	}
+
+	/**
+	 * Runs a main-thread function the worker called by reference (an
+	 * operation's `next`, an analyzer context's logger method) and answers it
+	 * through the same result/error envelopes a host call uses.
+	 */
+	private async handleHostCallback(message: PluginWorkerHostCallbackInvokeMessage): Promise<void> {
+		await this.runWithReply(
+			{ id: message.id, operation: `host callback ${message.callbackId}`, contextId: message.contextId, parentId: message.parentId },
+			async () => {
+				const callback = this.hostCallbacks.get(message.callbackId);
+				if (!callback) throw pluginWorkerCallbackReleasedError(this.pluginId, message.callbackId);
+				const args = message.args.map((arg) => decodePluginWorkerValue(arg, this.transferFor(message.contextId)));
+
+				return await this.contexts.run(message.contextId, async () => await callback(...args));
+			},
+		);
+	}
+
+	/**
+	 * One bridged call with its deadline and reply. A call under an aborted
+	 * callback is refused before running; a timeout is reported as the bridge's
+	 * timeout error, and any other failure keeps the error the host threw.
+	 */
+	private async runWithReply(
+		call: { id: number; operation: string; contextId?: number | undefined; parentId?: number | undefined },
+		run: () => Promise<unknown>,
+	): Promise<Error | undefined> {
+		if (call.parentId !== undefined && this.abortedCallbacks.has(call.parentId)) {
 			const error = pluginWorkerAbortedError();
-			this.post({ type: "error", id: message.id, error: serializePluginWorkerError(error) });
+			this.post({ type: "error", id: call.id, error: serializePluginWorkerError(error) });
 
 			return error;
 		}
 
 		try {
-			const value = await withTimeout(this.runHostMethod(message), this.callTimeoutMs, `Plugin host call ${message.method}`);
-			this.replyResult(message.id, value);
+			const value = await withTimeout(run(), this.callTimeoutMs, `Plugin host call ${call.operation}`);
+			await this.replyHostResult(call.id, value);
 
 			return undefined;
 		} catch (error) {
 			let failure: unknown = error;
 			if (error instanceof PromiseTimeoutError) {
-				failure = pluginWorkerTimeoutError(this.pluginId, message.method, this.callTimeoutMs);
+				failure = pluginWorkerTimeoutError(this.pluginId, call.operation, this.callTimeoutMs);
 			}
-			this.post({ type: "error", id: message.id, error: serializePluginWorkerError(failure) });
+			this.post({ type: "error", id: call.id, error: serializePluginWorkerError(failure) });
 
 			return failure instanceof Error ? failure : new Error(String(failure));
 		}
@@ -554,9 +674,16 @@ export class PluginWorkerAdapter {
 		return await this.contexts.run(message.contextId, async () => await call(args));
 	}
 
-	private replyResult(id: number, value: unknown): void {
+	/**
+	 * Answers one bridged call with its value. A Response is not
+	 * structured-cloneable and is carried as its status, headers and body
+	 * bytes; the worker rebuilds an equivalent Response.
+	 */
+	private async replyHostResult(id: number, value: unknown): Promise<void> {
 		try {
-			this.post({ type: "result", id, value: encodePluginWorkerValue(value, this.transferFor()) });
+			let crossable = value;
+			if (value instanceof Response) crossable = await serializePluginWorkerResponse(value);
+			this.post({ type: "result", id, value: encodePluginWorkerValue(crossable, this.transferFor()) });
 		} catch (error) {
 			this.post({ type: "error", id, error: serializePluginWorkerError(error) });
 		}

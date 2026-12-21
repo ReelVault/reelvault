@@ -78,6 +78,10 @@ export class PluginWorkerStreamChannel {
 				this.finish(message.id);
 
 				return;
+			case "cancel":
+				this.cancel(message.id);
+
+				return;
 			case "error":
 				this.fail(message.id, rehydratePluginWorkerError(message.error));
 		}
@@ -95,7 +99,9 @@ export class PluginWorkerStreamChannel {
 		return {
 			next: async (): Promise<IteratorResult<Uint8Array>> => await this.nextChunk(id),
 			return: (): Promise<IteratorResult<Uint8Array>> => {
-				this.inbound.delete(id);
+				// An early stop must reach the producer: without the cancel it
+				// stays suspended at its yield and its `finally` never runs.
+				if (this.inbound.delete(id)) this.post({ type: "stream", id, action: "cancel" });
 
 				return Promise.resolve({ done: true, value: undefined });
 			},
@@ -139,6 +145,15 @@ export class PluginWorkerStreamChannel {
 		this.inbound.delete(id);
 		stream.done = true;
 		for (const waiter of stream.waiters.splice(0)) waiter.resolve({ done: true, value: undefined });
+	}
+
+	/** The consumer stopped early: close the producer so its `finally` runs. */
+	private cancel(id: number): void {
+		const stream = this.outbound.get(id);
+		if (!stream) return;
+
+		this.outbound.delete(id);
+		closeSource(stream.source);
 	}
 
 	private fail(id: number, error: Error): void {

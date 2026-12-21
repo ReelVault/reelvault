@@ -22,23 +22,50 @@ export const PLUGIN_WORKER_CALL_TIMEOUT_MS = 30_000;
  */
 export const PLUGIN_WORKER_HOST_MAX_DEPTH = 4;
 
+/** The hook registrations the bridge carries; every one is a void registration. */
+const PLUGIN_WORKER_HOOK_SURFACES = [
+	"hooks.beforeArtifactCreate",
+	"hooks.beforeMediaRecognition",
+	"hooks.beforeMetadataSave",
+	"hooks.beforeUserRegister",
+	"hooks.beforeUserLogin",
+	"hooks.beforeUserCreate",
+	"hooks.beforeUserDelete",
+	"hooks.beforeProfileCreate",
+	"hooks.beforeStreamInit",
+	"hooks.beforeSeek",
+	"hooks.beforeDownloadQueue",
+	"hooks.beforeNotificationCreate",
+	"hooks.beforeLibraryCreate",
+	"hooks.beforeSettingsUpdate",
+] as const;
+
+/** The operation registrations the bridge carries; every one is a void registration. */
+const PLUGIN_WORKER_OPERATION_SURFACES = ["operations.before", "operations.after", "operations.around"] as const;
+
 /**
- * Host surfaces the worker bridge carries today: plain-data reads and the
- * void event registration. Everything else is refused by the worker proxy -
- * a Promise where the SDK promises a plain value or a void registration would
- * be silently wrong - until its slice is bridged.
+ * Host surfaces the worker bridge carries today: the data reads/writes of
+ * slice 1 (media, metadata, artifacts, storage, markers, http, ffmpeg) and the
+ * extension points of slice 2 (events, hooks, operations). Everything else is
+ * refused by the worker proxy - a Promise where the SDK promises a plain value
+ * or a void registration would be silently wrong - until its slice is bridged.
  */
 export const PLUGIN_WORKER_SUPPORTED_HOST_SURFACES: ReadonlySet<string> = new Set([
 	"events.on",
+	...PLUGIN_WORKER_HOOK_SURFACES,
+	...PLUGIN_WORKER_OPERATION_SURFACES,
 	"media.get",
 	"media.getRevision",
 	"media.listEpisodeFilesBySeason",
 	"media.listAllMediaFiles",
+	"media.registerAnalyzer",
 	"metadata.get",
 	"metadata.list",
 	"metadata.findByExternalId",
 	"metadata.findManyByExternalIds",
 	"artifacts.list",
+	"artifacts.write",
+	"artifacts.deleteByKind",
 	"history.read",
 	"history.stats",
 	"storage.get",
@@ -49,6 +76,13 @@ export const PLUGIN_WORKER_SUPPORTED_HOST_SURFACES: ReadonlySet<string> = new Se
 	"storage.putBlob",
 	"storage.getBlob",
 	"storage.deleteBlob",
+	"markers.list",
+	"markers.set",
+	"markers.clear",
+	"http.fetch",
+	"ffmpeg.runAnalyse",
+	"ffmpeg.extractFrame",
+	"ffmpeg.extractSprite",
 ]);
 
 /**
@@ -59,10 +93,17 @@ export const PLUGIN_WORKER_SUPPORTED_HOST_SURFACES: ReadonlySet<string> = new Se
 export const PLUGIN_WORKER_SUPPORTED_CAPABILITIES: ReadonlySet<PluginCapabilityName> = new Set([
 	"eventHandler",
 	"mediaRead",
+	"mediaAnalyzer",
 	"metadataRead",
 	"artifactsRead",
+	"artifactsWrite",
 	"historyRead",
 	"storage",
+	"markers",
+	"httpFetch",
+	"ffmpegRun",
+	"searchHooks",
+	"discoveryHooks",
 ]);
 
 /**
@@ -71,7 +112,19 @@ export const PLUGIN_WORKER_SUPPORTED_CAPABILITIES: ReadonlySet<PluginCapabilityN
  * (the setup barrier), so a registration made in setup can never run before
  * setup returns and no handler is re-entered mid-setup.
  */
-export const PLUGIN_WORKER_SYNC_HOST_SURFACES: ReadonlySet<string> = new Set(["events.on"]);
+export const PLUGIN_WORKER_SYNC_HOST_SURFACES: ReadonlySet<string> = new Set([
+	"events.on",
+	...PLUGIN_WORKER_HOOK_SURFACES,
+	...PLUGIN_WORKER_OPERATION_SURFACES,
+]);
+
+/**
+ * Host methods that receive a function the host keeps after the call settles
+ * (a registered analyzer's `analyze`/`dispose`). Unlike a call-scoped updater,
+ * these callbacks must stay resolvable for as long as the registration lives,
+ * so they are never released with the call.
+ */
+export const PLUGIN_WORKER_RETAINED_CALLBACK_SURFACES: ReadonlySet<string> = new Set(["media.registerAnalyzer"]);
 
 /** The worker's name in thread listings and crash reports. */
 export const PLUGIN_WORKER_THREAD_PREFIX = "plugin:";

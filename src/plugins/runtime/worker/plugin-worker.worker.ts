@@ -8,7 +8,11 @@ import { detach } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isRecord } from "@/utils/types/type.utils";
 
-import { PLUGIN_WORKER_SUPPORTED_HOST_SURFACES, PLUGIN_WORKER_SYNC_HOST_SURFACES } from "./plugin-worker.constants";
+import {
+	PLUGIN_WORKER_RETAINED_CALLBACK_SURFACES,
+	PLUGIN_WORKER_SUPPORTED_HOST_SURFACES,
+	PLUGIN_WORKER_SYNC_HOST_SURFACES,
+} from "./plugin-worker.constants";
 import {
 	pluginWorkerAbortedError,
 	pluginWorkerUnavailableError,
@@ -23,6 +27,7 @@ import type {
 	PluginWorkerCommand,
 	PluginWorkerErrorMessage,
 	PluginWorkerEvent,
+	PluginWorkerHostCallbackInvokeMessage,
 	PluginWorkerHostDescription,
 	PluginWorkerHostEntry,
 	PluginWorkerInitMessage,
@@ -32,7 +37,12 @@ import type {
 	PluginWorkerSerializedError,
 	PluginWorkerSetupMessage,
 } from "./plugin-worker.types";
-import { decodePluginWorkerValue, encodePluginWorkerValue, type PluginWorkerValueTransfer } from "./plugin-worker.utils";
+import {
+	decodePluginWorkerValue,
+	encodePluginWorkerValue,
+	type PluginWorkerValueTransfer,
+	restorePluginWorkerResponse,
+} from "./plugin-worker.utils";
 
 /**
  * Worker entry of the worker-per-plugin runtime.
@@ -75,6 +85,10 @@ const transfer: PluginWorkerValueTransfer = {
 
 		return id;
 	},
+	resolveCallback:
+		(id) =>
+		(...args: unknown[]) =>
+			invokeHostCallback(id, args),
 	registerStream: (stream) => streams.sendStream(stream),
 	resolveStream: (id) => streams.receiveStream(id),
 };
@@ -197,7 +211,7 @@ function buildHostMethod(path: string, call: HostCaller): (...args: unknown[]) =
 	}
 
 	return (...args: unknown[]): unknown => {
-		const outcome = call(path, args);
+		const outcome = call(path, path === "http.fetch" ? bridgeableFetchArguments(args) : args);
 		if (!PLUGIN_WORKER_SYNC_HOST_SURFACES.has(path)) return outcome;
 
 		// A void registration cannot be awaited by plugin code. Its failure is
@@ -206,6 +220,25 @@ function buildHostMethod(path: string, call: HostCaller): (...args: unknown[]) =
 
 		return undefined;
 	};
+}
+
+/**
+ * fetch arguments that can cross the bridge: the input as a URL string, and
+ * an init whose members are cloneable. A Request object and an abort signal
+ * are thread-bound and cannot cross, so they are refused instead of silently
+ * losing their meaning; a Headers instance is normalized to its entries.
+ */
+function bridgeableFetchArguments(args: unknown[]): unknown[] {
+	const [input, init] = args;
+	let url: string | undefined;
+	if (typeof input === "string") url = input;
+	else if (input instanceof URL) url = input.href;
+	if (url === undefined) throw pluginWorkerUnsupportedError(pluginId, "http.fetch Request input");
+	if (init === undefined) return [url];
+	if (isRecord(init) && init.signal !== undefined) throw pluginWorkerUnsupportedError(pluginId, "http.fetch signal");
+	if (!isRecord(init) || !(init.headers instanceof Headers)) return [url, init];
+
+	return [url, { ...init, headers: [...init.headers] }];
 }
 
 /** Owns the failure of a fire-and-forget registration: logged, never rethrown. */
@@ -251,7 +284,8 @@ function buildHostValue(path: string, entry: PluginWorkerHostEntry, call: HostCa
 /** Encodes one call's arguments, remembering the callbacks that call owns (registrations keep theirs). */
 function encodeCallArguments(id: number, method: string, args: unknown[]): unknown[] {
 	const owned: number[] = [];
-	encodingCallCallbacks = PLUGIN_WORKER_SYNC_HOST_SURFACES.has(method) ? undefined : owned;
+	const keepsCallbacks = PLUGIN_WORKER_SYNC_HOST_SURFACES.has(method) || PLUGIN_WORKER_RETAINED_CALLBACK_SURFACES.has(method);
+	encodingCallCallbacks = keepsCallbacks ? undefined : owned;
 	try {
 		const encoded = args.map((arg) => encodePluginWorkerValue(arg, transfer));
 		if (owned.length > 0) callOwnedCallbacks.set(id, owned);
@@ -271,30 +305,65 @@ function releaseCallCallbacks(id: number): void {
 	for (const callbackId of owned) callbacks.delete(callbackId);
 }
 
-/** Sends one host call and waits for the main thread's reply. */
-function invokeHost(method: string, args: unknown[]): Promise<unknown> {
-	const scope = currentPluginWorkerCallbackScope();
-	if (scope?.controller.signal.aborted) return Promise.reject(pluginWorkerAbortedError());
-
-	const id = nextInvokeId;
-	nextInvokeId += 1;
-	const encodedArgs = encodeCallArguments(id, method, args);
-
+/** Posts one correlated message and tracks its reply, settling instead of hanging when the port refuses it. */
+function sendTracked(id: number, message: PluginWorkerEvent, parentId: number | undefined): Promise<unknown> {
 	return new Promise<unknown>((resolve, reject) => {
-		const message: PluginWorkerInvokeMessage = { type: "invoke", id, method, args: encodedArgs };
-		if (scope) {
-			message.parentId = scope.callbackId;
-			if (scope.contextId !== undefined) message.contextId = scope.contextId;
-		}
-		pendingInvokes.set(id, { resolve, reject, parentId: scope?.callbackId });
+		pendingInvokes.set(id, { resolve, reject, parentId });
 		try {
 			postToMain(message);
 		} catch (error) {
-			// The port refused the message (an uncloneable argument): settle instead of waiting forever.
+			// The port refused the message (an uncloneable argument): settle instead of
+			// waiting forever, and drop the callbacks the encode registered for it.
 			pendingInvokes.delete(id);
+			releaseCallCallbacks(id);
 			reject(error);
 		}
 	});
+}
+
+/** Copies the callback's correlation ids onto the message, posts it and tracks its reply. */
+function sendFromCallback<
+	TMessage extends PluginWorkerEvent & { id: number; parentId?: number | undefined; contextId?: number | undefined },
+>(message: TMessage, scope: PluginWorkerCallbackScope | undefined): Promise<unknown> {
+	if (scope) {
+		message.parentId = scope.callbackId;
+		if (scope.contextId !== undefined) message.contextId = scope.contextId;
+	}
+
+	return sendTracked(message.id, message, scope?.callbackId);
+}
+
+/** The running callback and a fresh correlation id; undefined when that callback was already aborted. */
+function beginInvoke(): { scope: PluginWorkerCallbackScope | undefined; id: number } | undefined {
+	const scope = currentPluginWorkerCallbackScope();
+	if (scope?.controller.signal.aborted) return undefined;
+
+	const id = nextInvokeId;
+	nextInvokeId += 1;
+
+	return { scope, id };
+}
+
+/** Sends one host call and waits for the main thread's reply. */
+function invokeHost(method: string, args: unknown[]): Promise<unknown> {
+	const started = beginInvoke();
+	if (!started) return Promise.reject(pluginWorkerAbortedError());
+
+	return sendFromCallback({ type: "invoke", id: started.id, method, args: encodeCallArguments(started.id, method, args) }, started.scope);
+}
+
+/**
+ * Calls a main-thread function the worker received by reference: the adapter
+ * registered it under `callbackId` when it encoded this callback's arguments.
+ */
+function invokeHostCallback(callbackId: number, args: unknown[]): Promise<unknown> {
+	const started = beginInvoke();
+	if (!started) return Promise.reject(pluginWorkerAbortedError());
+
+	return sendFromCallback(
+		{ type: "host-callback", id: started.id, callbackId, args: encodeCallArguments(started.id, `host-callback:${callbackId}`, args) },
+		started.scope,
+	);
 }
 
 async function runSetup(message: PluginWorkerSetupMessage): Promise<void> {
@@ -371,7 +440,7 @@ function settleInvoke(message: PluginWorkerResultMessage | PluginWorkerErrorMess
 	pendingInvokes.delete(message.id);
 	releaseCallCallbacks(message.id);
 	if (message.type === "result") {
-		pending.resolve(decodePluginWorkerValue(message.value, transfer));
+		pending.resolve(restorePluginWorkerResponse(decodePluginWorkerValue(message.value, transfer)));
 
 		return;
 	}

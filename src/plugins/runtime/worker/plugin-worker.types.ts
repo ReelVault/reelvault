@@ -50,6 +50,7 @@ export type PluginWorkerStreamMessage =
 	| { type: "stream"; id: number; action: "pull" }
 	| { type: "stream"; id: number; action: "chunk"; chunk: Uint8Array }
 	| { type: "stream"; id: number; action: "end" }
+	| { type: "stream"; id: number; action: "cancel" }
 	| { type: "stream"; id: number; action: "error"; error: PluginWorkerSerializedError };
 
 export interface PluginWorkerInitMessage {
@@ -118,6 +119,21 @@ export interface PluginWorkerInvokeMessage {
 	contextId?: number | undefined;
 }
 
+/**
+ * A function the main thread handed the worker as an argument (an operation's
+ * `next`, an analyzer context's logger method): the worker calls it back by
+ * reference, and the main thread answers with the same result/error envelopes.
+ */
+export interface PluginWorkerHostCallbackInvokeMessage {
+	type: "host-callback";
+	id: number;
+	callbackId: number;
+	args: unknown[];
+	/** The callback this call ran under, so an abort can stop its follow-ups. */
+	parentId?: number | undefined;
+	contextId?: number | undefined;
+}
+
 export interface PluginWorkerLoadedMessage {
 	type: "loaded";
 	/** The plugin's config field specs (plain data) so the main thread can rebuild its definition. */
@@ -160,6 +176,7 @@ export interface PluginWorkerLifecycleFailedMessage {
 
 export type PluginWorkerEvent =
 	| PluginWorkerInvokeMessage
+	| PluginWorkerHostCallbackInvokeMessage
 	| PluginWorkerLoadedMessage
 	| PluginWorkerLoadFailedMessage
 	| PluginWorkerSetupCompleteMessage

@@ -116,6 +116,14 @@ export function pluginWorkerCrashedError(pluginId: string, cause?: unknown): Dom
 	});
 }
 
+/** A host callback the worker called after the call that owned it settled, or one it never received. */
+export function pluginWorkerCallbackReleasedError(pluginId: string, callbackId: number): DomainError {
+	return new DomainError("internal", `Plugin worker host callback is no longer available: ${callbackId}`, {
+		code: "plugin.lifecycle_unavailable",
+		params: { pluginId, callbackId },
+	});
+}
+
 /** A host surface the worker bridge cannot carry yet; failing loudly beats a silent no-op. */
 export function pluginWorkerUnsupportedError(pluginId: string, surface: string): DomainError {
 	return new DomainError("validation", `Plugin worker cannot bridge '${surface}' yet: ${pluginId}`, {

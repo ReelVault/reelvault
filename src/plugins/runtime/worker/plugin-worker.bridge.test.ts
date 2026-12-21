@@ -2,13 +2,20 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 
 import type { Logger } from "@reelvault/sdk/common/logger";
-import { type PluginCapabilityName, PluginHookRejection, type PluginHost } from "@reelvault/sdk/plugin";
+import {
+	type MediaAnalyzer,
+	type PluginCapabilityName,
+	PluginHookRejection,
+	type PluginHost,
+	type PluginMediaFile,
+} from "@reelvault/sdk/plugin";
 
 import { createPluginHost } from "@/plugins/lifecycle/host/plugin-host.factory";
 import { runWithPluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context.store";
 import { PluginScope } from "@/plugins/lifecycle/host/plugin.scope";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
 
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { waitFor } from "../../../../tests/helpers/wait.helper";
@@ -69,6 +76,17 @@ async function startWorker(
 
 function messages(entries: RecordedLogEntry[]): string[] {
 	return entries.map((entry) => entry.message);
+}
+
+/** Writes one fixture package, loads it against an already-built host and returns the adapter. */
+async function startWorkerWithHost(source: string, host: PluginHost): Promise<PluginWorkerAdapter> {
+	const directory = await directories.createDirectory();
+	const pluginDirectory = await writePluginPackage(directory, { "index.mjs": source });
+	const adapter = trackAdapter(new PluginWorkerAdapter({ pluginId: PLUGIN_ID, entryPath: join(pluginDirectory, "index.mjs") }));
+	await adapter.load();
+	await adapter.setup(host);
+
+	return adapter;
 }
 
 describe("plugin worker bridge", () => {
@@ -300,9 +318,9 @@ describe("plugin worker bridge", () => {
 			`export default {
 				async setup(host) {
 					try {
-						host.hooks.beforeMetadataSave(() => undefined);
+						host.routes.register({});
 					} catch (error) {
-						host.logger.info("hook-refused", { code: error.code });
+						host.logger.info("route-refused", { code: error.code });
 					}
 				},
 			};
@@ -310,7 +328,7 @@ describe("plugin worker bridge", () => {
 			["eventHandler"],
 		);
 
-		expect(entries).toEqual([{ level: "info", message: "hook-refused", meta: { code: "plugin.isolation_unsupported" } }]);
+		expect(entries).toEqual([{ level: "info", message: "route-refused", meta: { code: "plugin.isolation_unsupported" } }]);
 	});
 
 	test("runs a callback argument through a host call", async () => {
@@ -441,5 +459,247 @@ describe("plugin worker bridge", () => {
 		await expect(adapter.setup(host)).rejects.toMatchObject({ code: "plugin.capability_undeclared" });
 		// In process, the throw aborts setup: the second registration never runs.
 		expect(registrations).toEqual(["plugin.enabled"]);
+	});
+
+	test("crosses a Response with its status, headers and body", async () => {
+		const requests: Array<{ input: unknown; init: unknown }> = [];
+		const { logger, entries } = createRecordingLogger();
+		const host = {
+			apiVersion: 1,
+			capabilities: ["httpFetch"],
+			config: {},
+			logger,
+			http: {
+				fetch: async (input: unknown, init: unknown) => {
+					requests.push({ input, init });
+
+					return String(input).endsWith("/empty")
+						? new Response(null, { status: 204 })
+						: new Response("payload", { status: 201, headers: { "x-parity": "yes", "content-type": "text/plain" } });
+				},
+			},
+		} as unknown as PluginHost;
+		await startWorkerWithHost(
+			`export default {
+				async setup(host) {
+					const response = await host.http.fetch(new URL("https://example.test/data"), { headers: new Headers({ accept: "application/json" }) });
+					host.logger.info("response", {
+						status: response.status,
+						ok: response.ok,
+						header: response.headers.get("x-parity"),
+						body: await response.text(),
+					});
+					const empty = await host.http.fetch("https://example.test/empty");
+					host.logger.info("empty", { status: empty.status, body: await empty.text() });
+				},
+			};`,
+			host,
+		);
+
+		// The URL crossed as a string and the Headers instance as its entries; the worker refused nothing.
+		expect(requests).toEqual([
+			{ input: "https://example.test/data", init: { headers: [["accept", "application/json"]] } },
+			{ input: "https://example.test/empty", init: undefined },
+		]);
+		expect(entries).toEqual([
+			{ level: "info", message: "response", meta: { status: 201, ok: true, header: "yes", body: "payload" } },
+			{ level: "info", message: "empty", meta: { status: 204, body: "" } },
+		]);
+	});
+
+	test("passes a main-thread function to a callback and runs it when the plugin calls it", async () => {
+		const steps: string[] = [];
+		let around: ((input: { value: number }, next: () => Promise<{ value: number }>) => Promise<{ value: number }>) | undefined;
+		const { logger, entries } = createRecordingLogger();
+		const host = {
+			apiVersion: 1,
+			capabilities: ["discoveryHooks"],
+			config: {},
+			logger,
+			operations: {
+				around: (_id: string, handler: typeof around) => {
+					around = handler;
+				},
+			},
+		} as unknown as PluginHost;
+		await startWorkerWithHost(
+			`export default {
+				async setup(host) {
+					host.operations.around("trending.rank", async (input, next) => {
+						host.logger.info("enter", { value: input.value });
+						const first = await next();
+						const second = await next();
+						host.logger.info("exit", { value: first.value, same: first.value === second.value });
+						return { value: first.value + 1 };
+					});
+				},
+			};`,
+			host,
+		);
+		if (!around) throw new Error("The fixture did not register its around handler");
+
+		let downstream: Promise<{ value: number }> | undefined;
+		const next = (): Promise<{ value: number }> =>
+			(downstream ??= (async () => {
+				steps.push("next");
+
+				return { value: 7 };
+			})());
+		const output = await around({ value: 1 }, next);
+
+		expect(steps).toEqual(["next"]);
+		expect(output).toEqual({ value: 8 });
+		expect(entries).toEqual([
+			{ level: "info", message: "enter", meta: { value: 1 } },
+			{ level: "info", message: "exit", meta: { value: 7, same: true } },
+		]);
+	});
+
+	test("rehydrates an error thrown inside a hook with the same code and params", async () => {
+		let seek: ((input: unknown) => Promise<unknown>) | undefined;
+		const { logger } = createRecordingLogger();
+		const host = {
+			apiVersion: 1,
+			capabilities: ["eventHandler"],
+			config: {},
+			logger,
+			hooks: {
+				beforeSeek: (handler: (input: unknown) => Promise<unknown>) => {
+					seek = handler;
+				},
+			},
+		} as unknown as PluginHost;
+		await startWorkerWithHost(
+			`import { DomainError } from "${DOMAIN_ERRORS_MODULE}";
+			export default {
+				async setup(host) {
+					host.hooks.beforeSeek(() => {
+						throw new DomainError("validation", "bad seek", {
+							code: "plugin.hook_candidate_invalid",
+							params: { hook: "beforeSeek", field: "position" },
+						});
+					});
+				},
+			};`,
+			host,
+		);
+		if (!seek) throw new Error("The fixture did not register its hook");
+
+		const failure: unknown = await seek({ candidate: { sessionId: "s-1", position: 1 } }).catch((error: unknown) => error);
+
+		expect(failure).toBeInstanceOf(DomainError);
+		expect(failure).toMatchObject({
+			category: "validation",
+			code: "plugin.hook_candidate_invalid",
+			params: { hook: "beforeSeek", field: "position" },
+		});
+	});
+
+	test("keeps a registered analyzer callable after its registration call settles", async () => {
+		let analyzer: MediaAnalyzer | undefined;
+		const { logger, entries } = createRecordingLogger();
+		const host = {
+			apiVersion: 1,
+			capabilities: ["mediaAnalyzer"],
+			config: {},
+			logger,
+			media: {
+				registerAnalyzer: (value: MediaAnalyzer) => {
+					analyzer = value;
+				},
+			},
+		} as unknown as PluginHost;
+		await startWorkerWithHost(
+			`export default {
+				async setup(host) {
+					class Analyzer {
+						constructor() {
+							this.id = "retained-analyzer";
+							this.name = "Retained";
+							this.version = "1.0.0";
+						}
+						analyze({ logger }) {
+							logger.info("analyzed");
+							return { source: "retained" };
+						}
+					}
+					await host.media.registerAnalyzer(new Analyzer());
+				},
+			};`,
+			host,
+		);
+		if (!analyzer) throw new Error("The fixture did not register its analyzer");
+
+		const media = { fileName: "episode.mkv" } as unknown as PluginMediaFile;
+		await expect(analyzer.analyze({ media, logger })).resolves.toEqual({ source: "retained" });
+		// The second call proves the callbacks outlived the registration call that handed them over.
+		await expect(analyzer.analyze({ media, logger })).resolves.toEqual({ source: "retained" });
+		// The host's real logger is a class instance whose methods live on the prototype:
+		// structured clone alone would drop them and the analyzer would fail on logger.info.
+		await expect(analyzer.analyze({ media, logger: createLogger("WorkerBridgeAnalyzer") })).resolves.toEqual({ source: "retained" });
+		expect(entries).toEqual([
+			{ level: "info", message: "analyzed" },
+			{ level: "info", message: "analyzed" },
+		]);
+	});
+
+	test("releases a host callback once the callback that owned it settles", async () => {
+		let around: ((input: unknown, next: () => Promise<unknown>) => Promise<unknown>) | undefined;
+		const { logger, entries } = createRecordingLogger();
+		const host = {
+			apiVersion: 1,
+			capabilities: ["eventHandler", "discoveryHooks"],
+			config: {},
+			logger,
+			events: { on: () => undefined },
+			operations: {
+				around: (_id: string, handler: typeof around) => {
+					around = handler;
+				},
+			},
+		} as unknown as PluginHost;
+		const adapter = await startWorkerWithHost(
+			`export default {
+				async setup(host) {
+					host.events.on("plugin.enabled", async () => {
+						try {
+							await globalThis.heldNext();
+						} catch (error) {
+							host.logger.info("late-next", { code: error.code });
+						}
+					});
+					host.operations.around("trending.rank", async (_input, next) => {
+						globalThis.heldNext = next;
+						await next();
+					});
+				},
+			};`,
+			host,
+		);
+		if (!around) throw new Error("The fixture did not register its around handler");
+
+		await around({}, async () => ({}));
+		// The around callback is over: the `next` it handed out must not be callable any more.
+		await adapter.invokeCallback(1, []);
+
+		expect(entries).toEqual([{ level: "info", message: "late-next", meta: { code: "plugin.lifecycle_unavailable" } }]);
+	});
+
+	test("refuses an abort signal on http.fetch instead of dropping it", async () => {
+		const { entries } = await startWorker(
+			`export default {
+				async setup(host) {
+					try {
+						await host.http.fetch("https://example.test/", { signal: new AbortController().signal });
+					} catch (error) {
+						host.logger.info("signal-refused", { code: error.code });
+					}
+				},
+			};
+			`,
+			["httpFetch"],
+		);
+
+		expect(entries).toEqual([{ level: "info", message: "signal-refused", meta: { code: "plugin.isolation_unsupported" } }]);
 	});
 });
