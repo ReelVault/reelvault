@@ -138,38 +138,45 @@ export async function startRollback(
 ): Promise<{ started: boolean; target: UpdateComponent; version: string }> {
 	assertRollbackPreconditions(state, target);
 	assertNoInstallStarting(state);
-	assertNoActiveStreams(state, target, options.force === true);
-	// The rollback displaces trees into the discard area the boot cleanup may still be deleting.
-	await settleStaleCleanup(state);
-	const previous = readPreviousMetadata(state.root, target);
-	const restoredVersion = previous.version;
-	const fromVersion = installedVersion(state, target);
+	// Claim the start across the cleanup await, exactly as an install does: a start that
+	// arrives in that window must be refused, never run beside this rollback.
+	state.installStarting = true;
+	try {
+		assertNoActiveStreams(state, target, options.force === true);
+		// The rollback displaces trees into the discard area the boot cleanup may still be deleting.
+		await settleStaleCleanup(state);
+		const previous = readPreviousMetadata(state.root, target);
+		const restoredVersion = previous.version;
+		const fromVersion = installedVersion(state, target);
 
-	beginJob(
-		state,
-		{
-			target,
-			state: "swapping",
-			progressPercent: 90,
-			message: null,
-			targetVersion: restoredVersion,
-			operationId: options.operationId ?? crypto.randomUUID(),
-			action: "update-rollback",
-		},
-		"rollback.preparing",
-	);
-	if (state.job) publishJobProgress(state.job, "rollback.swapping");
+		beginJob(
+			state,
+			{
+				target,
+				state: "swapping",
+				progressPercent: 90,
+				message: null,
+				targetVersion: restoredVersion,
+				operationId: options.operationId ?? crypto.randomUUID(),
+				action: "update-rollback",
+			},
+			"rollback.preparing",
+		);
+		if (state.job) publishJobProgress(state.job, "rollback.swapping");
 
-	const failure = runRollback(state, target);
-	// The swap already happened; a history write that fails is logged, never left as an unhandled rejection.
-	detachCatching(
-		recordRollback(state, { target, fromVersion, restoredVersion, actorUserId, backupFileName: previous.backupFileName }, failure),
-		(error) => state.logger.error("Failed to record the update rollback", error, { target }),
-	);
-	// A failed swap is reported to the caller as the failure, not as a started rollback.
-	if (failure) throw new DomainError("internal", `Rolling back the ${target} update failed`, { code: failure });
+		const failure = runRollback(state, target);
+		// The swap already happened; a history write that fails is logged, never left as an unhandled rejection.
+		detachCatching(
+			recordRollback(state, { target, fromVersion, restoredVersion, actorUserId, backupFileName: previous.backupFileName }, failure),
+			(error) => state.logger.error("Failed to record the update rollback", error, { target }),
+		);
+		// A failed swap is reported to the caller as the failure, not as a started rollback.
+		if (failure) throw new DomainError("internal", `Rolling back the ${target} update failed`, { code: failure });
 
-	return { started: true, target, version: restoredVersion };
+		return { started: true, target, version: restoredVersion };
+	} finally {
+		state.installStarting = false;
+	}
 }
 
 /**
