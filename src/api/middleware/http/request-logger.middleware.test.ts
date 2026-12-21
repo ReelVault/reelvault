@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import type { LogMeta } from "@reelvault/sdk/common";
 import { Elysia, status } from "elysia";
 
+import { getStampedClientIp } from "@/utils/http/client-ip.utils";
 import { currentLogContext, runWithLogContext } from "@/utils/logging/log-context.utils";
 import { currentLogLevel, setLogLevel } from "@/utils/logging/logger.utils";
 
@@ -171,5 +172,47 @@ describe("access log record", () => {
 		expect(logged[0]?.meta).toMatchObject({ requestId: "req-fast-1", path: "/v1/missing", method: "GET", status: 404, code: "not_found" });
 		// The fast path replaced the pino record, it did not add to it.
 		expect(written).toEqual([]);
+	});
+});
+
+describe("quiet access paths", () => {
+	// Snapshotted before the module is replaced: a mock that calls back into itself would recurse forever.
+	const realGetStampedClientIp = getStampedClientIp;
+	const initialLevel = currentLogLevel();
+	let clientIpReads = 0;
+
+	beforeAll(() => {
+		mockModuleWithRealExports("@/utils/http/client-ip.utils", {
+			getStampedClientIp: (...args: Parameters<typeof realGetStampedClientIp>) => {
+				clientIpReads += 1;
+
+				return realGetStampedClientIp(...args);
+			},
+		});
+	});
+	afterAll(() => {
+		setLogLevel(initialLevel);
+		restoreModuleMocks();
+	});
+
+	test("checks a successful health path before building its access record", async () => {
+		setLogLevel("info");
+		clientIpReads = 0;
+		const app = new Elysia().use(requestLoggerMiddleware).get("/v1/health", () => "ok");
+
+		await app.handle(new Request("http://localhost/v1/health"));
+
+		// The client IP is one field of the record: reading it means the record was built for a path that would discard it.
+		expect(clientIpReads).toBe(0);
+	});
+
+	test("builds the access record of a logged request", async () => {
+		setLogLevel("info");
+		clientIpReads = 0;
+		const app = new Elysia().use(requestLoggerMiddleware).get("/v1/items", () => "ok");
+
+		await app.handle(new Request("http://localhost/v1/items"));
+
+		expect(clientIpReads).toBe(1);
 	});
 });

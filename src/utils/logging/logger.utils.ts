@@ -119,6 +119,22 @@ function getRootPino(): PinoLogger {
 	return cachedRootPino;
 }
 
+type LogLevelListener = (level: LevelWithSilentOrString) => void;
+
+const logLevelListeners = new Set<LogLevelListener>();
+
+/**
+ * Registers a listener for runtime log level changes (a worker mirroring the
+ * level so it drops disabled lines before sending them). Returns the unsubscribe.
+ */
+export function onLogLevelChange(listener: LogLevelListener): () => void {
+	logLevelListeners.add(listener);
+
+	return () => {
+		logLevelListeners.delete(listener);
+	};
+}
+
 /**
  * Applies a runtime log level (settings side effect). The level gates every
  * stream; the separate debug log file still only exists when the boot level
@@ -127,6 +143,7 @@ function getRootPino(): PinoLogger {
 export function setLogLevel(level: LevelWithSilentOrString): void {
 	rootLoggerOptions.level = level;
 	if (cachedRootPino) cachedRootPino.level = level;
+	for (const listener of logLevelListeners) listener(level);
 }
 
 /**
@@ -241,7 +258,8 @@ class AppLogger implements Logger {
 		const logger = this.resolve();
 
 		const contextMeta = currentLogContextMeta();
-		// The context object is freshly built per record, so with no meta it is used as-is instead of copied.
+		// The context record is cached per request and read-only here: with no meta it is
+		// passed as-is instead of copied (pino serializes it synchronously and never keeps it).
 		let mergedMeta = contextMeta ?? meta;
 		if (contextMeta && meta) mergedMeta = { ...contextMeta, ...meta };
 		const safeMeta = mergedMeta ? sanitizeLogValue(mergedMeta) : undefined;
@@ -276,8 +294,9 @@ class AppLogger implements Logger {
 			}
 		}
 
-		// The context object is freshly built per record, so it is the payload itself, not a copy.
-		const payload: Record<string, unknown> = currentLogContextMeta() ?? {};
+		// The context record is cached and shared by every line of the request, so the
+		// error fields below go on a copy instead of leaking into later lines.
+		const payload: Record<string, unknown> = { ...currentLogContextMeta() };
 		if (metaObj) Object.assign(payload, sanitizeLogValue(metaObj));
 
 		if (errObj instanceof Error) {

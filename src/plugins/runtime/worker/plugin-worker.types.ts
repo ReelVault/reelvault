@@ -97,6 +97,16 @@ export interface PluginWorkerLifecycleMessage {
 	phase: PluginWorkerLifecyclePhase;
 }
 
+/**
+ * The levels the host logger accepts. Sent when the host is handed over and
+ * again on every runtime level change, so a disabled line never crosses the
+ * bridge (the worker's logger checks before it posts).
+ */
+export interface PluginWorkerLogLevelMessage {
+	type: "log-level";
+	levels: LogLevel[];
+}
+
 export type PluginWorkerCommand =
 	| PluginWorkerInitMessage
 	| PluginWorkerSetupMessage
@@ -105,6 +115,7 @@ export type PluginWorkerCommand =
 	| PluginWorkerErrorMessage
 	| PluginWorkerAbortMessage
 	| PluginWorkerLifecycleMessage
+	| PluginWorkerLogLevelMessage
 	| PluginWorkerStreamMessage;
 
 /** One host call the plugin made: `method` is the dotted host path, `id` the worker's correlation id. */
@@ -154,13 +165,22 @@ export interface PluginWorkerSetupFailedMessage {
 	error: PluginWorkerSerializedError;
 }
 
-/** Fire-and-forget log line; it never blocks plugin code and is never awaited. */
-export interface PluginWorkerLogMessage {
-	type: "log";
+/** One log line the worker forwards to the host logger. */
+export interface PluginWorkerLogEntry {
 	level: LogLevel;
 	message: string;
 	meta?: LogMeta | undefined;
 	error?: PluginWorkerSerializedError | undefined;
+}
+
+/**
+ * Fire-and-forget batch of log lines; it never blocks plugin code and is never
+ * awaited. Batched because one crossed message (with its structured clone) is
+ * the cost, not the line.
+ */
+export interface PluginWorkerLogMessage {
+	type: "log";
+	entries: PluginWorkerLogEntry[];
 }
 
 export interface PluginWorkerLifecycleCompleteMessage {

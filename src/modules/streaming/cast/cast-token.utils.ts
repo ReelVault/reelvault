@@ -102,5 +102,8 @@ export function verifyCastLink(link: string, now: number): CastLinkVerdict {
 
 /** A request path with the link replaced by a placeholder, so logs and error bodies never carry a bearer credential. */
 export function redactCastLinkPath(path: string): string {
+	// The pattern can only match a cast route; every other request path skips the regex.
+	if (!path.includes("/cast/")) return path;
+
 	return path.replace(LINK_PATH_PATTERN, "$1:link");
 }

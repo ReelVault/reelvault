@@ -1,3 +1,4 @@
+import type { LogLevel } from "@reelvault/sdk/common/logger";
 import type { PluginCapabilityName } from "@reelvault/sdk/plugin";
 
 /**
@@ -128,6 +129,15 @@ export const PLUGIN_WORKER_RETAINED_CALLBACK_SURFACES: ReadonlySet<string> = new
 
 /** The worker's name in thread listings and crash reports. */
 export const PLUGIN_WORKER_THREAD_PREFIX = "plugin:";
+
+/** Every level a logger can emit, least to most severe; the handshake filters it by the host logger's gate. */
+export const PLUGIN_WORKER_LOG_LEVELS: readonly LogLevel[] = ["trace", "debug", "info", "warn", "error", "fatal"];
+
+/**
+ * Log lines per crossed message. One postMessage (structured clone included)
+ * costs far more than one line, so lines are collected and sent in batches.
+ */
+export const PLUGIN_WORKER_LOG_BATCH_SIZE = 100;
 
 /**
  * Aborted callback ids kept to refuse host calls that were already in flight

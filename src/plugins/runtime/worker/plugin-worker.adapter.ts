@@ -1,11 +1,14 @@
+import type { LogLevel } from "@reelvault/sdk/common/logger";
 import { type ConfigDefinition, defineConfig, type PluginConfigShape, type PluginHost, type ReelVaultPlugin } from "@reelvault/sdk/plugin";
 
 import { detach, detachCatching, PromiseTimeoutError, withTimeout } from "@/utils/async/promise.utils";
+import { onLogLevelChange } from "@/utils/logging/logger.utils";
 
 import {
 	PLUGIN_WORKER_ABORTED_CALLBACK_RETENTION,
 	PLUGIN_WORKER_CALL_TIMEOUT_MS,
 	PLUGIN_WORKER_HOST_MAX_DEPTH,
+	PLUGIN_WORKER_LOG_LEVELS,
 	PLUGIN_WORKER_MAX_CONSECUTIVE_TIMEOUTS,
 	PLUGIN_WORKER_SYNC_HOST_SURFACES,
 	PLUGIN_WORKER_THREAD_PREFIX,
@@ -30,7 +33,7 @@ import type {
 	PluginWorkerHostEntry,
 	PluginWorkerInvokeMessage,
 	PluginWorkerLifecyclePhase,
-	PluginWorkerLogMessage,
+	PluginWorkerLogEntry,
 	PluginWorkerMessage,
 	PluginWorkerResultMessage,
 } from "./plugin-worker.types";
@@ -117,6 +120,22 @@ function isObjectLike(value: unknown): value is object {
 	return (typeof value === "object" && value !== null) || typeof value === "function";
 }
 
+/**
+ * The host logger's own level check, when it exposes one (the server logger
+ * and pino do); a custom logger gets every line, because nothing here can
+ * decide what it would drop.
+ */
+function loggerLevelGate(logger: object): ((level: LogLevel) => boolean) | undefined {
+	const probe: unknown = Reflect.get(logger, "isLevelEnabled");
+	if (typeof probe !== "function") return undefined;
+
+	return (level) => {
+		const enabled: unknown = Reflect.apply(probe, logger, [level]);
+
+		return Boolean(enabled);
+	};
+}
+
 /** The real host method behind a dotted path, bound to the object that owns it. */
 function resolveHostMethod(host: PluginHost, path: string, pluginId: string): { receiver: object; call: (args: unknown[]) => unknown } {
 	const segments = path.split(".");
@@ -175,6 +194,8 @@ export class PluginWorkerAdapter {
 	private nextCallbackId = 1;
 	private loadOutcome: Deferred | undefined;
 	private setupOutcome: Deferred | undefined;
+	/** Detaches the adapter from runtime log level changes once the worker mirrors the host level. */
+	private logLevelUnsubscribe: (() => void) | undefined;
 	/** The plugin's config field specs, sent back at load; rebuilt into a definition for the admin and save paths. */
 	private configFields: unknown;
 
@@ -211,10 +232,27 @@ export class PluginWorkerAdapter {
 		this.assertPhase("loading");
 		this.host = host;
 		this.phase = "setup";
+		this.syncLogLevels();
 		const outcome = deferred();
 		this.setupOutcome = outcome;
 		this.post({ type: "setup", host: describePluginWorkerHost(host) });
 		await outcome.promise;
+	}
+
+	/**
+	 * Mirrors the host logger's accepted levels in the worker, so a disabled
+	 * line costs nothing on the bridge. Runs when the host is handed over and on
+	 * every runtime level change; a logger without a level check keeps every line.
+	 * The worker applies a loosened level when it processes this message, so a
+	 * line written in the window before that is dropped (tightening loses nothing).
+	 */
+	private syncLogLevels(): void {
+		const logger = this.host?.logger;
+		if (!logger) return;
+		const gate = loggerLevelGate(logger);
+		if (!gate) return;
+		this.logLevelUnsubscribe ??= onLogLevelChange(() => this.syncLogLevels());
+		this.post({ type: "log-level", levels: PLUGIN_WORKER_LOG_LEVELS.filter((level) => gate(level)) });
 	}
 
 	async enable(): Promise<void> {
@@ -495,6 +533,8 @@ export class PluginWorkerAdapter {
 		this.hostCallbacks.clear();
 		this.ownedHostCallbacks.clear();
 		this.host = undefined;
+		this.logLevelUnsubscribe?.();
+		this.logLevelUnsubscribe = undefined;
 		this.loadOutcome?.reject(error);
 		this.loadOutcome = undefined;
 		this.setupOutcome?.reject(error);
@@ -554,7 +594,7 @@ export class PluginWorkerAdapter {
 
 				return;
 			case "log":
-				this.writeLog(message);
+				for (const entry of message.entries) this.writeLog(entry);
 
 				return;
 			case "lifecycle-complete":
@@ -697,34 +737,34 @@ export class PluginWorkerAdapter {
 		}
 	}
 
-	private writeLog(message: PluginWorkerLogMessage): void {
+	private writeLog(entry: PluginWorkerLogEntry): void {
 		const logger = this.host?.logger;
 		if (!logger) return;
 
-		const error = message.error === undefined ? undefined : rehydratePluginWorkerError(message.error);
-		switch (message.level) {
+		const error = entry.error === undefined ? undefined : rehydratePluginWorkerError(entry.error);
+		switch (entry.level) {
 			case "trace":
-				logger.trace(message.message, message.meta);
+				logger.trace(entry.message, entry.meta);
 
 				return;
 			case "debug":
-				logger.debug(message.message, message.meta);
+				logger.debug(entry.message, entry.meta);
 
 				return;
 			case "info":
-				logger.info(message.message, message.meta);
+				logger.info(entry.message, entry.meta);
 
 				return;
 			case "warn":
-				logger.warn(message.message, message.meta);
+				logger.warn(entry.message, entry.meta);
 
 				return;
 			case "error":
-				logger.error(message.message, error, message.meta);
+				logger.error(entry.message, error, entry.meta);
 
 				return;
 			case "fatal":
-				logger.fatal(message.message, error, message.meta);
+				logger.fatal(entry.message, error, entry.meta);
 		}
 	}
 }

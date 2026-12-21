@@ -462,6 +462,35 @@ test("a service log inside a request context carries requestId, userId and profi
 	expect(record("context error probe")).toMatchObject({ requestId: "req-context-1", userId: "user-1", profileId: "profile-1" });
 });
 
+test("an error line does not leak its fields into later lines of the same request", () => {
+	const previousLevel = currentLogLevel();
+	setLogLevel("info");
+	const chunks: string[] = [];
+	const stdout = spyOn(process.stdout, "write").mockImplementation((chunk: string | Uint8Array) => {
+		chunks.push(chunk.toString());
+
+		return true;
+	});
+	try {
+		runWithLogContext({ requestId: "req-leak-1" }, () => {
+			updateLogContextIdentity({ userId: "user-1" });
+			const probe = createLogger("Probe");
+			probe.error("failed", new Error("boom"), { detail: "error-only" });
+			probe.info("after");
+		});
+	} finally {
+		stdout.mockRestore();
+		setLogLevel(previousLevel);
+	}
+
+	const lines = chunks.join("").split("\n");
+	const after = JSON.parse(lines.find((line) => line.includes('"msg":"after"')) ?? "{}");
+	expect(after).toMatchObject({ requestId: "req-leak-1", userId: "user-1", msg: "after" });
+	// The error record's fields were written on a copy: they are gone from the next line.
+	expect(after.err).toBeUndefined();
+	expect(after.detail).toBeUndefined();
+});
+
 test("sanitizeLogValue marks cycles when redacting", () => {
 	const node: Record<string, unknown> = { name: "root", detail: "Bearer cyc" };
 	node.self = node;

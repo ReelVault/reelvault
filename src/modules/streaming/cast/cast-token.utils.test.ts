@@ -61,6 +61,15 @@ test("a path without a cast link is returned unchanged", () => {
 	expect(redactCastLinkPath("/v1/playback-sessions/session-1/playlist")).toBe("/v1/playback-sessions/session-1/playlist");
 });
 
+test("a cast link is redacted on a path that does not start with the versioned prefix", () => {
+	expect(redactCastLinkPath("/playback-sessions/session-1/cast/abc.def")).toBe("/playback-sessions/session-1/cast/:link");
+});
+
+test("a cast-shaped path with no link segment is returned unchanged", () => {
+	expect(redactCastLinkPath("/v1/playback-sessions/session-1/cast/")).toBe("/v1/playback-sessions/session-1/cast/");
+	expect(redactCastLinkPath("/v1/cast-list/item")).toBe("/v1/cast-list/item");
+});
+
 // The expected links are the tokens signed for these secrets before the derived key was memoised:
 // a secret change must recompute the key, so the token after the change matches a fresh process.
 test("a secret change between mints signs with the new secret instead of the previous key", () => {

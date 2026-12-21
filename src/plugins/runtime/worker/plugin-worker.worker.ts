@@ -9,6 +9,7 @@ import { DomainError } from "@/utils/errors/domain.errors";
 import { isRecord } from "@/utils/types/type.utils";
 
 import {
+	PLUGIN_WORKER_LOG_BATCH_SIZE,
 	PLUGIN_WORKER_RETAINED_CALLBACK_SURFACES,
 	PLUGIN_WORKER_SUPPORTED_HOST_SURFACES,
 	PLUGIN_WORKER_SYNC_HOST_SURFACES,
@@ -33,6 +34,7 @@ import type {
 	PluginWorkerInitMessage,
 	PluginWorkerInvokeMessage,
 	PluginWorkerLifecycleMessage,
+	PluginWorkerLogEntry,
 	PluginWorkerResultMessage,
 	PluginWorkerSerializedError,
 	PluginWorkerSetupMessage,
@@ -106,18 +108,86 @@ function formatDuration(ms: number): string {
 }
 
 /**
- * One worker logger per child context. Log lines are posted, never awaited,
- * so plugin code (and setup) never blocks on logging.
+ * Levels the host logger accepts, from the handshake. Undefined until then:
+ * every line crosses, which is never wrong, just not free.
+ *
+ * The handshake mirrors the host asynchronously, so after a level is loosened a
+ * line written before the message is processed is still dropped (the window is
+ * one port queue). Tightening never loses a line: anything that crosses is
+ * gated again by the host logger.
+ */
+let enabledLogLevels: ReadonlySet<LogLevel> | undefined;
+
+function isLogLevelEnabled(level: LogLevel): boolean {
+	return enabledLogLevels === undefined || enabledLogLevels.has(level);
+}
+
+/** Accepted log lines not posted yet; one crossed message carries the whole batch. */
+let pendingLogs: PluginWorkerLogEntry[] = [];
+let logFlushScheduled = false;
+
+/**
+ * One entry the structured clone refuses (a function in meta) must not take the
+ * whole batch down or escape as an unhandled microtask error: retry line by line,
+ * keep what crosses, and report what was dropped.
+ */
+function postLogEntriesIndividually(entries: PluginWorkerLogEntry[]): void {
+	let dropped = 0;
+	for (const entry of entries) {
+		try {
+			Reflect.apply(globalThis.postMessage, globalThis, [{ type: "log", entries: [entry] }]);
+		} catch {
+			dropped += 1;
+		}
+	}
+	if (dropped === 0) return;
+	Reflect.apply(globalThis.postMessage, globalThis, [
+		{
+			type: "log",
+			entries: [{ level: "error", message: `Dropped ${dropped} plugin log line(s) that could not cross the worker boundary` }],
+		},
+	]);
+}
+
+function flushLogs(): void {
+	logFlushScheduled = false;
+	if (pendingLogs.length === 0) return;
+	const entries = pendingLogs;
+	pendingLogs = [];
+	try {
+		Reflect.apply(globalThis.postMessage, globalThis, [{ type: "log", entries }]);
+	} catch {
+		postLogEntriesIndividually(entries);
+	}
+}
+
+function postLog(entry: PluginWorkerLogEntry): void {
+	pendingLogs.push(entry);
+	if (pendingLogs.length >= PLUGIN_WORKER_LOG_BATCH_SIZE) {
+		flushLogs();
+
+		return;
+	}
+	if (logFlushScheduled) return;
+	logFlushScheduled = true;
+	queueMicrotask(flushLogs);
+}
+
+/**
+ * One worker logger per child context. Log lines are batched and posted,
+ * never awaited, so plugin code (and setup) never blocks on logging, and a
+ * level the host logger would drop costs no bridge message at all.
  */
 function createWorkerLogger(childContext: LogMeta = {}): Logger {
 	const write = (level: LogLevel, message: string, meta?: LogMeta): void => {
+		if (!isLogLevelEnabled(level)) return;
 		const merged = { ...childContext, ...meta };
-		postToMain({ type: "log", level, message, ...(Object.keys(merged).length === 0 ? {} : { meta: merged }) });
+		postLog({ level, message, ...(Object.keys(merged).length === 0 ? {} : { meta: merged }) });
 	};
 	const writeError = (level: "error" | "fatal", message: string, error?: unknown, meta?: LogMeta): void => {
+		if (!isLogLevelEnabled(level)) return;
 		const merged = { ...childContext, ...meta };
-		postToMain({
-			type: "log",
+		postLog({
 			level,
 			message,
 			...(Object.keys(merged).length === 0 ? {} : { meta: merged }),
@@ -149,8 +219,13 @@ function createWorkerLogger(childContext: LogMeta = {}): Logger {
 
 const hostLogger = createWorkerLogger();
 
-/** `postMessage` through `Reflect.apply` keeps the worker's one-argument signature. */
+/**
+ * `postMessage` through `Reflect.apply` keeps the worker's one-argument
+ * signature. Queued log lines go first, so a later message never overtakes
+ * lines written before it.
+ */
 function postToMain(message: PluginWorkerEvent): void {
+	flushLogs();
 	Reflect.apply(globalThis.postMessage, globalThis, [message]);
 }
 
@@ -505,6 +580,10 @@ function handleCommand(message: PluginWorkerCommand): void {
 			return;
 		case "lifecycle":
 			detach(runLifecycle(message));
+
+			return;
+		case "log-level":
+			enabledLogLevels = new Set(message.levels);
 
 			return;
 		case "stream":

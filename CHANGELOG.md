@@ -492,6 +492,7 @@
 
 ### Performance
 
+- **Log lines are gated and batched before crossing the plugin worker bridge** - a disabled line costs 10 ns instead of 409 ns, a batch is 115.7 ns/line, health-request logging 49.6 -> 0.8 ns (the quiet check runs first), the per-record context meta is cached (74.3 -> 13.8 ns), and a cast-link prefilter skips the regex on non-cast paths.
 - **The live-session log summary yields between files** - the admin archive build no longer decodes, splits and regex-scans 64 MiB in one block: max event-loop gap 24.3 -> 4.6 ms (newline-heavy) and 5.7 -> 3.5 ms (CR-heavy), with identical archive bytes.
 - **Bulk cancellation and retention cleanup hand the loop back between chunks** - max timer gap 214 -> 29.5 ms at 16k rows and 1,479 -> 32.8 ms at 100k for cancellation, retention 993 -> 267 ms with identical rows deleted, and a repeated progress report skips the clock read (32 -> 3.8 ns).
 - **Long subtitle decodes, marker exports and wrapped analytics stop blocking the server** - the 20 MiB legacy subtitle decode max gap drops 57.6 -> 4.0 ms, a 50k-marker export 7.5 -> 2.0 ms, wrapped analytics 56.7 -> 40.1 ms (hydrated rows 2,500 -> 5 per type), and the analytics worker idle-terminates after 120 s instead of retaining ~51 MiB.

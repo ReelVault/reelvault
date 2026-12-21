@@ -5,7 +5,7 @@ import { redactCastLinkPath } from "@/modules/streaming/cast/cast-token.utils";
 import { getStampedClientIp } from "@/utils/http/client-ip.utils";
 import { getNormalizedPathname } from "@/utils/http/http.utils";
 import { resolveRequestId } from "@/utils/http/request-id.utils";
-import { currentLogContext } from "@/utils/logging/log-context.utils";
+import { currentLogContext, updateLogContextRequestId } from "@/utils/logging/log-context.utils";
 import { createLogger, isInfoLevelEnabled, logAccessRecord } from "@/utils/logging/logger.utils";
 
 const logger = createLogger("RequestLogger");
@@ -31,10 +31,15 @@ export function responseStatus(responseValue: unknown, set: { status?: number | 
 	return unwrapRouteResponse(responseValue, set).status;
 }
 
+/** The path the derive already normalized (and redacted), or the request's own when no context set it. */
+function requestPathOf(context: LogContext): string {
+	return context.requestPath ?? getNormalizedPathname(context.request);
+}
+
 function extractLogMeta(context: LogContext & Partial<AuthContext>, extra?: Record<string, unknown>): Record<string, unknown> {
-	const { request, requestId, requestPath, requestStartedAt, user, profile } = context;
+	const { request, requestId, requestStartedAt, user, profile } = context;
 	const method = request.method;
-	const path = requestPath ?? getNormalizedPathname(request);
+	const path = requestPathOf(context);
 	const durationMs = Math.round(performance.now() - (requestStartedAt ?? performance.now()));
 	const meta: Record<string, unknown> = { requestId, path, method, durationMs, ...extra };
 	const clientIp = getStampedClientIp(request.headers);
@@ -97,7 +102,7 @@ export const requestLoggerMiddleware = new Elysia({ name: "RequestLogger" })
 	.derive({ as: "global" }, ({ request, set }) => {
 		const logContext = currentLogContext();
 		const requestId = logContext?.requestId ?? resolveRequestId(request.headers.get("x-request-id"));
-		if (logContext) logContext.requestId = requestId;
+		updateLogContextRequestId(requestId);
 		set.headers["x-request-id"] = requestId;
 
 		return {
@@ -113,9 +118,11 @@ export const requestLoggerMiddleware = new Elysia({ name: "RequestLogger" })
 		// Both the fast path and the pino fallback are info-level. Building a
 		// record nobody will write is pure work at warn/error.
 		if (!isInfoLevelEnabled()) return;
+		// Health checks and metric scrapes run every few seconds: their successes
+		// carry no diagnostic value, so the path is checked before the record
+		// (duration math, client IP header read) is built for it.
+		if (status < 400 && isQuietAccessPath(requestPathOf(context))) return;
 		const meta = extractLogMeta(context, { status });
-		// Health checks and metric scrapes run every few seconds: their successes carry no diagnostic value.
-		if (status < 400 && isQuietAccessPath(String(meta.path))) return;
 		const message = `${String(meta.method)} ${String(meta.path)} → ${String(status)}`;
 		// Production JSON console logs through the access fast path; development
 		// (pino-pretty) and tests fall back to the regular logger.
