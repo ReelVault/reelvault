@@ -1,9 +1,12 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { purgeTerminalJobs, trimMany } from "./maintenance.writer";
+
+afterEach(restoreModuleMocks);
 
 const testDb = useTestDatabase();
 const INSERT_CHUNK = 500;
@@ -56,12 +59,19 @@ test("trims a worker backlog page by page, keeping the newest N", async () => {
 test("purges terminal standalone jobs in bounded batches", async () => {
 	await insertTerminalJobs("w-purge", 600);
 
-	const handBackCount = countAtHandBack();
+	let handBacks = 0;
+	mockModuleWithRealExports("@/utils/async/event-loop.utils", {
+		createLoopYielder: () => () => {
+			handBacks++;
+			return undefined;
+		},
+	});
+
 	const deleted = await purgeTerminalJobs({ status: "all_terminal" });
-	const seenAtHandBack = await handBackCount;
 
 	expect(deleted).toBe(600);
-	// Rows were left at the first hand-back: the DELETE is no longer unbounded.
-	expect(seenAtHandBack).toBeGreaterThan(0);
+	// 600 rows at the 250-row batch limit means three DELETEs and two hand-backs;
+	// an unbounded DELETE would hand back zero times, and a larger batch fewer.
+	expect(handBacks).toBe(2);
 	expect(remainingIds()).toEqual([]);
 });
