@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -181,6 +181,23 @@ test("swaps the pre-restore backup back once and keeps the failed restored copy"
 		// The loop guard: a second boot never reverts again.
 		expect(await recoverRequestedRestoreRevert(layout.root, DB_FILE_NAME)).toBe(false);
 		expect(await readFile(layout.dbPath)).toEqual(await readFile(backupPath));
+	} finally {
+		cleanup(layout);
+	}
+});
+
+test("a database torn after the reverted marker is never re-reverted", async () => {
+	const layout = makeLayout();
+	try {
+		await writeRevertLayout(layout);
+		expect(await recoverRequestedRestoreRevert(layout.root, DB_FILE_NAME)).toBe(true);
+		// The power-loss shape the durable write order rules out: the marker landed, the bytes did not.
+		await truncate(layout.dbPath, 0);
+
+		expect(await recoverRequestedRestoreRevert(layout.root, DB_FILE_NAME)).toBe(false);
+		expect(await requestRevertOnOpenFailure(layout.root, DB_FILE_NAME)).toBe(false);
+		expect(JSON.parse(await readFile(layout.markerPath, "utf8"))).toMatchObject({ reverted: true });
+		expect((await readFile(layout.dbPath)).length).toBe(0);
 	} finally {
 		cleanup(layout);
 	}

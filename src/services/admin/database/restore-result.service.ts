@@ -16,6 +16,8 @@ export interface RestoreResultNotice {
 	readonly fileName: string;
 	readonly outcome: "completed" | "failed";
 	readonly reverted: boolean;
+	/** The pre-restore safety copy was refused as corrupt: distinct from a revert nobody asked for. */
+	readonly revertFailed: boolean;
 	readonly fingerprintMismatch: boolean;
 	readonly operationId: string;
 	readonly preRestoreBackup: string | null;
@@ -28,13 +30,18 @@ export function restoreResultPath(rootDir: string = env.ROOT_DIR): string {
 	return join(rootDir, RESTORE_RESULT_FILE_NAME);
 }
 
-function isRestoreResultNotice(value: unknown): value is RestoreResultNotice {
+/** What the file may hold: a result written before `revertFailed` existed lacks it. */
+type StoredRestoreResultNotice = Omit<RestoreResultNotice, "revertFailed"> & { revertFailed?: boolean | undefined };
+
+function isRestoreResultNotice(value: unknown): value is StoredRestoreResultNotice {
 	if (!isRecord(value)) return false;
 
 	return (
 		isNonEmptyString(value.fileName) &&
 		(value.outcome === "completed" || value.outcome === "failed") &&
 		typeof value.reverted === "boolean" &&
+		// Written by this version only: a result file from before the field stays readable, as no refusal.
+		(value.revertFailed === undefined || typeof value.revertFailed === "boolean") &&
 		typeof value.fingerprintMismatch === "boolean" &&
 		typeof value.operationId === "string" &&
 		(value.preRestoreBackup === null || isNonEmptyString(value.preRestoreBackup)) &&
@@ -54,6 +61,7 @@ export async function persistRestoreResult(notice: RestoreMarkerNotice, rootDir:
 		fileName: notice.fileName,
 		outcome: notice.outcome,
 		reverted: notice.reverted,
+		revertFailed: notice.revertFailed === true,
 		fingerprintMismatch: notice.fingerprintMismatch,
 		operationId: notice.operationId,
 		preRestoreBackup: notice.preRestoreBackup,
@@ -74,8 +82,10 @@ async function readRecord(rootDir: string): Promise<RestoreResultNotice | null> 
 			.text()
 			.catch(() => null),
 	);
+	if (!isRestoreResultNotice(parsed)) return null;
 
-	return isRestoreResultNotice(parsed) ? parsed : null;
+	// A result from before the field existed carries no refusal.
+	return { ...parsed, revertFailed: parsed.revertFailed ?? false };
 }
 
 /** The one-time notice for the admin page, or null once acknowledged or absent. */

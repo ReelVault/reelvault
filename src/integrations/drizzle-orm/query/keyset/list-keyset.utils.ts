@@ -1,4 +1,4 @@
-import { and, eq, gt, isNotNull, isNull, lt, or, type SQL, sql } from "drizzle-orm";
+import { and, gt, isNotNull, isNull, lt, or, type SQL, sql } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 
 import { DomainError } from "@/utils/errors/domain.errors";
@@ -54,8 +54,14 @@ export function listKeysetCondition({
 
 		return or(isNotNull(column), sameNull) ?? never;
 	}
-	const tied = and(eq(column, anchorValue), order === "asc" ? gt(key, anchorId) : lt(key, anchorId));
-	if (order === "asc") return or(gt(column, anchorValue), tied) ?? never;
+	// One row value instead of `column > ? OR (column = ? AND key > ?)`: SQLite turns it
+	// into a single range on the (column, key) index, while the expanded OR form scans
+	// the index from its start (measured).
+	const position = sql`(${sql.param(anchorValue, column)}, ${anchorId})`;
+	if (order === "asc") return sql`(${column}, ${key}) > ${position}`;
+	// Descending sorts nulls last, where a row value never matches: only a nullable
+	// column keeps its own null arm, which costs the range plan.
+	if (column.notNull) return sql`(${column}, ${key}) < ${position}`;
 
-	return or(lt(column, anchorValue), isNull(column), tied) ?? never;
+	return or(sql`(${column}, ${key}) < ${position}`, isNull(column)) ?? never;
 }

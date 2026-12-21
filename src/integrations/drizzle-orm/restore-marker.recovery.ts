@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 
 import { FS_STAT_TIMEOUT_MS } from "@/config/server/server.constants";
 import { hashFileStream } from "@/utils/filesystem/file-hash.utils";
-import { restrictToOwnerSync } from "@/utils/filesystem/file.utils";
+import { fsyncFile, restrictToOwnerSync, writeFileAtomic } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { acquireInstanceLock, INSTANCE_LOCK_FILE_NAME, releaseInstanceLock } from "@/utils/process/instance-lock.utils";
 import { isNonEmptyString, isRecord } from "@/utils/types/type.utils";
@@ -242,6 +242,8 @@ export async function recoverRequestedRestoreRevert(rootDir: string, dbFileName:
 		});
 		// Terminal: a corrupt copy never becomes good by retrying, and every boot
 		// would pay a full quick check of it. The boot report still names it.
+		// Not durable on purpose: nothing was installed, so a lost marker only makes the
+		// next boot refuse the same corrupt copy again - it can never install it.
 		await writeFile(markerPath, `${JSON.stringify({ ...revert.marker, revertRequested: false, revertFailed: true })}\n`, {
 			mode: 0o600,
 		}).catch((markerError: unknown) =>
@@ -269,6 +271,8 @@ export async function recoverRequestedRestoreRevert(rootDir: string, dbFileName:
 		try {
 			await copyFile(revert.preRestoreBackupPath, targetPath);
 			restrictToOwnerSync(targetPath);
+			// The marker below is terminal: the bytes must be on disk before it can claim the revert.
+			await fsyncFile(targetPath);
 			swapped = true;
 		} catch (error) {
 			// A half-finished revert is worse than none: put the restored database back.
@@ -281,7 +285,11 @@ export async function recoverRequestedRestoreRevert(rootDir: string, dbFileName:
 		for (const suffix of ["-wal", "-shm", "-journal"]) {
 			await rm(`${targetPath}${suffix}`, { force: true });
 		}
-		await writeFile(markerPath, `${JSON.stringify({ ...revert.marker, revertRequested: false, reverted: true })}\n`, { mode: 0o600 });
+		// Durable, and after the copied bytes: its directory fsync also settles the restore renames above.
+		await writeFileAtomic(markerPath, `${JSON.stringify({ ...revert.marker, revertRequested: false, reverted: true })}\n`, {
+			durable: true,
+			chmod: 0o600,
+		});
 		logger.info("The restored database would not start; swapped the pre-restore backup back", {
 			preRestoreBackupPath: revert.preRestoreBackupPath,
 			failedCopy: failedPath,
@@ -291,11 +299,12 @@ export async function recoverRequestedRestoreRevert(rootDir: string, dbFileName:
 	} catch (error) {
 		logger.error("Could not revert to the pre-restore backup", { error });
 		// One attempt per request: a permanent failure must not restart-loop.
-		await writeFile(
+		await writeFileAtomic(
 			markerPath,
 			`${JSON.stringify({ ...revert.marker, revertRequested: false, ...(swapped ? { reverted: true } : {}) })}\n`,
 			{
-				mode: 0o600,
+				durable: true,
+				chmod: 0o600,
 			},
 		).catch((markerError: unknown) => logger.error("Could not clear the revert request after a failed revert", { error: markerError }));
 

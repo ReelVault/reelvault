@@ -173,7 +173,7 @@ async function prepareDatabaseStorage(): Promise<RestoreMarkerNotice | null> {
 			restoredFrom: restoreMarker.fileName,
 			outcome: restoreMarker.outcome,
 			preRestoreBackup: restoreMarker.preRestoreBackup,
-			reverted: restoreMarker.reverted,
+			revert: { reverted: restoreMarker.reverted, failed: restoreMarker.revertFailed === true },
 			fingerprintMismatch: restoreMarker.fingerprintMismatch,
 		});
 	} else {

@@ -21,17 +21,18 @@ afterEach(() => {
 	removeTreeSync(tempDir);
 });
 
-test("runs the uploaded backup check in a child process", async () => {
+test("runs the uploaded backup check in the maintenance worker", async () => {
 	const path = join(tempDir, "corrupt.sqlite");
 	writeFileSync(path, Buffer.concat([Buffer.from("SQLite format 3\0"), Buffer.alloc(256 * 1024, 0x7f)]));
-	const spawn = spyOn(Bun, "spawn");
+	const worker = spyOn(globalThis, "Worker");
 	try {
 		const healthy = await databaseMaintenanceRepository.verifyBackupFile(path);
 
 		expect(healthy).toBe(false);
-		expect(spawn.mock.calls.length).toBe(1);
+		expect(worker.mock.calls.length).toBe(1);
+		expect(String(worker.mock.calls[0]?.[0])).toContain("database-maintenance.worker.ts");
 	} finally {
-		spawn.mockRestore();
+		worker.mockRestore();
 	}
 });
 

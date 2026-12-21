@@ -161,6 +161,8 @@
 
 ### Fixes
 
+- **A restore result written before the upgrade stays readable** - a missing field is normalized instead of rejecting the file.
+- **The restore marker is fsynced before the revert is recorded** so a crash cannot leave a marker whose reverted bytes are missing.
 - **Realtime resync replays whole sequence groups** - a split group can no longer end with resync.complete while an event is missing, and a reset that cannot be delivered closes the connection instead of leaving a silent gap.
 - **Trickplay jobs skipped for a full disk or memory pressure are retried later** - they stay pending with a 5 minute delay (capped) instead of being marked completed, so previews are not silently lost.
 - **In-flight request deduplication keys on `if-modified-since`** - a follower without validators no longer receives the leader's 304.
@@ -497,6 +499,7 @@
 
 ### Performance
 
+- **Keyset list pages seek the index instead of scanning** - DESC pages are 3.1x faster at 1,000 rows and 30.1x at 15,000, ASC 20.2x at 9,000, with identical pages including NULL and tie cases.
 - **Worker backlog maintenance hands the event loop back between pages** - max event-loop gap drops from 228 to 60 ms on resume, 106 to 6.5 ms on purge, 326 to 4.3 ms on trim and 150 to 7.5 ms on terminalize (wall time +3 to +66%).
 - **Streaming ffmpeg reads are paced to realtime with an initial burst** - a 21-minute remux no longer copies the whole file in half a second: temp disk at 60 s drops from 402 to 16 MiB (remux) and 113 to 4 MiB (transcode) with byte-identical output; transcode CPU +12.9%, and FFmpeg older than 6.1 keeps the unpaced behavior.
 - **Sidecar XML parsing uses Bun's native parser** - a 512 KiB NFO parses in 2.3 ms instead of 24.5 ms (10x) and the sidecar parse pool turnaround drops from 61.7 to 14.1 ms.
