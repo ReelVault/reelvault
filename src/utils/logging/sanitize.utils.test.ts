@@ -53,6 +53,8 @@ describe("sanitizeLogValue", () => {
 		"piİn",
 		"pİin",
 		"PiİN",
+		// Long s is lowercase but not ASCII, so it is a separator too ("piſn" → ["pi", "n"]).
+		"piſn",
 	];
 	test.each(sensitiveSpellings)("redacts the sensitive key %s in every supported spelling", (key) => {
 		expect(sanitizeLogValue({ [key]: "secret-value" })).toEqual({ [key]: "[REDACTED]" });

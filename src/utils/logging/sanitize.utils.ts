@@ -12,18 +12,27 @@ const SENSITIVE_LOG_SEGMENTS = new Set(["pin", "passphrase", "credential", "cred
 /** Splits a key into its camelCase and separator-delimited words. */
 const KEY_SEGMENT_SEPARATOR = /[^A-Za-z0-9]+|(?<=[a-z0-9])(?=[A-Z])/;
 
-/** The separator runs between those words, for the prefilter's collapse. */
-const KEY_SEPARATOR_RUN = /[^A-Za-z0-9]+/g;
+/** The separator run between those words, matched in place by the prefilter. */
+const KEY_SEPARATOR_RUN = "[^A-Za-z0-9]*";
+
+/** One word as case-insensitive ASCII letter classes, with the separator run allowed between them. */
+function toSeparatedLetters(word: string): string {
+	const letters: string[] = [];
+	for (const letter of word) letters.push(`[${letter}${letter.toUpperCase()}]`);
+
+	return letters.join(KEY_SEPARATOR_RUN);
+}
 
 /**
  * Cheap necessary condition for a segment hit: every hit word, including one
  * split across two adjacent segments, is contiguous once the separators are gone.
- * The key is collapsed before lowercasing: unicode lowercase can insert letters
+ * Each letter matches in either ASCII case between separator runs, so the key is
+ * never collapsed or lowercased: unicode lowercase can insert letters
  * (İ → i + combining dot), which would stop a split word from rejoining ("piİn").
  * Derived from the set so a new sensitive word cannot leave the prefilter behind.
  * Ordinary keys reject here without paying for the split below.
  */
-const COLLAPSED_SENSITIVE_LOG_WORD = new RegExp([...SENSITIVE_LOG_SEGMENTS].join("|"));
+const SENSITIVE_LOG_WORD_PREFILTER = new RegExp([...SENSITIVE_LOG_SEGMENTS].map((word) => toSeparatedLetters(word)).join("|"));
 
 // Redaction only rewrites `Bearer <token>` and `kw=<value>` forms. The keyword prefilter is
 // case-insensitive so case variants ("PASSWORD=x", "BEARER x") are redacted too; benign
@@ -40,7 +49,7 @@ const MAX_SANITIZE_DEPTH = 8;
 function isSensitiveKey(key: string | undefined): boolean {
 	if (key === undefined || key === "") return false;
 	if (SENSITIVE_LOG_KEY.test(key)) return true;
-	if (!COLLAPSED_SENSITIVE_LOG_WORD.test(key.replaceAll(KEY_SEPARATOR_RUN, "").toLowerCase())) return false;
+	if (!SENSITIVE_LOG_WORD_PREFILTER.test(key)) return false;
 
 	const segments = key
 		.split(KEY_SEGMENT_SEPARATOR)
