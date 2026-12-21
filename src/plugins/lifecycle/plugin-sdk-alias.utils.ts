@@ -1,7 +1,8 @@
 // blocks: ok-file — reads package.json manifests while plugins load
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
+import { resolveInstallRoot } from "@/config/install-root.config";
 import { errorMessage } from "@/utils/errors/domain.errors";
 import { writeFileIfChanged } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
@@ -40,7 +41,15 @@ function importTarget(value: unknown): string | undefined {
  * the shim cannot drift behind the package it mirrors.
  */
 function sdkShimEntries(sdkRoot: string): { entries: SdkShimEntry[]; version: string } | null {
-	const manifest: unknown = safeParseJson(readFileSync(join(sdkRoot, "package.json"), "utf8"));
+	let raw: string;
+	try {
+		raw = readFileSync(join(sdkRoot, "package.json"), "utf8");
+	} catch {
+		// A candidate layout without an SDK is not an error: the next one is tried.
+		return null;
+	}
+
+	const manifest: unknown = safeParseJson(raw);
 	if (!(isRecord(manifest) && isRecord(manifest.exports))) return null;
 
 	const entries: SdkShimEntry[] = [];
@@ -84,23 +93,34 @@ export async function ensurePluginSdkShim(pluginsDirectory: string): Promise<voi
 	if (!(await pending)) shimAttempts.delete(pluginsDirectory);
 }
 
+/**
+ * Where the host SDK is installed, given the installation root: beside the
+ * server tree in a compiled deployment, inside it in a release layout, and at
+ * the root itself in a checkout.
+ */
+function sdkRootCandidates(installRoot: string): string[] {
+	return [join(installRoot, "node_modules", "@reelvault", "sdk"), join(installRoot, "server", "node_modules", "@reelvault", "sdk")];
+}
+
 async function materializePluginSdkShim(pluginsDirectory: string): Promise<boolean> {
 	const logger = createLogger("PluginSdkAlias");
-	const serverRoot = findServerRoot();
-	if (!serverRoot) {
-		logger.warn("Could not locate the server package root — plugins importing the SDK by name may fail to load");
+	const candidates = sdkRootCandidates(resolveInstallRoot());
+	let sdkRoot: string | undefined;
+	let sdk: ReturnType<typeof sdkShimEntries> = null;
+	for (const candidate of candidates) {
+		sdk = sdkShimEntries(candidate);
+		if (sdk) {
+			sdkRoot = candidate;
+			break;
+		}
+	}
+	if (!(sdk && sdkRoot)) {
+		logger.warn("Could not read the SDK exports map — plugins importing the SDK by name may fail to load", { candidates });
 
 		return false;
 	}
 
-	const sdkRoot = join(serverRoot, "node_modules", "@reelvault", "sdk");
 	const shimDir = join(pluginsDirectory, "node_modules", "@reelvault", "sdk");
-	const sdk = sdkShimEntries(sdkRoot);
-	if (!sdk) {
-		logger.warn("Could not read the SDK exports map — plugins importing the SDK by name may fail to load", { sdkRoot });
-
-		return false;
-	}
 
 	const exportsMap: Record<string, string> = { "./package.json": "./package.json" };
 	const files: Array<{ path: string; contents: string }> = [];
@@ -139,27 +159,5 @@ async function materializePluginSdkShim(pluginsDirectory: string): Promise<boole
 		});
 
 		return false;
-	}
-}
-
-function findServerRoot(): string | undefined {
-	let directory = import.meta.dir;
-	for (;;) {
-		const manifestPath = join(directory, "package.json");
-		if (existsSync(manifestPath)) {
-			try {
-				const parsed: unknown = JSON.parse(readFileSync(manifestPath, "utf8"));
-				if (isRecord(parsed) && parsed.name === "reelvault-server") return directory;
-			} catch {
-				// A malformed package.json this deep in the walk-up is not ours — keep going.
-			}
-		}
-
-		// `join("C:\\", "..")` stays `C:\` on Windows; comparing against the
-		// filesystem root stops the walk instead of spinning forever.
-		const parent = dirname(directory);
-		if (parent === directory) return undefined;
-
-		directory = parent;
 	}
 }

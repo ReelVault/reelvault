@@ -2,7 +2,6 @@ import type { Database } from "bun:sqlite";
 import { rm, stat, statfs } from "node:fs/promises";
 import { dirname } from "node:path";
 import { sleep } from "bun";
-import { withoutSecretEnv } from "@/config/env.config";
 import { PromiseTimeoutError, withTimeout } from "@/utils/async/promise.utils";
 import { MIB } from "@/utils/bytes/bytes.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
@@ -10,6 +9,7 @@ import { restrictToOwnerSync } from "@/utils/filesystem/file.utils";
 import { isRecord } from "@/utils/types/type.utils";
 import { MIGRATIONS_TABLE_NAME } from "./constants/migrations.constants";
 import type { SqliteConnection } from "./database-connection.connection";
+import type { MaintenanceReply, MaintenanceTask } from "./database-maintenance.worker";
 import type { WriteCoordinator } from "./database-write.coordinator";
 import { FTS_OPTIMIZE_INDEXES, needsFtsOptimize } from "./fts-optimize.utils";
 
@@ -85,6 +85,26 @@ export interface DatabaseMaintenanceDependencies {
 	writeCoordinator: WriteCoordinator;
 	/** Test seam: free bytes on the volume holding a backup target. */
 	readFreeBytes?: ((path: string) => Promise<number>) | undefined;
+	/** Test seam: the worker running maintenance off the event loop; the default spawns the real one. */
+	createWorker?: (() => MaintenanceWorker) | undefined;
+}
+
+/** The slice of `Worker` a maintenance run drives, so a test can drive its reply and failure paths. */
+export interface MaintenanceWorker {
+	postMessage(message: MaintenanceTask): void;
+	terminate(): void;
+	addEventListener(type: "message", listener: (event: MessageEvent<MaintenanceReply>) => void): void;
+	addEventListener(type: "error", listener: (event: ErrorEvent) => void): void;
+}
+
+/**
+ * The worker is embedded in the executable, so it runs in a compiled build too.
+ * A child process was the alternative, but in a standalone executable
+ * `process.execPath` is the server itself: spawning it with a script argument
+ * re-ran the whole server instead of the script.
+ */
+function createMaintenanceWorker(): MaintenanceWorker {
+	return new Worker(new URL("./database-maintenance.worker.ts", import.meta.url).href, { name: "database-maintenance" });
 }
 
 /**
@@ -97,11 +117,13 @@ export class DatabaseMaintenance {
 	private readonly connection: SqliteConnection;
 	private readonly writeCoordinator: WriteCoordinator;
 	private readonly readFreeBytes: ((path: string) => Promise<number>) | undefined;
+	private readonly createWorker: () => MaintenanceWorker;
 
 	constructor(dependencies: DatabaseMaintenanceDependencies) {
 		this.connection = dependencies.connection;
 		this.writeCoordinator = dependencies.writeCoordinator;
 		this.readFreeBytes = dependencies.readFreeBytes;
+		this.createWorker = dependencies.createWorker ?? createMaintenanceWorker;
 	}
 
 	/**
@@ -262,25 +284,20 @@ export class DatabaseMaintenance {
 			),
 			this.assertBackupFreeSpace(targetPath),
 		]);
-		let result: { exitCode: number; stdout: string; stderr: string };
+		let reply: MaintenanceReply;
 		try {
-			// The path is a bound parameter, not SQL text: no second escaping language to get wrong.
-			result = await this.runChildScript([`db.run("VACUUM INTO ?", ${JSON.stringify(targetPath)});`], {
-				busyTimeoutMs: 15_000,
-				timeoutMs: DATABASE_BACKUP_TIMEOUT_MS,
-				readonly: true,
-			});
+			reply = await this.runWorkerTask(
+				{ kind: "vacuumInto", dbPath: this.connection.path, targetPath, busyTimeoutMs: 15_000 },
+				DATABASE_BACKUP_TIMEOUT_MS,
+			);
 		} catch (error) {
 			if (!existedBefore) await this.removePartialBackupFile(targetPath);
 			throw error;
 		}
-		if (result.exitCode !== 0) {
+		if (!reply.ok) {
 			if (!existedBefore) await this.removePartialBackupFile(targetPath);
-			// stderr stays in the message for the server log; the response carries only the code and exit status.
-			throw new DomainError("internal", `Database backup failed (exit ${result.exitCode}): ${result.stderr.trim()}`, {
-				code: "database.backup_failed",
-				params: { exitCode: result.exitCode },
-			});
+			// The worker's error stays in the message for the server log; the response carries only the code.
+			throw new DomainError("internal", `Database backup failed: ${reply.error}`, { code: "database.backup_failed" });
 		}
 		// A backup is a full copy of the database, secrets included. `VACUUM INTO`
 		// creates it with the umask mode (typically 0644), so every caller - API,
@@ -332,35 +349,26 @@ export class DatabaseMaintenance {
 	 * froze HTTP, WebSocket and playback for the duration.
 	 */
 	async quickCheck(timeoutMs = DATABASE_CHECK_TIMEOUT_MS): Promise<string[]> {
-		const { exitCode, stdout, stderr } = await this.runChildScript(
-			['const rows = db.query("PRAGMA quick_check").all();', "console.log(JSON.stringify(rows.map((row) => row.quick_check)));"],
-			{ busyTimeoutMs: 5_000, timeoutMs },
-		);
-
-		if (exitCode !== 0) {
-			throw new DomainError("internal", `Database integrity check failed (exit ${exitCode}): ${stderr.trim()}`, {
-				code: "database.integrity_check_failed",
-				params: { exitCode },
-			});
-		}
-
-		let parsed: unknown;
+		let reply: MaintenanceReply;
 		try {
-			parsed = JSON.parse(stdout);
+			reply = await this.runWorkerTask({ kind: "quickCheck", dbPath: this.connection.path, busyTimeoutMs: 5_000 }, timeoutMs);
 		} catch (error) {
-			throw new DomainError("internal", "Database integrity check returned an unreadable payload", {
-				cause: error,
-				code: "database.integrity_check_invalid",
+			throw new DomainError("internal", "Database integrity check failed", { cause: error, code: "database.integrity_check_failed" });
+		}
+
+		if (!reply.ok) {
+			throw new DomainError("internal", `Database integrity check failed: ${reply.error}`, {
+				code: "database.integrity_check_failed",
 			});
 		}
 
-		if (!(Array.isArray(parsed) && parsed.every((message): message is string => typeof message === "string"))) {
+		if (!reply.messages.every((message): message is string => typeof message === "string")) {
 			throw new DomainError("internal", "Database integrity check returned an unexpected payload", {
 				code: "database.integrity_check_invalid",
 			});
 		}
 
-		return parsed;
+		return reply.messages;
 	}
 
 	/**
@@ -376,23 +384,17 @@ export class DatabaseMaintenance {
 		const sizeBytes = await stat(path)
 			.then((stats) => stats.size)
 			.catch(() => 0);
-		const script = ['const checks = db.query("PRAGMA quick_check").all();'];
-		if (requireMigrationsJournal) {
-			script.push(
-				`const journal = db.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(${JSON.stringify(MIGRATIONS_TABLE_NAME)});`,
-				'console.log(JSON.stringify({ ok: checks.length === 1 && checks[0]?.quick_check === "ok" && journal !== null }));',
-			);
-		} else {
-			script.push('console.log(JSON.stringify({ ok: checks.length === 1 && checks[0]?.quick_check === "ok" }));');
-		}
-		let result: { exitCode: number; stdout: string; stderr: string };
+		let reply: MaintenanceReply;
 		try {
-			result = await this.runChildScript(script, {
-				busyTimeoutMs: 5_000,
-				timeoutMs: databaseCheckTimeoutMs(sizeBytes),
-				dbPath: path,
-				readonly: true,
-			});
+			reply = await this.runWorkerTask(
+				{
+					kind: "verifyBackup",
+					dbPath: path,
+					busyTimeoutMs: 5_000,
+					migrationsTable: requireMigrationsJournal ? MIGRATIONS_TABLE_NAME : null,
+				},
+				databaseCheckTimeoutMs(sizeBytes),
+			);
 		} catch (error) {
 			if (error instanceof PromiseTimeoutError) {
 				throw new DomainError("internal", "SQLite backup verification timed out", {
@@ -404,16 +406,13 @@ export class DatabaseMaintenance {
 			return false;
 		}
 
-		if (result.exitCode !== 0) return false;
+		if (!reply.ok) return false;
 
-		let parsed: unknown;
-		try {
-			parsed = JSON.parse(result.stdout);
-		} catch {
-			return false;
-		}
+		// A journal that was asked for but not found is a backup of a database
+		// this build cannot migrate; a healthy quick check alone is not enough.
+		const journalOk = reply.migrationsJournal !== false;
 
-		return isRecord(parsed) && parsed.ok === true;
+		return reply.messages.length === 1 && reply.messages[0] === "ok" && journalOk;
 	}
 
 	private analyzeConnection(connection: Database, table?: string, analysisLimit: number = ANALYZE_SAMPLE_ROWS): void {
@@ -437,56 +436,27 @@ export class DatabaseMaintenance {
 	}
 
 	/**
-	 * Runs `work` against a database in a short-lived Bun child process with its
-	 * own connection. Both maintenance paths use it: the work is synchronous
+	 * Runs one task in a short-lived worker thread with its own SQLite
+	 * connection. Both maintenance paths use it: the work is synchronous
 	 * SQLite, which would otherwise block the event loop for its full duration.
-	 * Callers pass another path (and read-only mode) when checking a backup.
+	 * The worker is always terminated, including after a timeout, so a task
+	 * stuck in uninterruptible I/O cannot outlive its deadline.
 	 */
-	private async runChildScript(
-		work: string[],
-		{
-			busyTimeoutMs,
-			timeoutMs,
-			dbPath = this.connection.path,
-			readonly = false,
-		}: { busyTimeoutMs: number; timeoutMs: number; dbPath?: string; readonly?: boolean },
-	): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-		const script = [
-			'import { Database } from "bun:sqlite";',
-			`const db = new Database(${JSON.stringify(dbPath)}${readonly ? ", { readonly: true }" : ""});`,
-			"try {",
-			`	db.run("PRAGMA busy_timeout = ${busyTimeoutMs}");`,
-			...work.map((line) => `	${line}`),
-			"} finally {",
-			"	db.close();",
-			"}",
-		].join("\n");
-
-		const proc = Bun.spawn({
-			// --no-env-file: the helper needs no server configuration, so it must not load the
-			// data folder's .env (and its secrets) on its own either.
-			cmd: [process.execPath, "--no-env-file", "-e", script],
-			// A debugger attached to the server (BUN_INSPECT*) would make the child try to listen on the same inspector socket and exit.
-			env: withoutSecretEnv(Object.fromEntries(Object.entries(Bun.env).filter(([name]) => !name.startsWith("BUN_INSPECT")))),
-			stdout: "pipe",
-			stderr: "pipe",
-			timeout: timeoutMs,
-			killSignal: "SIGKILL",
-			maxBuffer: 16 * MIB,
-		});
+	private async runWorkerTask(task: MaintenanceTask, timeoutMs: number): Promise<MaintenanceReply> {
+		const worker = this.createWorker();
 		try {
-			// Bun's spawn timeout kills the child, but a process stuck in uninterruptible
-			// I/O never closes its pipes and the await would otherwise never settle.
-			const [stdout, stderr, exitCode] = await withTimeout(
-				Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]),
+			return await withTimeout(
+				new Promise<MaintenanceReply>((resolve, reject) => {
+					const post = worker.postMessage.bind(worker);
+					worker.addEventListener("message", (event) => resolve(event.data));
+					worker.addEventListener("error", (event) => reject(new Error(event.message || "SQLite maintenance worker failed")));
+					post(task);
+				}),
 				timeoutMs,
-				"SQLite child process",
+				"SQLite maintenance worker",
 			);
-
-			return { exitCode, stdout, stderr };
-		} catch (error) {
-			proc.kill();
-			throw error;
+		} finally {
+			worker.terminate();
 		}
 	}
 }

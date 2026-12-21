@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { cp, mkdir, mkdtemp, readdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { env } from "@/config/env.config";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { ensurePluginSdkShim } from "./plugin-sdk-alias.utils";
 
@@ -149,6 +150,39 @@ describe("plugin sdk shim", () => {
 			expect((await stat(manifestPath)).mtimeMs).toBeGreaterThan(staleBootTime.getTime());
 		} finally {
 			await Promise.all([removeTree(firstBoot), removeTree(staleBoot)]);
+		}
+	});
+});
+
+describe("plugin sdk shim install root", () => {
+	test("finds the SDK under the server tree of a release layout", async () => {
+		const installRoot = await mkdtemp(join(tmpdir(), `reelvault-plugin-shim-install-${process.pid}-`));
+		const pluginsDirectory = join(installRoot, "plugins");
+		const sdkRoot = join(installRoot, "server", "node_modules", "@reelvault", "sdk");
+		const previousInstallRoot = env.REELVAULT_INSTALL_ROOT;
+		try {
+			await mkdir(join(sdkRoot, "dist"), { recursive: true });
+			await writeFile(
+				join(sdkRoot, "package.json"),
+				JSON.stringify({
+					name: "@reelvault/sdk",
+					version: "8.7.6",
+					type: "module",
+					exports: { ".": "./dist/index.mjs", "./package.json": "./package.json" },
+				}),
+			);
+			await writeFile(join(sdkRoot, "dist", "index.mjs"), "export const fromReleaseLayout = true;\n");
+			// The release launcher exports the installation root; the SDK sits inside its server tree.
+			env.REELVAULT_INSTALL_ROOT = installRoot;
+
+			await ensurePluginSdkShim(pluginsDirectory);
+
+			const shim = join(pluginsDirectory, "node_modules", "@reelvault", "sdk");
+			expect((await Bun.file(join(shim, "package.json")).json()).version).toBe("8.7.6");
+			expect(await Bun.file(join(shim, "index.mjs")).text()).toBe(`export * from ${JSON.stringify(join(sdkRoot, "dist", "index.mjs"))};\n`);
+		} finally {
+			env.REELVAULT_INSTALL_ROOT = previousInstallRoot;
+			await removeTree(installRoot);
 		}
 	});
 });

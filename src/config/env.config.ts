@@ -302,6 +302,10 @@ const envSchema = Type.Object({
 	REELVAULT_BENCH_QUERY_TRACE_FILE: optional(Type.String({ minLength: 1 })),
 
 	ROOT_DIR: Type.String({ minLength: 1, default: DEFAULT_ROOT_DIR }),
+	// Installation root (server/, web/, bun/) for a compiled executable, whose
+	// module directory is Bun's virtual root; the release launcher exports it.
+	// Unset keeps the source-mode walk-up (or the working directory in an exe).
+	REELVAULT_INSTALL_ROOT: optional(Type.String({ minLength: 1 })),
 	// A file name inside ROOT_DIR, never a path: no separator, NUL, or dot-segment may escape it.
 	DB_FILE_NAME: Type.String({
 		minLength: 1,

@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { detectInstallType, isPreviousVersionPresent } from "./update-environment.utils";
 
@@ -24,43 +24,74 @@ function createBundledRuntime(root: string): void {
 
 function createServerManifest(root: string): void {
 	mkdirSync(join(root, "server"), { recursive: true });
-	writeFileSync(join(root, "server", "package.json"), JSON.stringify({ version: "1.0.0" }));
+	writeFileSync(join(root, "server", "package.json"), JSON.stringify({ name: "reelvault-server", version: "1.0.0" }));
 }
 
 /**
  * Copies the real module to `<root>/server/src/services/updates`, the depth the updater runs at in a release layout,
- * and imports the copy. Its `@/utils/...` and `@/system/...` imports are rewritten to sit next to it, so a new
- * dependency on a util or a system helper does not break this test.
+ * and imports the copy. Its `@/utils/...`, `@/system/...` and `@/config/...` imports are rewritten to sit next to it,
+ * so a new dependency in one of those layers does not break this test.
  * Regression: resolving two levels up instead of four reported `server/src` as the install root, so archive installs
  * detected as "dev" and the panel refused updates with `update.install_unsupported_install_type`.
  */
 async function importReleaseLayoutModule(root: string): Promise<{ resolveInstallRoot: () => string }> {
-	const moduleDir = join(root, "server", "src", "services", "updates");
-	const utilsDir = join(moduleDir, "utils");
-	mkdirSync(utilsDir, { recursive: true });
-	const source = readFileSync(join(import.meta.dir, "update-environment.utils.ts"), "utf8");
-	const module = source.replaceAll(/@\/(utils|system)\/([\w./-]+)/g, (_match, folder: string, subpath: string) => {
-		const name = subpath.split("/").pop() ?? subpath;
-		const targetDir = join(moduleDir, folder);
-		mkdirSync(targetDir, { recursive: true });
-		copyFileSync(join(import.meta.dir, "../..", folder, `${subpath}.ts`), join(targetDir, `${name}.ts`));
-
-		return `./${folder}/${name}.ts`;
-	});
-	const modulePath = join(moduleDir, "update-environment.utils.ts");
-	writeFileSync(modulePath, module);
+	const modulePath = join(root, "server", "src", "services", "updates", "update-environment.utils.ts");
+	// The copied tree keeps its bare package imports (e.g. TypeBox through env.config), so it needs the repo's modules.
+	if (!existsSync(join(root, "node_modules")))
+		symlinkSync(join(import.meta.dir, "../../../node_modules"), join(root, "node_modules"), "dir");
+	copyWithRewrittenImports(join(import.meta.dir, "update-environment.utils.ts"), modulePath);
 
 	const environment: unknown = await import(modulePath);
 
 	return environment as { resolveInstallRoot: () => string };
 }
 
+/**
+ * Copies one module and, recursively, every `@/utils|system|config` import it
+ * makes, rewriting each to a relative path beside the copy. The copied tree
+ * therefore runs without the repo's path aliases. Each target file is created
+ * before its dependencies are copied, so a shared dependency lands next to
+ * every importer and an import cycle stops at the already-created file.
+ */
+function copyWithRewrittenImports(sourcePath: string, targetPath: string): void {
+	if (existsSync(targetPath)) return;
+	mkdirSync(dirname(targetPath), { recursive: true });
+	writeFileSync(targetPath, "");
+	const source = readFileSync(sourcePath, "utf8");
+	const rewritten = source
+		.replaceAll(/@\/(utils|system|config)\/([\w./-]+)/g, (_match, folder: string, subpath: string) => {
+			const name = subpath.split("/").pop() ?? subpath;
+			copyWithRewrittenImports(join(import.meta.dir, "../..", folder, `${subpath}.ts`), join(dirname(targetPath), folder, `${name}.ts`));
+
+			return `./${folder}/${name}.ts`;
+		})
+		// Sibling imports stay relative and keep their specifier: the sibling lands beside the copy.
+		.replaceAll(/from "(\.\.?\/[\w./-]+)"/g, (match, specifier: string) => {
+			const sibling = join(dirname(sourcePath), `${specifier}.ts`);
+			if (existsSync(sibling)) copyWithRewrittenImports(sibling, join(dirname(targetPath), `${specifier}.ts`));
+
+			return match;
+		});
+	writeFileSync(targetPath, rewritten);
+}
+
 describe("detectInstallType and resolveInstallRoot", () => {
-	test("resolves the install root four levels above the module", async () => {
+	test("resolves a release layout to the root above the server tree", async () => {
 		const root = createRoot("reelvault-archive-root-");
+		createBundledRuntime(root);
+		createServerManifest(root);
 		const environment = await importReleaseLayoutModule(root);
 
 		expect(environment.resolveInstallRoot()).toBe(root);
+	});
+
+	test("resolves a checkout-style tree to the server directory itself", async () => {
+		// No bundled runtime beside it: this is a source checkout, not a release.
+		const root = createRoot("reelvault-checkout-root-");
+		createServerManifest(root);
+		const environment = await importReleaseLayoutModule(root);
+
+		expect(environment.resolveInstallRoot()).toBe(join(root, "server"));
 	});
 
 	test("detects archive when the bundled runtime and the server manifest are both present", () => {

@@ -48,6 +48,9 @@ if [ -z "${APP_FFPROBE_PATH:-}" ] && [ -x "$HERE/bin/ffprobe" ]; then
 fi
 
 export ROOT_DIR="${ROOT_DIR:-$HERE/data}"
+# The server resolves its installation from this root; a compiled executable
+# cannot derive it from its own module path (Bun's virtual filesystem).
+export REELVAULT_INSTALL_ROOT="${REELVAULT_INSTALL_ROOT:-$HERE}"
 export APP_WEB_DIST="${APP_WEB_DIST:-$HERE/web}"
 export APP_HOST="${APP_HOST:-127.0.0.1}"
 export APP_PORT="${APP_PORT:-3030}"

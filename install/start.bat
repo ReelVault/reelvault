@@ -18,6 +18,9 @@ if not defined APP_FFMPEG_PATH if exist "%HERE%\bin\ffmpeg.exe" set "APP_FFMPEG_
 if not defined APP_FFPROBE_PATH if exist "%HERE%\bin\ffprobe.exe" set "APP_FFPROBE_PATH=%HERE%\bin\ffprobe.exe"
 
 if not defined ROOT_DIR set "ROOT_DIR=%HERE%\data"
+rem The server resolves its installation from this root; a compiled executable
+rem cannot derive it from its own module path (Bun's virtual filesystem).
+if not defined REELVAULT_INSTALL_ROOT set "REELVAULT_INSTALL_ROOT=%HERE%"
 if not defined APP_WEB_DIST set "APP_WEB_DIST=%HERE%\web"
 if not defined APP_HOST set "APP_HOST=127.0.0.1"
 if not defined APP_PORT set "APP_PORT=3030"

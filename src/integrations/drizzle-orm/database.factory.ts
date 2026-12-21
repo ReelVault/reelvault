@@ -8,7 +8,7 @@ import { MIGRATIONS_DIR, MIGRATIONS_TABLE_NAME } from "./constants/migrations.co
 import type { DatabaseTransaction, DatabaseTransactionOptions, DatabaseType } from "./database.types";
 import { existingInstallationEvidence } from "./database-boot.guard";
 import { pageCacheKiBForMemoryKiB, SqliteConnection } from "./database-connection.connection";
-import { DatabaseMaintenance } from "./database-maintenance.manager";
+import { DatabaseMaintenance, type MaintenanceWorker } from "./database-maintenance.manager";
 import { MigrationRunner } from "./database-migrations.runner";
 import { WriteCoordinator } from "./database-write.coordinator";
 import { DatabaseQueryLogger, instrumentSqliteClient } from "./query-logger.logger";
@@ -30,6 +30,8 @@ export interface DatabaseFactoryOptions {
 	databaseSizeBytes?: number | undefined;
 	/** Test seam: free bytes on the volume holding a backup target. */
 	readFreeBytes?: ((path: string) => Promise<number>) | undefined;
+	/** Test seam: worker running maintenance off the event loop. */
+	createMaintenanceWorker?: (() => MaintenanceWorker) | undefined;
 }
 
 /**
@@ -69,6 +71,7 @@ export class DatabaseFactory {
 			connection: this.connection,
 			writeCoordinator: this.writeCoordinator,
 			readFreeBytes: options.readFreeBytes,
+			createWorker: options.createMaintenanceWorker,
 		});
 		this.migrationRunner = new MigrationRunner({ connection: this.connection, db: this.db, maintenance: this.maintenance });
 	}

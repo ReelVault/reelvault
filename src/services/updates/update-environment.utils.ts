@@ -1,6 +1,7 @@
 // blocks: ok-file — reads small marker files
 import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
+import { resolveInstallRoot } from "@/config/install-root.config";
 import { detectSystemdScope, type SystemdScope } from "@/system/systemd-scope.utils";
 import { safeParseJson } from "@/utils/text/json.utils";
 import { isRecord } from "@/utils/types/type.utils";
@@ -35,13 +36,14 @@ export const DISCARD_DIR = ".update-discard";
 
 /**
  * Root of the application layout: `<root>/server`, `<root>/web`, `<root>/bun`.
- * The module lives at `<root>/server/src/services/updates`, so four levels
- * up land on the install root; in the repository checkout they land on the
- * repo directory, which has no `bun/` and therefore still detects as "dev".
+ * Shared with the plugin SDK shim (see `install-root.config.ts`): a source run
+ * walks up to the server manifest (the repo root in a checkout, the parent of
+ * `server/` in a release), while a compiled executable takes the launcher's
+ * explicit root or its working directory, because Bun's virtual module root
+ * cannot describe the installation on disk. A checkout has no `bun/` beside
+ * the server, so it still detects as "dev".
  */
-export function resolveInstallRoot(): string {
-	return resolve(import.meta.dir, "..", "..", "..", "..");
-}
+export { resolveInstallRoot };
 
 export type ContainerRuntime = "docker" | "podman";
 
