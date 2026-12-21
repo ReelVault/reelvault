@@ -2,11 +2,18 @@ import { type CreateMediaMarker, CreateMediaMarkerSchema, type MediaMarker } fro
 import { Value } from "@sinclair/typebox/value";
 
 import { groupBy } from "@/utils/array/array.utils";
+import { createLoopYielder } from "@/utils/async/event-loop.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isRecord } from "@/utils/types/type.utils";
 
 /** Most markers one export or import handles; a larger one is refused rather than cut short. */
 export const MARKER_TRANSFER_MAX_LINES = 50_000;
+
+/** Work between event-loop hand-backs while parsing: bounds one stall to roughly one slice. */
+const MARKER_PARSE_SLICE_MS = 2;
+
+/** Lines between clock reads: per-line work is sub-µs, so reading the clock every line would dominate. */
+const MARKER_PARSE_CHECK_EVERY = 100;
 
 export interface MarkerImportEntry {
 	mediaFileId: string;
@@ -53,12 +60,18 @@ function parseLine(line: string, lineNumber: number): unknown {
 
 /**
  * Parses an NDJSON marker file. Any invalid line refuses the whole file, and the error names the
- * line, so nothing is written from a half-readable file.
+ * line, so nothing is written from a half-readable file. The parse is pure work that runs before
+ * the write transaction, so it hands the event loop back between slices instead of holding it for
+ * the whole file.
  */
-export function parseMarkersNdjson(text: string): MarkerImportEntry[] {
+export async function parseMarkersNdjson(text: string): Promise<MarkerImportEntry[]> {
 	const entries: MarkerImportEntry[] = [];
+	const yieldLoop = createLoopYielder(MARKER_PARSE_SLICE_MS, { checkEvery: MARKER_PARSE_CHECK_EVERY, primitive: "turn" });
 
 	for (const [index, raw] of text.split("\n").entries()) {
+		const pending = yieldLoop();
+		if (pending) await pending;
+
 		const line = raw.trim();
 		if (line === "") continue;
 

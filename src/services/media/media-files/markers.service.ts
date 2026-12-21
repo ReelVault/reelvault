@@ -40,7 +40,7 @@ export async function exportMarkers(query: MediaMarkerFilters): Promise<string> 
  */
 export async function importMarkers(text: string, context?: AdminAuditContext): Promise<{ mediaFiles: number; markers: number }> {
 	return await runSafely(mediaFilesLog, "importMarkers", async () => {
-		const grouped = groupMarkersByMediaFile(parseMarkersNdjson(text));
+		const grouped = groupMarkersByMediaFile(await parseMarkersNdjson(text));
 		const mediaFileIds = [...grouped.keys()];
 
 		const snapshots = await unitOfWorkRepository.run(

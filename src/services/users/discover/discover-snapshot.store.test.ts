@@ -10,8 +10,20 @@ import { clearRecommendationFeatureStats } from "@/repositories/users/discover/r
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { insertGenres, insertProfiles, insertUsers } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { DiscoverSnapshotStore, weighDiscoverSnapshot } from "./discover-snapshot.store";
-import { DISCOVER_SNAPSHOT_INACTIVE_TTL_MS, DISCOVER_SNAPSHOT_MAX_BYTES, DISCOVER_SNAPSHOT_PREFIX } from "./discover-snapshot.types";
+import { DiscoverSnapshotStore, type DiscoverSnapshotWorkerHandle } from "./discover-snapshot.store";
+import {
+	DISCOVER_SNAPSHOT_INACTIVE_TTL_MS,
+	DISCOVER_SNAPSHOT_MAX_BYTES,
+	DISCOVER_SNAPSHOT_PREFIX,
+	type DiscoverView,
+} from "./discover-snapshot.types";
+import {
+	type DiscoverSnapshotRead,
+	type DiscoverSnapshotWorkerRequest,
+	type DiscoverSnapshotWorkerResponse,
+	readDiscoverSnapshot,
+	weighDiscoverSnapshot,
+} from "./discover-snapshot.utils";
 import { buildDiscoverFullView } from "./discover-view.builder";
 
 const TITLE_PATTERN = /"title":"[^"]*"/;
@@ -236,5 +248,199 @@ describe("DiscoverSnapshotStore pruning", () => {
 		};
 		expect(weighDiscoverSnapshot(bigger) - weighDiscoverSnapshot(enlarged)).toBe(60_000);
 		expect(capped.agesMs()).toEqual([5_000]);
+	});
+});
+
+/** A view big enough to cross the worker threshold, with a distinct realistic id per row. */
+function enlargeView(view: DiscoverView, rows = 150): DiscoverView {
+	const template = view.recentlyAddedMovies[0];
+	if (!template) throw new Error("The fixture has no title to enlarge");
+
+	const padded = Array.from({ length: rows }, (_, index) => ({
+		...template,
+		id: `01a248e0-edce-76c7-8cce-${String(index).padStart(12, "0")}`,
+		title: `Title ${index}`,
+		overview: "x".repeat(3000),
+	}));
+
+	return { ...view, recentlyAddedMovies: padded };
+}
+
+class FakeSnapshotWorker implements DiscoverSnapshotWorkerHandle {
+	readonly requests: DiscoverSnapshotWorkerRequest[] = [];
+	terminated = false;
+	/** When set, every posted request is answered on a macrotask with this read. */
+	autoReply: DiscoverSnapshotRead | null = null;
+	/** When set, posting fails the worker instead of reaching it. */
+	errorOnPost: string | null = null;
+	private readonly postedSignal = Promise.withResolvers<void>();
+	private readonly messageListeners: Array<(event: MessageEvent<DiscoverSnapshotWorkerResponse>) => void> = [];
+	private readonly errorListeners: Array<(event: ErrorEvent) => void> = [];
+
+	readonly posted = this.postedSignal.promise;
+
+	postMessage(message: DiscoverSnapshotWorkerRequest): void {
+		this.requests.push(message);
+		this.postedSignal.resolve();
+		if (this.errorOnPost) {
+			this.failWorker(this.errorOnPost);
+
+			return;
+		}
+		const autoReply = this.autoReply;
+		if (autoReply) setTimeout(() => this.reply(autoReply, message.id), 0);
+	}
+
+	terminate(): void {
+		this.terminated = true;
+	}
+
+	addEventListener(type: "message", listener: (event: MessageEvent<DiscoverSnapshotWorkerResponse>) => void): void;
+	addEventListener(type: "error", listener: (event: ErrorEvent) => void): void;
+	addEventListener(
+		type: "message" | "error",
+		listener: ((event: MessageEvent<DiscoverSnapshotWorkerResponse>) => void) | ((event: ErrorEvent) => void),
+	): void {
+		if (type === "message") {
+			this.messageListeners.push((event) => {
+				Reflect.apply(listener, undefined, [event]);
+			});
+
+			return;
+		}
+		this.errorListeners.push((event) => {
+			Reflect.apply(listener, undefined, [event]);
+		});
+	}
+
+	reply(read: DiscoverSnapshotRead, id = this.requests.at(-1)?.id ?? 0): void {
+		const event = new MessageEvent("message", { data: { id, read } });
+		for (const listener of this.messageListeners) listener(event);
+	}
+
+	failWorker(message: string): void {
+		const event = new ErrorEvent("error", { message });
+		for (const listener of this.errorListeners) listener(event);
+	}
+}
+
+/** Longest gap a 1 ms probe saw while `run` held the main thread. */
+async function measureGap(run: () => unknown): Promise<number> {
+	let probedAt = performance.now();
+	let longestGapMs = 0;
+	const probe = setInterval(() => {
+		const now = performance.now();
+		longestGapMs = Math.max(longestGapMs, now - probedAt - 1);
+		probedAt = now;
+	}, 1);
+	await run();
+	await Bun.sleep(5);
+	clearInterval(probe);
+
+	return longestGapMs;
+}
+
+function median(values: number[]): number {
+	return values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
+}
+
+describe("DiscoverSnapshotStore worker read", () => {
+	test("reads a small snapshot inline without creating a worker", async () => {
+		const workers: FakeSnapshotWorker[] = [];
+		const inlineStore = new DiscoverSnapshotStore(() => directory, {
+			createWorker: () => {
+				const worker = new FakeSnapshotWorker();
+				workers.push(worker);
+
+				return worker;
+			},
+		});
+		await inlineStore.put("profile-1", await buildDiscoverFullView("profile-1"));
+		inlineStore.clearMemory();
+
+		expect((await inlineStore.get("profile-1"))?.view.recentlyAddedMovies.map((item) => item.id)).toEqual(["meta-a"]);
+		expect(workers).toHaveLength(0);
+	});
+
+	test("reads a large snapshot in the worker with the stored view's weight and checksum semantics", async () => {
+		const generatedAt = Date.now();
+		await store.put("profile-1", enlargeView(await buildDiscoverFullView("profile-1")), true, generatedAt);
+		const raw = await Bun.file(snapshotPath("profile-1")).text();
+
+		const workers: Worker[] = [];
+		const workerRead = await new DiscoverSnapshotStore(() => directory, {
+			createWorker: () => {
+				const worker = new Worker(new URL("./discover-snapshot.worker.ts", import.meta.url).href);
+				workers.push(worker);
+
+				return worker;
+			},
+		}).get("profile-1");
+		const inlineRead = await new DiscoverSnapshotStore(() => directory, {
+			createWorker: () => {
+				throw new Error("inline only");
+			},
+		}).get("profile-1");
+		if (!workerRead || !inlineRead) throw new Error("Expected both reads to hit");
+		// The read went to the worker: a snapshot under the offload threshold would have stayed inline.
+		expect(workers).toHaveLength(1);
+
+		expect(workerRead.generatedAt).toBe(generatedAt);
+		expect(workerRead.stale).toBe(true);
+		expect(workerRead.view).toEqual(inlineRead.view);
+		// The envelope's view bytes are the stored serialization: the read view must
+		// serialize back to them (checksum semantics) and weigh three times as much.
+		const viewJson = raw.slice(raw.indexOf('"view":') + '"view":'.length, -1);
+		expect(createHash("sha256").update(viewJson).digest("hex")).toBe(/"checksum":"([0-9a-f]{64})"/.exec(raw)?.[1] ?? "");
+		expect(weighDiscoverSnapshot(workerRead.view)).toBe(Buffer.byteLength(viewJson, "utf8") * 3);
+	});
+
+	test("falls back to the inline read when the worker fails", async () => {
+		const view = enlargeView(await buildDiscoverFullView("profile-1"));
+		await store.put("profile-1", view);
+		const failingStore = new DiscoverSnapshotStore(() => directory, {
+			createWorker: () => {
+				const worker = new FakeSnapshotWorker();
+				worker.errorOnPost = "worker crashed";
+
+				return worker;
+			},
+		});
+
+		expect((await failingStore.get("profile-1"))?.view.recentlyAddedMovies).toHaveLength(view.recentlyAddedMovies.length);
+	});
+
+	test("keeps the event loop responsive while reading a large snapshot", async () => {
+		await store.put("profile-1", enlargeView(await buildDiscoverFullView("profile-1")));
+		const raw = await Bun.file(snapshotPath("profile-1")).text();
+		const workerStore = new DiscoverSnapshotStore(() => directory);
+		if (!(await workerStore.get("profile-1"))) throw new Error("Expected the warm-up read to hit");
+
+		const workerGaps: number[] = [];
+		const inlineGaps: number[] = [];
+		for (let round = 0; round < 5; round++) {
+			workerStore.clearMemory("profile-1");
+			workerGaps.push(await measureGap(async () => await workerStore.get("profile-1")));
+			inlineGaps.push(await measureGap(() => readDiscoverSnapshot(raw, "profile-1")));
+		}
+
+		expect(median(workerGaps)).toBeLessThan(median(inlineGaps) / 2);
+	});
+
+	test("a slow worker reply does not overwrite a snapshot written while it was reading", async () => {
+		const view = enlargeView(await buildDiscoverFullView("profile-1"));
+		await store.put("profile-1", view, false, 1_000);
+		const oldRead = readDiscoverSnapshot(await Bun.file(snapshotPath("profile-1")).text(), "profile-1");
+		const worker = new FakeSnapshotWorker();
+		const racingStore = new DiscoverSnapshotStore(() => directory, { createWorker: () => worker });
+
+		const pending = racingStore.get("profile-1");
+		await worker.posted;
+		await racingStore.put("profile-1", view, false, 2_000);
+		worker.reply(oldRead);
+		await pending;
+
+		rmSync(snapshotPath("profile-1"));
+		expect((await racingStore.get("profile-1"))?.generatedAt).toBe(2_000);
 	});
 });

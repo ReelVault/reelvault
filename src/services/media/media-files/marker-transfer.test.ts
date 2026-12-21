@@ -20,9 +20,9 @@ function marker(overrides: Partial<MediaMarker> = {}): MediaMarker {
 	};
 }
 
-function validationCode(action: () => unknown): unknown {
+async function validationCode(action: () => Promise<unknown>): Promise<unknown> {
 	try {
-		action();
+		await action();
 	} catch (error) {
 		return (error as { code?: unknown }).code;
 	}
@@ -31,14 +31,14 @@ function validationCode(action: () => unknown): unknown {
 }
 
 describe("marker NDJSON transfer", () => {
-	test("serializes one marker per line without server-owned fields and reads it back", () => {
+	test("serializes one marker per line without server-owned fields and reads it back", async () => {
 		const text = serializeMarkersNdjson([marker(), marker({ id: "marker-2", mediaFileId: "file-2", type: "credits", label: "Ending" })]);
 
 		expect(text.endsWith("\n")).toBe(true);
 		expect(text).not.toContain("createdAt");
 		expect(text).not.toContain('"id"');
 
-		const entries = parseMarkersNdjson(text);
+		const entries = await parseMarkersNdjson(text);
 		expect(entries).toEqual([
 			{
 				mediaFileId: "file-1",
@@ -51,15 +51,15 @@ describe("marker NDJSON transfer", () => {
 		]);
 	});
 
-	test("an empty export is an empty file", () => {
+	test("an empty export is an empty file", async () => {
 		expect(serializeMarkersNdjson([])).toBe("");
-		expect(parseMarkersNdjson("")).toEqual([]);
+		expect(await parseMarkersNdjson("")).toEqual([]);
 	});
 
-	test("refuses the whole file when a line is invalid, naming the line", () => {
+	test("refuses the whole file when a line is invalid, naming the line", async () => {
 		const text = `${JSON.stringify({ mediaFileId: "file-1", type: "intro", startSeconds: 0, endSeconds: 5 })}\nnot json\n`;
 
-		expect(() => parseMarkersNdjson(text)).toThrow(
+		await expect(parseMarkersNdjson(text)).rejects.toThrow(
 			expect.objectContaining({
 				category: "validation",
 				code: "media.markers_import_invalid",
@@ -68,22 +68,22 @@ describe("marker NDJSON transfer", () => {
 		);
 	});
 
-	test("rejects a missing media file id, an unknown type and an end before the start", () => {
-		expect(() => parseMarkersNdjson(JSON.stringify({ type: "intro", startSeconds: 0, endSeconds: 5 }))).toThrow(
+	test("rejects a missing media file id, an unknown type and an end before the start", async () => {
+		await expect(parseMarkersNdjson(JSON.stringify({ type: "intro", startSeconds: 0, endSeconds: 5 }))).rejects.toThrow(
 			expect.objectContaining({
 				category: "validation",
 				code: "media.markers_import_invalid",
 				params: { line: 1, reason: "media_file_id_missing" },
 			}),
 		);
-		expect(() => parseMarkersNdjson(JSON.stringify({ mediaFileId: "f", type: "ending", startSeconds: 0, endSeconds: 5 }))).toThrow(
+		await expect(parseMarkersNdjson(JSON.stringify({ mediaFileId: "f", type: "ending", startSeconds: 0, endSeconds: 5 }))).rejects.toThrow(
 			expect.objectContaining({
 				category: "validation",
 				code: "media.markers_import_invalid",
 				params: { line: 1, reason: "invalid_marker" },
 			}),
 		);
-		expect(() => parseMarkersNdjson(JSON.stringify({ mediaFileId: "f", type: "intro", startSeconds: 9, endSeconds: 5 }))).toThrow(
+		await expect(parseMarkersNdjson(JSON.stringify({ mediaFileId: "f", type: "intro", startSeconds: 9, endSeconds: 5 }))).rejects.toThrow(
 			expect.objectContaining({
 				category: "validation",
 				code: "media.markers_import_invalid",
@@ -92,16 +92,16 @@ describe("marker NDJSON transfer", () => {
 		);
 	});
 
-	test("nulls from an export mean unset, so they do not fail the import", () => {
-		const [entry] = parseMarkersNdjson(
+	test("nulls from an export mean unset, so they do not fail the import", async () => {
+		const [entry] = await parseMarkersNdjson(
 			JSON.stringify({ mediaFileId: "f", type: "recap", startSeconds: 1, endSeconds: 2, label: null, pluginId: null }),
 		);
 
 		expect(entry?.marker).toEqual({ type: "recap", startSeconds: 1, endSeconds: 2 });
 	});
 
-	test("groups markers by media file in file order", () => {
-		const entries = parseMarkersNdjson(
+	test("groups markers by media file in file order", async () => {
+		const entries = await parseMarkersNdjson(
 			[
 				JSON.stringify({ mediaFileId: "a", type: "intro", startSeconds: 0, endSeconds: 1 }),
 				JSON.stringify({ mediaFileId: "b", type: "recap", startSeconds: 0, endSeconds: 1 }),
@@ -115,10 +115,31 @@ describe("marker NDJSON transfer", () => {
 		expect(grouped.get("a")?.map((item) => item.type)).toEqual(["intro", "credits"]);
 	});
 
-	test("refuses a file past the line cap", () => {
+	test("refuses a file past the line cap", async () => {
 		const line = JSON.stringify({ mediaFileId: "f", type: "intro", startSeconds: 0, endSeconds: 1 });
 		const text = Array.from({ length: MARKER_TRANSFER_MAX_LINES + 1 }, () => line).join("\n");
 
-		expect(validationCode(() => parseMarkersNdjson(text))).toBe("media.markers_import_too_large");
+		expect(await validationCode(() => parseMarkersNdjson(text))).toBe("media.markers_import_too_large");
+	});
+
+	test("hands the event loop back between parse slices", async () => {
+		const line = JSON.stringify({ mediaFileId: "f", type: "intro", startSeconds: 0, endSeconds: 1 });
+		const text = Array.from({ length: MARKER_TRANSFER_MAX_LINES }, () => line).join("\n");
+
+		// Every macrotask the parser lets run counts one turn: a parse that never yields
+		// leaves the counter at its first tick no matter how long it held the loop.
+		let turns = 0;
+		let running = true;
+		const tick = () => {
+			turns++;
+			if (running) setImmediate(tick);
+		};
+		setImmediate(tick);
+
+		const entries = await parseMarkersNdjson(text);
+		running = false;
+
+		expect(entries).toHaveLength(50_000);
+		expect(turns).toBeGreaterThan(1);
 	});
 });

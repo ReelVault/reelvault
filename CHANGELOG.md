@@ -486,6 +486,7 @@
 
 ### Performance
 
+- **Discover snapshots and marker imports no longer stall the server** - the snapshot read/validate runs in a worker (max event-loop gap 4.71 -> 0.07 ms on a 466 KB snapshot) and the marker NDJSON parse yields every 2 ms (34.55 -> 1.09 ms for 50,000 lines), for +0.6/+1.9 ms of wall time.
 - **Artifact reads and list rows stop repeating work** - a sidecar sprite GET drops from 2 statements to 0 warm (0.11-0.13 -> 0.028-0.032 ms) through a bounded artifact-row cache and a generation-keyed library-paths cache, and the list/by-id routes hoist or thread values they already have (adminFragments once per page, the profile policy once per GET).
 - **The update disk check walks the previous tree once per swap state** - the guard memoizes its walk per install root and swap signature (**15,000 -> 5,007** stats and 140.8 -> 45.9 ms across one preview+confirm flow), overlaps the independent reads, aborts the walk on deadline, and also checks the disk that holds the downloaded archives.
 - **The log and diagnostics bundles zip with the native archive** - fflate's JS zip is replaced by `Bun.Archive` at the measured level 6: diagnostics 41.1 -> 2.9 ms (14x), 36 MiB of logs 567.8 -> 20.7 ms (27x), and the archives are 19-28% smaller.

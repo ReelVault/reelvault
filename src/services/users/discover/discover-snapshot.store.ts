@@ -1,10 +1,6 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 
-import { type DiscoverResponse, DiscoverResponseSchema } from "@reelvault/sdk/common";
-import { FormatRegistry } from "@sinclair/typebox";
-import { Value } from "@sinclair/typebox/value";
-
 import { serverConfig } from "@/config/server/server.config";
 import { HOUR } from "@/config/server/server.constants";
 import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
@@ -24,22 +20,29 @@ import {
 	DISCOVER_SNAPSHOT_SWEEP_MAX_ENTRIES,
 	DISCOVER_SNAPSHOT_VERSION,
 	type DiscoverSnapshot,
-	type DiscoverSnapshotFile,
 	type DiscoverView,
 } from "./discover-snapshot.types";
+import {
+	type DiscoverSnapshotRead,
+	type DiscoverSnapshotWorkerRequest,
+	type DiscoverSnapshotWorkerResponse,
+	MEMORY_HEAP_FACTOR,
+	readDiscoverSnapshot,
+	serializeView,
+} from "./discover-snapshot.utils";
 
-// The SDK wire-timestamp format, registered for raw `Value.Check` calls outside Elysia.
-const WIRE_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
-FormatRegistry.Set("date-time", (value: string) => WIRE_TIMESTAMP.test(value) && !Number.isNaN(Date.parse(value)));
+/**
+ * A snapshot below this size parses fast enough that a worker round trip would
+ * cost more latency than the stall it removes (the parse is ~1.3 ms at 128 KiB).
+ * Lengths are characters, a lower bound on the UTF-8 bytes the file cap counts.
+ */
+export const DISCOVER_SNAPSHOT_WORKER_MIN_LENGTH = 128 * 1024;
 
-const DATE_TAG = "__rvDiscoverDate";
-/** A serialized view occupies roughly three times its JSON bytes once parsed into objects and Dates. */
-const MEMORY_HEAP_FACTOR = 3;
+/** A read worker that never answers within this budget loses its request; the caller falls back to the inline read. */
+const WORKER_READ_TIMEOUT_MS = 30_000;
 
-export function weighDiscoverSnapshot(view: DiscoverView): number {
-	return Buffer.byteLength(serializeView(view), "utf8") * MEMORY_HEAP_FACTOR;
-}
-const SHRINK_LIMITS = [25, 10, 5, 1] as const;
+/** An idle worker is terminated this long after its last read, so a one-off read does not retain it for the process life. */
+const WORKER_IDLE_TIMEOUT_MS = 120_000;
 
 export function snapshotCacheBudgets(resources: Pick<SystemResourcesService, "getRamScaled">): { maxWeight: number; maxSize: number } {
 	return {
@@ -47,27 +50,6 @@ export function snapshotCacheBudgets(resources: Pick<SystemResourcesService, "ge
 		maxWeight: resources.getRamScaled(2 * MIB, 4 * MIB, 16 * MIB),
 		maxSize: resources.getRamScaled(1, 4, 16),
 	};
-}
-
-/**
- * Dates stay Dates across a JSON round-trip. `JSON.stringify` calls `toJSON`
- * before the replacer, so the Date is read from the holder rather than `value`.
- */
-function dateReplacer(this: Record<string, unknown>, key: string, value: unknown): unknown {
-	const original = this[key];
-
-	return original instanceof Date ? { [DATE_TAG]: original.toISOString() } : value;
-}
-
-function dateReviver(_key: string, value: unknown): unknown {
-	if (isRecord(value) && typeof value[DATE_TAG] === "string") return new Date(value[DATE_TAG]);
-
-	return value;
-}
-
-/** One canonical string serves both the checksum and the verification on read. */
-function serializeView(view: DiscoverView): string {
-	return JSON.stringify(view, dateReplacer);
 }
 
 /**
@@ -113,50 +95,30 @@ function truncateView(view: DiscoverView, limit: number): DiscoverView {
 	};
 }
 
-/** Stored rows were built with the badge call-outs, but the SDK response schema does not type them; older files may omit them, so they default to null. */
-function withBadges(rows: DiscoverResponse["recentlyAddedMovies"]): DiscoverView["recentlyAddedMovies"] {
-	return rows.map((row) => ({
-		...row,
-		latestMediaCreatedAt: "latestMediaCreatedAt" in row && typeof row.latestMediaCreatedAt === "string" ? row.latestMediaCreatedAt : null,
-		newContent: "newContent" in row && (row.newContent === "title" || row.newContent === "episodes") ? row.newContent : null,
-	}));
+const SHRINK_LIMITS = [25, 10, 5, 1] as const;
+
+/** The slice of `Worker` the read drives, so a test can supply its own transport. */
+export interface DiscoverSnapshotWorkerHandle {
+	postMessage(message: DiscoverSnapshotWorkerRequest): void;
+	terminate(): void;
+	unref?(): void;
+	addEventListener(type: "message", listener: (event: MessageEvent<DiscoverSnapshotWorkerResponse>) => void): void;
+	addEventListener(type: "error", listener: (event: ErrorEvent) => void): void;
 }
 
-function toDiscoverView(view: DiscoverResponse): DiscoverView {
-	return {
-		...view,
-		recentlyAddedMovies: withBadges(view.recentlyAddedMovies),
-		recentlyAddedShows: withBadges(view.recentlyAddedShows),
-		recommendations: withBadges(view.recommendations),
-		recommendedMovies: view.recommendedMovies === undefined ? undefined : withBadges(view.recommendedMovies),
-		recommendedShows: view.recommendedShows === undefined ? undefined : withBadges(view.recommendedShows),
-		trending: withBadges(view.trending),
-	};
+interface PendingSnapshotRead {
+	resolve: (read: DiscoverSnapshotRead) => void;
+	reject: (error: unknown) => void;
+	timer: ReturnType<typeof setTimeout>;
 }
 
-function parseSnapshotFile(raw: string, profileId: string): DiscoverSnapshotFile | null {
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(raw, dateReviver);
-	} catch {
-		return null;
-	}
-	if (!isRecord(parsed)) return null;
-	if (parsed.version !== DISCOVER_SNAPSHOT_VERSION || parsed.profileId !== profileId) return null;
-	if (typeof parsed.generatedAt !== "string" || typeof parsed.checksum !== "string") return null;
-	if (typeof parsed.dirty !== "boolean" || !Value.Check(DiscoverResponseSchema, parsed.view)) return null;
+function createSnapshotReadWorker(): DiscoverSnapshotWorkerHandle {
+	return new Worker(new URL("./discover-snapshot.worker.ts", import.meta.url).href, { name: "discover-snapshot-read" });
+}
 
-	const generatedAt = Date.parse(parsed.generatedAt);
-	if (!Number.isFinite(generatedAt)) return null;
-
-	return {
-		version: DISCOVER_SNAPSHOT_VERSION,
-		profileId,
-		generatedAt: parsed.generatedAt,
-		checksum: parsed.checksum,
-		dirty: parsed.dirty,
-		view: parsed.view,
-	};
+/** The reply's discriminant is the only shape the store acts on; the payload is its own worker's. */
+function isSnapshotRead(value: unknown): value is DiscoverSnapshotRead {
+	return isRecord(value) && (value.status === "missing" || value.status === "checksum-mismatch" || value.status === "ok");
 }
 
 /**
@@ -169,17 +131,27 @@ export interface DiscoverSnapshotStoreOptions {
 	readonly resources?: Pick<SystemResourcesService, "getRamScaled">;
 	readonly maxWeight?: number;
 	readonly maxSize?: number;
+	/** Worker factory, so tests can drive the read reply and its failure path; the default spawns the real read worker. */
+	readonly createWorker?: (() => DiscoverSnapshotWorkerHandle) | undefined;
 }
 
 export class DiscoverSnapshotStore {
 	private readonly logger = createLogger("DiscoverSnapshotStore");
 	private readonly memory: MemoryCache<{ view: DiscoverView; generatedAt: number; weight: number }>;
 	private readonly staleProfiles = new Set<string>();
+	private readonly createWorker: () => DiscoverSnapshotWorkerHandle;
+	private readonly pendingReads = new Map<number, PendingSnapshotRead>();
 	private allProfilesDirty = false;
 	private directoryProvider: () => string;
+	private worker: DiscoverSnapshotWorkerHandle | null = null;
+	private workerIdleTimer: ReturnType<typeof setTimeout> | null = null;
+	private nextReadId = 0;
+	/** Bumped whenever the memory cache is replaced or cleared, so a slow worker reply cannot overwrite newer state. */
+	private revision = 0;
 
 	constructor(directoryProvider: () => string = () => serverConfig.paths.cache, options: DiscoverSnapshotStoreOptions = {}) {
 		this.directoryProvider = directoryProvider;
+		this.createWorker = options.createWorker ?? createSnapshotReadWorker;
 		const budgets = snapshotCacheBudgets(options.resources ?? systemResourcesService);
 		this.memory = new MemoryCache<{ view: DiscoverView; generatedAt: number; weight: number }>({
 			ttlMs: DISCOVER_SNAPSHOT_INACTIVE_TTL_MS,
@@ -201,23 +173,22 @@ export class DiscoverSnapshotStore {
 		const cached = this.memory.get(profileId);
 		if (cached) return { view: cached.view, generatedAt: cached.generatedAt, stale: this.isStale(profileId, cached.generatedAt) };
 
-		const file = parseSnapshotFile(await this.readDisk(profileId), profileId);
-		if (!file) return null;
+		const revision = this.revision;
+		const read = await this.readValidated(profileId);
 
-		const view = toDiscoverView(file.view);
-
-		const generatedAt = Date.parse(file.generatedAt);
-		const viewJson = serializeView(view);
-		if (createHash("sha256").update(viewJson).digest("hex") !== file.checksum) {
+		if (read.status === "checksum-mismatch") {
 			this.logger.warn("Discover snapshot checksum mismatch — rebuilding", { profileId });
 
 			return null;
 		}
+		if (read.status === "missing") return null;
 
-		const weight = Buffer.byteLength(viewJson, "utf8") * MEMORY_HEAP_FACTOR;
-		this.memory.set(profileId, { view, generatedAt, weight });
+		// A put or clear during the read owns the memory cache now; this older view must not overwrite it.
+		if (this.revision === revision) {
+			this.memory.set(profileId, { view: read.view, generatedAt: read.generatedAt, weight: read.weight });
+		}
 
-		return { view, generatedAt, stale: file.dirty || this.isStale(profileId, generatedAt) };
+		return { view: read.view, generatedAt: read.generatedAt, stale: read.dirty || this.isStale(profileId, read.generatedAt) };
 	}
 
 	/** Writes via a temp file and atomic rename, then warms the in-memory LRU. */
@@ -228,6 +199,7 @@ export class DiscoverSnapshotStore {
 		await createDirectory(this.directoryProvider());
 		await writeFileAtomic(this.snapshotPath(profileId), envelope.body, { chmod: 0o600 });
 
+		this.revision += 1;
 		this.memory.set(profileId, { view: envelope.view, generatedAt, weight: envelope.weight });
 		if (dirty) this.staleProfiles.add(profileId);
 		else this.staleProfiles.delete(profileId);
@@ -254,6 +226,7 @@ export class DiscoverSnapshotStore {
 
 	/** Drops only the in-memory copy and the stale flag; the disk snapshot stays readable. */
 	clearMemory(profileId?: string): void {
+		this.revision += 1;
 		if (profileId) {
 			this.memory.delete(profileId);
 			this.staleProfiles.delete(profileId);
@@ -290,8 +263,9 @@ export class DiscoverSnapshotStore {
 
 			this.memory.delete(profileId);
 			this.staleProfiles.delete(profileId);
-			swept++;
+			swept += 1;
 		}
+		if (swept > 0) this.revision += 1;
 
 		return orphans.length;
 	}
@@ -301,6 +275,106 @@ export class DiscoverSnapshotStore {
 		const now = Date.now();
 
 		return this.memory.values().map((snapshot) => Math.max(0, now - snapshot.generatedAt));
+	}
+
+	/**
+	 * Reads and validates one disk snapshot. The parse, schema check, badge map,
+	 * re-serialization and checksum are one long synchronous pass, so a snapshot
+	 * large enough to stall the loop is read by a worker; the inline read is the
+	 * fallback (worker failure) and the path for small snapshots and worker
+	 * threads, where blocking harms nothing.
+	 */
+	private async readValidated(profileId: string): Promise<DiscoverSnapshotRead> {
+		const raw = await this.readDisk(profileId);
+		if (Bun.isMainThread && raw.length >= DISCOVER_SNAPSHOT_WORKER_MIN_LENGTH) {
+			try {
+				return await this.readInWorker(raw, profileId);
+			} catch (error) {
+				this.logger.warn("Discover snapshot read worker failed; falling back to the inline read", { err: error });
+			}
+		}
+
+		return readDiscoverSnapshot(raw, profileId);
+	}
+
+	private readInWorker(raw: string, profileId: string): Promise<DiscoverSnapshotRead> {
+		const worker = this.ensureWorker();
+		const id = ++this.nextReadId;
+		this.clearWorkerIdleTimer();
+
+		return new Promise<DiscoverSnapshotRead>((resolve, reject) => {
+			const timer = setTimeout(() => this.terminateWorker(new Error("Discover snapshot read worker timed out")), WORKER_READ_TIMEOUT_MS);
+			timer.unref();
+			this.pendingReads.set(id, { resolve, reject, timer });
+			try {
+				const post = worker.postMessage.bind(worker);
+				post({ id, raw, profileId });
+			} catch (error) {
+				this.terminateWorker(error);
+			}
+		});
+	}
+
+	private ensureWorker(): DiscoverSnapshotWorkerHandle {
+		if (this.worker) return this.worker;
+
+		const worker = this.createWorker();
+		// An idle worker must not hold the process open.
+		worker.unref?.();
+		worker.addEventListener("message", (event) => this.onWorkerMessage(event));
+		worker.addEventListener("error", (event) => this.onWorkerError(event));
+		this.worker = worker;
+
+		return worker;
+	}
+
+	private onWorkerMessage(event: MessageEvent<DiscoverSnapshotWorkerResponse>): void {
+		const response: unknown = event.data;
+		if (!isRecord(response) || typeof response.id !== "number" || !isSnapshotRead(response.read)) return;
+
+		const pending = this.pendingReads.get(response.id);
+		if (!pending) return;
+
+		this.pendingReads.delete(response.id);
+		clearTimeout(pending.timer);
+		pending.resolve(response.read);
+		this.scheduleWorkerIdleTermination();
+	}
+
+	private onWorkerError(event: ErrorEvent): void {
+		this.terminateWorker(new Error(event.message || "Discover snapshot read worker failed"));
+	}
+
+	/** Retires the worker and fails every request queued on it; callers fall back to the inline read. */
+	private terminateWorker(reason: unknown): void {
+		const worker = this.worker;
+		this.worker = null;
+		this.clearWorkerIdleTimer();
+		for (const pending of this.pendingReads.values()) {
+			clearTimeout(pending.timer);
+			pending.reject(reason);
+		}
+		this.pendingReads.clear();
+		worker?.terminate();
+	}
+
+	private scheduleWorkerIdleTermination(): void {
+		this.clearWorkerIdleTimer();
+		if (this.pendingReads.size > 0) return;
+
+		this.workerIdleTimer = setTimeout(() => {
+			this.workerIdleTimer = null;
+			this.worker?.terminate();
+			this.worker = null;
+		}, WORKER_IDLE_TIMEOUT_MS);
+		this.workerIdleTimer.unref();
+	}
+
+	private clearWorkerIdleTimer(): void {
+		if (!this.workerIdleTimer) return;
+
+		clearTimeout(this.workerIdleTimer);
+		this.workerIdleTimer = null;
 	}
 
 	private fitToCap(
