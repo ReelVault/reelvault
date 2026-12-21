@@ -296,24 +296,29 @@ export class WorkerPollingService {
 	 * A worker id can be briefly absent while a plugin reloads, and the explicit
 	 * `unregisterWorker` path already cancels its pending jobs as the fast path.
 	 * Only jobs still pending after a full grace window are truly orphaned. Each
-	 * id is then handled once per process: a long-lived poll loop must neither
-	 * rewrite those rows again nor repeat the warning on every tick.
+	 * id is then handled once per registration: a long-lived poll loop must
+	 * neither rewrite those rows again nor repeat the warning on every tick,
+	 * while a worker that comes back starts over. A re-registration is only
+	 * observed when the worker has due work, so a mark can outlive a comeback
+	 * that never polls in.
 	 */
 	private async handleUnregisteredWorker(workerId: string, now: Date): Promise<void> {
 		if (this.terminalizedUnregistered.has(workerId)) return;
 
-		let firstSeenAt = this.unregisteredSeenAt.get(workerId);
-		if (firstSeenAt === undefined) {
-			firstSeenAt = now.getTime();
-			this.unregisteredSeenAt.set(workerId, firstSeenAt);
-		}
+		const firstSeenAt = this.unregisteredSeenAt.get(workerId) ?? now.getTime();
+		this.unregisteredSeenAt.set(workerId, firstSeenAt);
 		if (now.getTime() - firstSeenAt < serverConfig.workers.scheduling.unregisteredGraceMs) return;
 
-		this.terminalizedUnregistered.add(workerId);
 		try {
 			const failed = await terminalizePendingForUnregisteredWorker(workerId);
+			// Marked only after the write succeeded: a failed attempt must be
+			// retried instead of being skipped for the process lifetime.
+			this.terminalizedUnregistered.add(workerId);
 			this.logger.warn("Pending jobs of an unregistered worker were failed", { workerId, failed });
 		} catch (error) {
+			// Back off one grace window before retrying: a permanently failing
+			// write must not retry (and log) on every poll.
+			this.unregisteredSeenAt.set(workerId, now.getTime());
 			this.logger.error("Could not terminalize pending jobs of an unregistered worker", error, { workerId });
 		}
 	}
@@ -366,8 +371,10 @@ export class WorkerPollingService {
 
 				continue;
 			}
-			// A worker that came back must get a fresh grace window if it disappears again.
+			// A worker that came back must get a fresh grace window and a fresh
+			// terminalize attempt if it disappears again.
 			this.unregisteredSeenAt.delete(workerId);
+			this.terminalizedUnregistered.delete(workerId);
 
 			// A paced worker (trickplay) waits out its cooldown here: its pending
 			// backlog is left alone instead of being postponed after every finished job.

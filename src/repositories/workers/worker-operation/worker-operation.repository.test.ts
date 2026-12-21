@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
 
+import { serverConstants } from "@/config/server/server.constants";
 import type { DatabaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
+import { withTopLevelTransactionCount } from "../../../../tests/helpers/transaction-count.helper";
 import { workerOperationRepository } from "./worker-operation.repository";
 
 const testDb = useTestDatabase();
@@ -256,7 +258,117 @@ describe("workerOperationRepository purge counts", () => {
 	});
 });
 
+/**
+ * Seeds `count` terminal operations (optionally with jobs) through raw prepared
+ * statements: more than one chunk of the query chunk size, where the query
+ * builder per row would dominate the test.
+ */
+function seedOperationBacklog(
+	db: DatabaseFactory["sqlite"],
+	count: number,
+	options: { retentionSecondsFromNow: number | null; jobsPerOperation?: number; nowSeconds: number },
+): void {
+	const insertJob = db.prepare(
+		"INSERT INTO worker_jobs (id, worker_id, operation_id, data, status, run_at, created_at, updated_at) VALUES (?, 'w-retention', ?, '{}', 'completed', 0, ?, ?)",
+	);
+	db.transaction(() => {
+		for (let index = 0; index < count; index++) {
+			const id = `op-${index}`;
+			insertOperation(db, id, "completed", options.retentionSecondsFromNow, options.nowSeconds);
+			for (let job = 0; job < (options.jobsPerOperation ?? 0); job++) {
+				insertJob.run(`job-${index}-${job}`, id, options.nowSeconds, options.nowSeconds);
+			}
+		}
+	})();
+}
+
+function rowCount(db: DatabaseFactory["sqlite"], table: "worker_operations" | "worker_jobs"): number {
+	return (db.query(`SELECT count(*) AS n FROM ${table}`).get() as { n: number }).n;
+}
+
+/**
+ * Runs `work` counting its top-level transactions with a 0 ms timer pending:
+ * the timer only runs if the loop is handed back between chunks.
+ */
+async function withPendingTimer<T>(work: () => Promise<T>): Promise<{ result: T; count: number; timerRan: boolean }> {
+	let timerRan = false;
+	const timer = setTimeout(() => {
+		timerRan = true;
+	}, 0);
+	try {
+		const { result, count } = await withTopLevelTransactionCount(work);
+
+		return { result, count, timerRan };
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 describe("workerOperationRepository retention", () => {
+	test("stamps a multi-chunk terminal backlog in one bounded transaction per chunk", async () => {
+		const db = testDb.sqlite();
+		const now = Math.floor(Date.now() / 1000);
+		const operationCount = serverConstants.database.queryChunkSize + 1;
+		seedOperationBacklog(db, operationCount, { retentionSecondsFromNow: null, nowSeconds: now });
+
+		const {
+			result: stamped,
+			count,
+			timerRan,
+		} = await withPendingTimer(async () => await workerOperationRepository.finalizeTerminalOperations(new Date(now * 1000)));
+
+		expect(stamped).toBe(operationCount);
+		// Two chunks, so two bounded transactions; the whole-backlog transaction is what this pins.
+		expect(count).toBe(2);
+		expect(timerRan).toBe(true);
+		const unstamped = db.query("SELECT count(*) AS n FROM worker_operations WHERE retention_until IS NULL").get() as { n: number };
+		expect(unstamped.n).toBe(0);
+	});
+
+	test("deletes a multi-chunk expired backlog with its jobs in one bounded transaction per chunk", async () => {
+		const db = testDb.sqlite();
+		const now = Math.floor(Date.now() / 1000);
+		const operationCount = serverConstants.database.queryChunkSize + 1;
+		const jobsPerOperation = 2;
+		seedOperationBacklog(db, operationCount, { retentionSecondsFromNow: -86_400, jobsPerOperation, nowSeconds: now });
+
+		const {
+			result: deleted,
+			count,
+			timerRan,
+		} = await withPendingTimer(async () => await workerOperationRepository.cleanupExpired(new Date(now * 1000)));
+
+		expect(deleted).toBe(operationCount);
+		expect(count).toBe(2);
+		expect(timerRan).toBe(true);
+		expect(rowCount(db, "worker_operations")).toBe(0);
+		expect(rowCount(db, "worker_jobs")).toBe(0);
+	});
+
+	test("keeps an operation resumed between two chunks with its jobs", async () => {
+		const db = testDb.sqlite();
+		const now = Math.floor(Date.now() / 1000);
+		const originalChunkSize = serverConstants.database.queryChunkSize;
+		// Two operations per chunk, so the third one is only deleted by the second chunk.
+		serverConstants.database.queryChunkSize = 2;
+		try {
+			seedOperationBacklog(db, 3, { retentionSecondsFromNow: -86_400, jobsPerOperation: 2, nowSeconds: now });
+			// The first chunk's job delete resumes the third operation: the resume
+			// commits with chunk one, before chunk two runs.
+			db.run(
+				"CREATE TRIGGER resume_between_chunks AFTER DELETE ON worker_jobs WHEN old.operation_id = 'op-0' BEGIN UPDATE worker_operations SET status = 'pending', retention_until = NULL WHERE id = 'op-2'; END",
+			);
+
+			const deleted = await workerOperationRepository.cleanupExpired(new Date(now * 1000));
+
+			expect(deleted).toBe(2);
+			expect(existingIds(db)).toEqual(["op-2"]);
+			expect(rowCount(db, "worker_jobs")).toBe(2);
+		} finally {
+			serverConstants.database.queryChunkSize = originalChunkSize;
+		}
+	});
+
 	test("expired retention never removes pending or running operations", async () => {
 		const db = testDb.sqlite();
 		const now = Math.floor(Date.now() / 1000);

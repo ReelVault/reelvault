@@ -490,6 +490,7 @@
 
 ### Performance
 
+- **Retention and progress writes stop blocking the loop** - the daily cleanup runs in guarded chunks with a loop yield: max timer gap at 100k jobs 812.0 -> 245.3 ms, and a 32-entry progress batch issues 34 UPDATEs instead of 64 (same final percent); a failed terminalize backs off one grace window.
 - **The orphan subtitle sweep walks each root once and rendition deletes stop probing** - one merged walk halves readdir/stat of the daily job (204 -> 102 calls, 7.95 -> 2.31 ms on a 100-sidecar fixture) and a tri-state delete removes 2 stats per deleted rendition; the dead hasCachedSubtitleVtt export is gone.
 - **Plugin loading scales with the number of plugins** - UI manifest tags are memoized and the auth-provider/service buses are listed only when the manifest declares them: registry load 1.8-2.2x and the no-contributes reconcile 123-406x faster at 50/100 plugins, with identical registries.
 - **An update overlaps its pre-update backup with the download and leaves the discard cleanup off the boot path** - time-to-swap 874.5 -> 471.8 ms with a throttled download; boot cleanup of a 5,000-file discard tree 15.03 -> 0.01 ms before listen; the swap path makes 20 fewer filesystem calls.

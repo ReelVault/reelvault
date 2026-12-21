@@ -31,6 +31,9 @@ const secondDefinition: WorkerDefinition = { ...definition, id: "w-poll-2" };
 const thirdDefinition: WorkerDefinition = { ...definition, id: "w-poll-3" };
 const protectedDefinition: WorkerDefinition = { ...definition, id: "stream-init" };
 const metadataDefinition: WorkerDefinition = { ...definition, id: "metadata-refresh" };
+const unknownDefinition: WorkerDefinition = { ...definition, id: "w-unknown" };
+/** Whether "w-unknown" is registered again; the unregistered-worker tests flip it. */
+let unknownWorkerRegistered = false;
 const pacedPacing: WorkerClaimPacing = { cooldownMs: () => 5_000, pausedUntilMs: 0 };
 const pacedDefinition: WorkerDefinition = withClaimPacing({ ...definition, id: "w-paced", concurrency: 1 }, pacedPacing);
 
@@ -52,12 +55,21 @@ beforeEach(() => {
 					if (id === protectedDefinition.id) return protectedDefinition;
 					if (id === metadataDefinition.id) return metadataDefinition;
 					if (id === pacedDefinition.id) return pacedDefinition;
+					if (id === unknownDefinition.id && unknownWorkerRegistered) return unknownDefinition;
 
 					return undefined;
 				},
 				// The flooding workers come before the protected one on purpose:
 				// claim order alone must never let them take every slot.
-				getAll: () => [definition, secondDefinition, thirdDefinition, protectedDefinition, metadataDefinition, pacedDefinition],
+				getAll: () => [
+					definition,
+					secondDefinition,
+					thirdDefinition,
+					protectedDefinition,
+					metadataDefinition,
+					pacedDefinition,
+					...(unknownWorkerRegistered ? [unknownDefinition] : []),
+				],
 			},
 			pool: {
 				get totalRunningCount() {
@@ -79,6 +91,7 @@ beforeEach(() => {
 	maxRunning = 0;
 	activeJobIds = [];
 	pacedPacing.pausedUntilMs = 0;
+	unknownWorkerRegistered = false;
 });
 
 afterEach(() => {
@@ -452,6 +465,59 @@ describe("WorkerPollingService unregistered workers", () => {
 
 			expect((await jobRow("job-late"))?.status).toBe("pending");
 			expect(warnings).toBe(1);
+		} finally {
+			await polling.stop();
+		}
+	});
+
+	test("retries terminalizing an unregistered worker's jobs after the write fails", async () => {
+		setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+		await insertJob("job-retry", "w-unknown");
+		const polling = new WorkerPollingService();
+		polling.start();
+		try {
+			await polling.poll(); // opens the grace window
+			db.sqlite().run(
+				"CREATE TRIGGER fail_worker_jobs_update BEFORE UPDATE ON worker_jobs BEGIN SELECT RAISE(ABORT, 'injected write failure'); END",
+			);
+			setSystemTime(new Date("2026-01-01T00:01:01.000Z"));
+			await polling.poll(); // the terminalize write rejects
+			expect((await jobRow("job-retry"))?.status).toBe("pending");
+
+			db.sqlite().run("DROP TRIGGER fail_worker_jobs_update");
+			setSystemTime(new Date("2026-01-01T00:02:02.000Z"));
+			await polling.poll(); // the next discovery sweep retries it
+			expect((await jobRow("job-retry"))?.status).toBe("failed");
+		} finally {
+			db.sqlite().run("DROP TRIGGER IF EXISTS fail_worker_jobs_update");
+			await polling.stop();
+		}
+	});
+
+	test("terminalizes again after the worker re-registers and disappears", async () => {
+		setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+		await insertJob("job-first", "w-unknown");
+		const polling = new WorkerPollingService();
+		polling.start();
+		try {
+			await polling.poll(); // opens the grace window
+			setSystemTime(new Date("2026-01-01T00:01:01.000Z"));
+			await polling.poll(); // first terminalize
+			expect((await jobRow("job-first"))?.status).toBe("failed");
+
+			unknownWorkerRegistered = true;
+			await insertJob("job-revived", "w-unknown");
+			setSystemTime(new Date("2026-01-01T00:01:02.000Z"));
+			await polling.poll(); // the worker is back: its handled mark is cleared and its job is claimed
+			expect(started).toContain("job-revived");
+
+			unknownWorkerRegistered = false;
+			await insertJob("job-second", "w-unknown");
+			setSystemTime(new Date("2026-01-01T00:02:03.000Z"));
+			await polling.poll(); // the next discovery sweep opens a fresh grace window
+			setSystemTime(new Date("2026-01-01T00:03:05.000Z"));
+			await polling.poll(); // second terminalize
+			expect((await jobRow("job-second"))?.status).toBe("failed");
 		} finally {
 			await polling.stop();
 		}

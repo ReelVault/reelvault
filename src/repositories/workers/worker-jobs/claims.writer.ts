@@ -285,6 +285,10 @@ export async function updateProgressBatch(entries: readonly ProgressUpdate[]): P
 	if (entries.length === 0) return;
 
 	await databaseFactory.transaction(async (tx) => {
+		// The operation row is a last-write-wins progress set: only the final
+		// matched percent per operation is observable, so it is applied once
+		// after the loop instead of once per entry.
+		const finalPercentByOperation = new Map<string, number>();
 		for (const entry of entries) {
 			// The operation row follows only when this attempt still owns the job: a
 			// stale handler from a force-released attempt must not move the
@@ -295,8 +299,11 @@ export async function updateProgressBatch(entries: readonly ProgressUpdate[]): P
 				.where(and(eq(items.id, entry.id), ...(entry.claimToken ? [eq(items.claimToken, entry.claimToken)] : [])))
 				.returning({ id: items.id });
 
-			if (updated.length > 0 && entry.operationId)
-				await workerOperationRepository.updateProgress(entry.operationId, entry.progressPercent, tx);
+			if (updated.length > 0 && entry.operationId) finalPercentByOperation.set(entry.operationId, entry.progressPercent);
+		}
+
+		for (const [operationId, progressPercent] of finalPercentByOperation) {
+			await workerOperationRepository.updateProgress(operationId, progressPercent, tx);
 		}
 	});
 }

@@ -8,6 +8,14 @@ import { forEachChunked } from "@/integrations/drizzle-orm/query/table-access/ch
 import type { TerminalRowsPurgeOptions } from "@/repositories/workers/worker-jobs.types";
 import { terminalStatusWhere } from "@/repositories/workers/worker-jobs.utils";
 import { jobs, operations, TERMINAL_STATUSES } from "@/repositories/workers/worker-operation.utils";
+import { createLoopYielder } from "@/utils/async/event-loop.utils";
+
+/**
+ * A chunk's delete is long enough on its own that every chunk is followed by an
+ * event-loop hand-back: without it the awaits between transactions are only
+ * microtasks and timers still wait for the whole sweep.
+ */
+const RETENTION_SLICE_MS = 0;
 
 /** Stamps terminal operations that have no retention deadline yet. Returns how many were stamped. */
 export async function finalizeTerminalOperations(now: Date = new Date(), retentionDays = 7): Promise<number> {
@@ -21,19 +29,28 @@ export async function finalizeTerminalOperations(now: Date = new Date(), retenti
 	if (matching.length === 0) return 0;
 
 	const ids = matching.map((m) => m.id);
-	// One transaction for all chunks: a failure midway must not stamp only part
-	// of the batch (the sweep would then re-stamp the rest next run anyway, but
-	// the read→write window also wants the immediate lock).
-	await databaseFactory.transaction(
-		async (tx) => {
-			await forEachChunked(ids, async (chunkIds) => {
-				await tx.update(operations).set({ retentionUntil, updatedAt: now }).where(inArray(operations.id, chunkIds));
-			});
-		},
-		{ immediate: true },
-	);
+	// One bounded transaction per chunk: a single transaction over every id
+	// blocks the maintenance worker's event loop for the whole stamp. The
+	// null-retention guard keeps it idempotent and the counter is reconciled
+	// from each chunk's changes, so a concurrently stamped row is counted once.
+	const yieldLoop = createLoopYielder(RETENTION_SLICE_MS);
+	let stamped = 0;
+	await forEachChunked(ids, async (chunkIds) => {
+		stamped += await databaseFactory.transaction(
+			async (tx) => {
+				const result = await tx
+					.update(operations)
+					.set({ retentionUntil, updatedAt: now })
+					.where(and(inArray(operations.id, chunkIds), isNull(operations.retentionUntil)));
 
-	return ids.length;
+				return result.changes;
+			},
+			{ immediate: true },
+		);
+		await yieldLoop();
+	});
+
+	return stamped;
 }
 
 /** Deletes expired terminal operations and their jobs. Returns how many operations were deleted. */
@@ -43,27 +60,43 @@ export async function cleanupExpiredOperations(now: Date = new Date(), retention
 	// (none), so it was a permanent no-op.
 	await finalizeTerminalOperations(now, retentionDays);
 
-	const expired = await databaseFactory
-		.getClient()
-		.select({ id: operations.id })
-		.from(operations)
-		// Only terminal operations age out: a resumed (or otherwise live)
-		// operation can carry a stale retention deadline and must never lose
-		// its row and jobs while pending/running.
-		.where(and(isNotNull(operations.retentionUntil), lt(operations.retentionUntil, now), inArray(operations.status, TERMINAL_STATUSES)));
+	const expired = await databaseFactory.getClient().select({ id: operations.id }).from(operations).where(expiredOperationsWhere(now));
 
 	if (expired.length === 0) return 0;
 
 	const ids = expired.map((e) => e.id);
 
-	return await databaseFactory.transaction(async (tx) => {
-		await forEachChunked(ids, async (chunkIds) => {
-			await tx.delete(jobs).where(inArray(jobs.operationId, chunkIds));
-			await tx.delete(operations).where(inArray(operations.id, chunkIds));
-		});
+	// One bounded transaction per chunk instead of one over the whole backlog:
+	// the delete of tens of thousands of jobs used to block the maintenance
+	// worker's event loop for its entire duration. The counter is reconciled
+	// from each chunk's changes, so concurrently removed operations are not
+	// reported as deleted.
+	const yieldLoop = createLoopYielder(RETENTION_SLICE_MS);
+	let deletedOperations = 0;
+	await forEachChunked(ids, async (chunkIds) => {
+		deletedOperations += await databaseFactory.transaction(async (tx) => {
+			// Re-assert the expiry inside the chunk: a resume committed after the
+			// read above must keep its row and jobs. The job delete follows the
+			// same still-expired set, so a resumed operation loses neither.
+			const stillExpired = and(inArray(operations.id, chunkIds), expiredOperationsWhere(now));
+			await tx.delete(jobs).where(inArray(jobs.operationId, tx.select({ id: operations.id }).from(operations).where(stillExpired)));
+			const result = await tx.delete(operations).where(stillExpired);
 
-		return ids.length;
+			return result.changes;
+		});
+		await yieldLoop();
 	});
+
+	return deletedOperations;
+}
+
+/**
+ * Only terminal operations age out: a resumed (or otherwise live) operation can
+ * carry a stale retention deadline and must never lose its row and jobs while
+ * pending/running.
+ */
+function expiredOperationsWhere(now: Date): SQL | undefined {
+	return and(isNotNull(operations.retentionUntil), lt(operations.retentionUntil, now), inArray(operations.status, TERMINAL_STATUSES));
 }
 
 /** Deletes the terminal operations matching `options`, page by page, with their jobs. */

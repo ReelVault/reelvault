@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+
 import { countStatements } from "../../../../tests/helpers/statement-count.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
+import { withUpdateStatementCount } from "../../../../tests/helpers/transaction-count.helper";
 import { cancelRunningWithSchedule, complete, postponePending, type ScheduleFold, updateProgressBatch } from "./claims.writer";
 
 const { sqlite } = useTestDatabase();
@@ -25,20 +27,20 @@ const COMPLETION: ScheduleFold = {
 	},
 };
 
-function seedOperation(totalItems: number): void {
+function seedOperation(totalItems: number, id = "op-1"): void {
 	const now = Math.floor(Date.now() / 1000);
 	sqlite().run(
-		"INSERT INTO worker_operations (id, type, status, total_items, pending_items, running_items, created_at, updated_at) VALUES ('op-1','test','running',?,0,?,?,?)",
-		[totalItems, totalItems, now, now],
+		"INSERT INTO worker_operations (id, type, status, total_items, pending_items, running_items, created_at, updated_at) VALUES (?,'test','running',?,0,?,?,?)",
+		[id, totalItems, totalItems, now, now],
 	);
 }
 
-function seedRunningJobs(count: number): void {
+function seedRunningJobs(count: number, operationId = "op-1", prefix = "job"): void {
 	const now = Math.floor(Date.now() / 1000);
 	for (let i = 0; i < count; i++) {
 		sqlite().run(
-			"INSERT INTO worker_jobs (id, worker_id, operation_id, data, status, run_at, claim_token, runner_id, created_at, updated_at) VALUES (?, 'w-1', 'op-1', '{}', 'running', ?, ?, 'runner-1', ?, ?)",
-			[`job-${i}`, now, `token-${i}`, now, now],
+			"INSERT INTO worker_jobs (id, worker_id, operation_id, data, status, run_at, claim_token, runner_id, created_at, updated_at) VALUES (?, 'w-1', ?, '{}', 'running', ?, ?, 'runner-1', ?, ?)",
+			[`${prefix}-${i}`, operationId, now, `token-${i}`, now, now],
 		);
 	}
 }
@@ -59,8 +61,8 @@ function jobProgressPercent(id: string): number | null {
 	return row?.progress ?? null;
 }
 
-function operationProgressPercent(): number | null {
-	const row = sqlite().query("SELECT progress_percent AS progress FROM worker_operations WHERE id = 'op-1'").get() as {
+function operationProgressPercent(id = "op-1"): number | null {
+	const row = sqlite().query("SELECT progress_percent AS progress FROM worker_operations WHERE id = ?").get(id) as {
 		progress: number | null;
 	} | null;
 
@@ -82,6 +84,34 @@ describe("progress writes", () => {
 
 		expect(jobProgressPercent("job-0")).toBe(75);
 		expect(operationProgressPercent()).toBe(75);
+	});
+
+	test("writes one operation progress per operation for a 32-entry batch and keeps the last percent", async () => {
+		seedOperation(16, "op-1");
+		seedOperation(16, "op-2");
+		seedRunningJobs(16, "op-1", "job-a");
+		seedRunningJobs(16, "op-2", "job-b");
+		// Entries interleave the two operations and descend, so the observable operation
+		// percent is each operation's LAST entry, never its maximum.
+		const entries = Array.from({ length: 32 }, (_, index) => {
+			const operationId = index % 2 === 0 ? "op-1" : "op-2";
+			const jobIndex = Math.floor(index / 2);
+
+			return {
+				id: `${operationId === "op-1" ? "job-a" : "job-b"}-${jobIndex}`,
+				progressPercent: 32 - index,
+				claimToken: `token-${jobIndex}`,
+				operationId,
+			};
+		});
+
+		const { count } = await withUpdateStatementCount(async () => await updateProgressBatch(entries));
+
+		// 32 job UPDATEs plus one operation UPDATE per operation; the per-entry form issued 32 more.
+		expect(count).toBe(34);
+		expect(operationProgressPercent("op-1")).toBe(2);
+		expect(operationProgressPercent("op-2")).toBe(1);
+		expect(jobProgressPercent("job-a-0")).toBe(32);
 	});
 });
 
