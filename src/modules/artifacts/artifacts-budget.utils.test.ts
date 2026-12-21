@@ -1,10 +1,12 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm, statfs } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { systemSettingsStore } from "@/config/system-settings.store";
+import { getFileStats } from "@/utils/filesystem/file.utils";
 
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
 import { checkProperty, custom } from "../../../tests/helpers/property.helper";
 import {
 	artifactVolumeRoot,
@@ -172,5 +174,50 @@ describe("assertCoreArtifactsBudget", () => {
 
 		// 1.5 GiB on disk, but 1 GiB belongs to the artifacts this write replaces.
 		await expect(assertCoreArtifactsBudget(1.5 * GIBIBYTE, 1, roomyVolume, GIBIBYTE)).resolves.toBeUndefined();
+	});
+});
+
+describe("existing ancestor memo", () => {
+	afterAll(() => {
+		restoreModuleMocks();
+	});
+
+	test("resolves the volume root of a repeated artifact path without a second stat", async () => {
+		systemSettingsStore.setRuntimeValue("system.artifacts.coreMaxStorageGb", 0);
+		const root = await mkdtemp(join(tmpdir(), "reelvault-artifacts-memo-"));
+		const realGetFileStats = getFileStats;
+		let statCalls = 0;
+		mockModuleWithRealExports("@/utils/filesystem/file.utils", {
+			getFileStats: async (path: string) => {
+				statCalls++;
+				return await realGetFileStats(path);
+			},
+		});
+		try {
+			const storagePath = join(root, "new", "nested", "artifact");
+			await assertCoreArtifactsBudget(1, 1, roomyVolume, 0, storagePath);
+			statCalls = 0;
+
+			await assertCoreArtifactsBudget(1, 1, roomyVolume, 0, storagePath);
+
+			expect(statCalls).toBe(0);
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
+	});
+
+	test("keeps refusing an over-budget write on a repeated path", async () => {
+		systemSettingsStore.setRuntimeValue("system.artifacts.coreMaxStorageGb", 1);
+		const root = await mkdtemp(join(tmpdir(), "reelvault-artifacts-memo-refusal-"));
+		try {
+			const storagePath = join(root, "artifact");
+			for (let attempt = 0; attempt < 2; attempt++) {
+				await expect(assertCoreArtifactsBudget(2 * GIBIBYTE, 1, roomyVolume, 0, storagePath)).rejects.toMatchObject({
+					code: "artifact.storage_budget_exceeded",
+				});
+			}
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
 	});
 });

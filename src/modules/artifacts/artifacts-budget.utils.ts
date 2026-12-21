@@ -16,6 +16,8 @@ const AUTO_BUDGET_MAX_BYTES = 100 * GIBIBYTE;
 /** Hard floor: writes stop before artifacts can take the last gigabyte of the volume. */
 const MIN_FREE_BYTES = GIBIBYTE;
 const VOLUME_CACHE_TTL_MS = 30_000;
+/** Bounded like the volume cache: a write burst may resolve hundreds of distinct artifact paths per TTL. */
+const ANCESTOR_CACHE_MAX_SIZE = 1024;
 /** One volume reading's deadline: far above a normal `statfs`, far below the cache TTL poisoning window. */
 const VOLUME_STATFS_TIMEOUT_MS = 2_000;
 /** The cache load deadline stays above the reading deadline it contains, so a hung loader is dropped, never wedged in `pending`. */
@@ -44,6 +46,17 @@ const volumeCache = new MemoryCache<ArtifactsVolume>({
 	loadTimeoutMs: VOLUME_CACHE_LOAD_TIMEOUT_MS,
 });
 
+/**
+ * Nearest existing ancestor per probed path. Every core write reads its volume
+ * twice (the auto budget and the free-space gate), and a path's ancestor does
+ * not change while its volume reading is cached, so the walk runs once per TTL.
+ */
+const ancestorCache = new MemoryCache<string>({
+	ttlMs: VOLUME_CACHE_TTL_MS,
+	maxSize: ANCESTOR_CACHE_MAX_SIZE,
+	name: "artifacts-volume-ancestors",
+});
+
 function budgetError(message: string, details: Record<string, number>): DomainError {
 	return new DomainError("validation", message, { code: "artifact.storage_budget_exceeded", details });
 }
@@ -65,7 +78,11 @@ export function computeAutoBudgetBytes(volumeTotalBytes: number): number {
  * auto-budget ceiling.
  */
 async function existingAncestorFor(path: string): Promise<string> {
-	let current = resolve(path);
+	const start = resolve(path);
+	const memoized = ancestorCache.get(start);
+	if (memoized !== null) return memoized;
+
+	let current = start;
 	let stats = await getFileStats(current);
 	while (!stats) {
 		const parent = dirname(current);
@@ -73,6 +90,10 @@ async function existingAncestorFor(path: string): Promise<string> {
 		current = parent;
 		stats = await getFileStats(current);
 	}
+	// A directory created after this probe (the write itself) sits on the volume
+	// of the ancestor it was resolved to; a new mount below waits one TTL at
+	// most, exactly like the statfs cached under the old root.
+	ancestorCache.set(start, current);
 
 	return current;
 }

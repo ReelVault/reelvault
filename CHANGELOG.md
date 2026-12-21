@@ -491,6 +491,7 @@
 
 ### Performance
 
+- **The artifacts budget gate resolves its volume ancestor once per 30 s** - a path->ancestor memo turns 1,200 stats per 300-write burst into 1, wall 13.57 -> 2.13 ms (the statfs reading was already cached); an expired API-key cache entry is also dropped on the expiry branch.
 - **Small hot-path wins in the plugin limiter and live-session logs** - the limiter waiter queue is a moving-head FIFO (10k queued acquirers 0.53 -> 0.31 ms) and the live-session log uses TextEncoder instead of a dynamic fflate import (first call 6.19 -> 0.058 ms, identical bytes).
 - **Array responses compress, static assets clone a prebuilt Response and a HEAD 304 carries no length** - top-level JSON arrays use the same compression path as objects (a 40,539 B array -> 2,775 B gzip), the enumerated static handler clones instead of rebuilding (~1.9x per asset response), and a HEAD 304 no longer reports `Content-Length: 0` (RFC 9110 8.6).
 - **API-key authentication compares expiry as epochs on a cache hit** - no Date allocation before the lookup (~113 -> ~30 ns/op), with the same strict boundary; realtime empty frames and the drop streak, and the worker bridge's own property walk, are now pinned by tests.

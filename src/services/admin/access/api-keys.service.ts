@@ -289,7 +289,12 @@ class ApiKeysService {
 		const cached = authenticateCache.get(keyHash);
 		// The cache outlives a key's expiry by up to its TTL, so a cached principal counts only until that moment.
 		// Compared as epochs: a hit never allocates a Date, only a miss does.
-		if (cached && (isNullish(cached.expiresAt) || cached.expiresAt.getTime() > Date.now())) return cached;
+		if (cached) {
+			if (isNullish(cached.expiresAt) || cached.expiresAt.getTime() > Date.now()) return cached;
+
+			// The key expired: drop the dead principal instead of leaving it to be re-read until the TTL.
+			authenticateCache.delete(keyHash);
+		}
 
 		const now = new Date();
 		const row = await apiKeysRepository.findActiveOwnerByHash(keyHash, now);

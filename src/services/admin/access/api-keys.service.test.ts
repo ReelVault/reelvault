@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bu
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { apiKeysRepository } from "@/repositories/auth/api-keys.repository";
 import { adminAuditService } from "@/services/admin/audit/admin-audit.service";
+import { cacheRegistrySnapshot } from "@/utils/cache/memory-cache/cache-registry.registry";
 import { createHash } from "@/utils/crypto/crypto.utils";
 
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
@@ -23,8 +24,14 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+	apiKeysService.invalidateAuthenticateCache();
 	await Promise.all(sessionIds.splice(0).map((sessionId) => streamingManager.discardSession(sessionId)));
 });
+
+/** Entries the named process-wide cache holds right now, as the admin cache page reads them. */
+function cacheEntries(name: string): number | undefined {
+	return cacheRegistrySnapshot().find((cache) => cache.name === name)?.entries;
+}
 
 /** A live playback session as stream creation registers it, under the given credential. */
 function registerPlayback(sessionId: string, context: { userId: string; authSessionId?: string; apiKeyId?: string }): void {
@@ -270,22 +277,41 @@ describe("apiKeysService.rotate: interleaved rotation", () => {
 	});
 });
 
+/**
+ * Creates a key expiring at a whole-second instant inside the authenticate
+ * cache's TTL (the column stores seconds, so only the key's own expiry can
+ * reject the hit), caches its principal, then runs `probe` with the clock at
+ * the exact expiry instant.
+ */
+async function atCachedPrincipalExpiry(probe: (key: string) => Promise<void>): Promise<void> {
+	const created = await apiKeysService.create({ name: "ci", scope: "full", creatorUserId: "user-1" });
+	const expiresAt = new Date(Math.ceil((Date.now() + 2_000) / 1000) * 1000);
+	await apiKeysRepository.update(created.id, { expiresAt, updatedAt: new Date() });
+	expect((await apiKeysService.authenticate(created.key))?.id).toBe(created.id);
+
+	setSystemTime(expiresAt);
+	try {
+		await probe(created.key);
+	} finally {
+		setSystemTime();
+	}
+}
+
 describe("apiKeysService.authenticate", () => {
 	test("does not serve a cached principal at its exact expiry instant", async () => {
-		const created = await apiKeysService.create({ name: "ci", scope: "full", creatorUserId: "user-1" });
-		// A whole-second instant (the column stores seconds) inside the authenticate cache's TTL,
-		// so only the key's own expiry can reject the hit.
-		const expiresAt = new Date(Math.ceil((Date.now() + 2_000) / 1000) * 1000);
-		await apiKeysRepository.update(created.id, { expiresAt, updatedAt: new Date() });
-		expect((await apiKeysService.authenticate(created.key))?.id).toBe(created.id);
-
-		setSystemTime(expiresAt);
-		try {
+		await atCachedPrincipalExpiry(async (key) => {
 			// At the exact instant the key expires the cached principal must not be served.
-			expect(await apiKeysService.authenticate(created.key)).toBeUndefined();
-		} finally {
-			setSystemTime();
-		}
+			expect(await apiKeysService.authenticate(key)).toBeUndefined();
+		});
+	});
+
+	test("drops a cached principal once its key expires instead of keeping it until the cache TTL", async () => {
+		await atCachedPrincipalExpiry(async (key) => {
+			expect(cacheEntries("api-keys.auth")).toBe(1);
+			expect(await apiKeysService.authenticate(key)).toBeUndefined();
+		});
+
+		expect(cacheEntries("api-keys.auth")).toBe(0);
 	});
 });
 
