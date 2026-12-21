@@ -23,15 +23,32 @@ export const pluginStorageRepository = {
 		return entry?.value;
 	},
 
-	/** Number of key-value entries one plugin holds, for the SDK storage key cap. */
-	async countByPlugin(pluginId: string): Promise<number> {
+	/**
+	 * One plugin's stored value for `key` plus its key count, in a single
+	 * statement. The count rides the fallback arm, which only runs when the key
+	 * is missing - the only time the SDK key cap needs it - so an existing key
+	 * stays a primary-key point read instead of a scan of the plugin's whole
+	 * key set; `keyCount` is 0 when the key exists.
+	 */
+	async findValueWithKeyCount(pluginId: string, key: string): Promise<{ value: string | undefined; keyCount: number }> {
+		const table = pluginStorageRepository.table;
 		const [row] = await databaseFactory
 			.getClient()
-			.select({ count: sql<number>`count(*)`.mapWith(Number) })
-			.from(pluginStorageRepository.table)
-			.where(eq(pluginStorageRepository.table.pluginId, pluginId));
+			.select({ value: sql<string | null>`${table.value}`.as("value"), keyCount: sql<number>`0`.as("keyCount") })
+			.from(table)
+			.where(and(eq(table.pluginId, pluginId), eq(table.key, key)))
+			.unionAll(
+				databaseFactory
+					.getClient()
+					.select({
+						value: sql<string | null>`null`.as("value"),
+						keyCount: sql<number>`(select count(*) from ${table} where ${table.pluginId} = ${pluginId})`.as("keyCount"),
+					})
+					.from(sql`(SELECT 1)`)
+					.where(sql`not exists (select 1 from ${table} where ${table.pluginId} = ${pluginId} and ${table.key} = ${key})`),
+			);
 
-		return row?.count ?? 0;
+		return { value: row?.value ?? undefined, keyCount: row?.keyCount ?? 0 };
 	},
 
 	/** UTF-8 bytes of every key-value entry of one plugin, for its manifest storage quota. */

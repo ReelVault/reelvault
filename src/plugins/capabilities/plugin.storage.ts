@@ -18,8 +18,8 @@ function utf8ByteLength(value: string): number {
 }
 
 /** The SDK key cap is enforced on a new key, not on overwriting, updating or deleting an existing one. */
-async function assertCanAddStorageKey(pluginId: string): Promise<void> {
-	if ((await pluginStorageData.countByPlugin(pluginId)) < PLUGIN_MAX_STORAGE_KEYS) return;
+function assertCanAddStorageKey(keyCount: number): void {
+	if (keyCount < PLUGIN_MAX_STORAGE_KEYS) return;
 
 	throw new DomainError("validation", `Plugin storage must not exceed ${PLUGIN_MAX_STORAGE_KEYS} keys`, {
 		code: "plugin.storage_quota_exceeded",
@@ -51,7 +51,7 @@ class PluginStorageService {
 		const serialized = serializeStorageValue(value);
 
 		await this.updateMutex.runExclusive(`${pluginId}:${key}`, async () => {
-			await this.persistSerialized({ pluginId, key, serialized, maxBytes, currentValue: undefined, hasCurrentValue: false });
+			await this.persistSerialized({ pluginId, key, serialized, maxBytes, currentValue: undefined });
 		});
 	}
 
@@ -60,7 +60,7 @@ class PluginStorageService {
 
 		return await this.updateMutex.runExclusive(`${pluginId}:${key}`, async () => {
 			// The one current-value read serves both the updater and the quota
-			// check's replacing bytes; `set` re-read it here before.
+			// check's replacing bytes.
 			const currentValue = await pluginStorageData.findValue(pluginId, key);
 			let current: unknown;
 			if (currentValue === undefined) {
@@ -70,7 +70,7 @@ class PluginStorageService {
 			}
 			const next = await updater(current);
 			const serialized = serializeStorageValue(next);
-			await this.persistSerialized({ pluginId, key, serialized, maxBytes, currentValue, hasCurrentValue: true });
+			await this.persistSerialized({ pluginId, key, serialized, maxBytes, currentValue });
 
 			return next;
 		});
@@ -121,10 +121,11 @@ class PluginStorageService {
 
 	/**
 	 * Writes one serialized value under the per-plugin lock. A quota-checked write
-	 * reads the current value only when the caller did not already read it
-	 * (`update`), checks the cached byte total, upserts, then replaces the cached
-	 * total with the written one. An unchecked write upserts and invalidates, so
-	 * the next checked write recomputes from the database.
+	 * reads the current value (and the key count when it is missing) in one
+	 * statement when the caller has no value in hand, checks the cached byte
+	 * total, upserts, then replaces the cached total with the written one. An
+	 * unchecked write upserts and invalidates, so the next checked write
+	 * recomputes from the database.
 	 */
 	private async persistSerialized(input: {
 		pluginId: string;
@@ -132,14 +133,15 @@ class PluginStorageService {
 		serialized: string;
 		maxBytes: number | undefined;
 		currentValue: string | undefined;
-		hasCurrentValue: boolean;
 	}): Promise<void> {
 		await withPluginStorageQuota(input.pluginId, async () => {
 			let currentValue = input.currentValue;
-			if (!input.hasCurrentValue) {
-				currentValue = await pluginStorageData.findValue(input.pluginId, input.key);
+			if (currentValue === undefined) {
+				// One statement reads the value and, only when the key is missing, the key count the cap needs.
+				const stored = await pluginStorageData.findValueWithKeyCount(input.pluginId, input.key);
+				currentValue = stored.value;
+				if (currentValue === undefined) assertCanAddStorageKey(stored.keyCount);
 			}
-			if (currentValue === undefined) await assertCanAddStorageKey(input.pluginId);
 
 			if (input.maxBytes === undefined) {
 				await pluginStorageData.set(input.pluginId, input.key, input.serialized);
