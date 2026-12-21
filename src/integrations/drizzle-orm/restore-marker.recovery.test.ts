@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
@@ -136,10 +137,21 @@ test("leaves a pending marker without a staged copy for the boot report", async 
 	}
 });
 
-/** The safety copy the restore service took before swapping the restored database in. */
+/** The safety copy the restore service took before swapping the restored database in: a real database file. */
+async function writeSafetyCopy(path: string, marker: string): Promise<void> {
+	await Bun.write(path, "");
+	const db = new Database(path);
+	try {
+		db.run("CREATE TABLE safety (marker TEXT NOT NULL)");
+		db.run("INSERT INTO safety (marker) VALUES (?)", [marker]);
+	} finally {
+		db.close();
+	}
+}
+
 async function writeRevertLayout(layout: Layout): Promise<string> {
 	const backupPath = join(layout.root, "backups", "pre-restore.sqlite");
-	await Bun.write(backupPath, "pre-restore-bytes");
+	await writeSafetyCopy(backupPath, "pre-restore");
 	await writeFile(layout.dbPath, "broken-restored-bytes");
 	await writeMarker(layout, {
 		outcome: "failed",
@@ -154,12 +166,12 @@ async function writeRevertLayout(layout: Layout): Promise<string> {
 test("swaps the pre-restore backup back once and keeps the failed restored copy", async () => {
 	const layout = makeLayout();
 	try {
-		await writeRevertLayout(layout);
+		const backupPath = await writeRevertLayout(layout);
 
 		const reverted = await recoverRequestedRestoreRevert(layout.root, DB_FILE_NAME);
 
 		expect(reverted).toBe(true);
-		expect(await readFile(layout.dbPath, "utf8")).toBe("pre-restore-bytes");
+		expect(await readFile(layout.dbPath)).toEqual(await readFile(backupPath));
 		expect(await readFile(`${layout.dbPath}.restore-failed`, "utf8")).toBe("broken-restored-bytes");
 		expect(JSON.parse(await readFile(layout.markerPath, "utf8"))).toMatchObject({
 			outcome: "failed",
@@ -168,7 +180,63 @@ test("swaps the pre-restore backup back once and keeps the failed restored copy"
 		});
 		// The loop guard: a second boot never reverts again.
 		expect(await recoverRequestedRestoreRevert(layout.root, DB_FILE_NAME)).toBe(false);
-		expect(await readFile(layout.dbPath, "utf8")).toBe("pre-restore-bytes");
+		expect(await readFile(layout.dbPath)).toEqual(await readFile(backupPath));
+	} finally {
+		cleanup(layout);
+	}
+});
+
+test("refuses to install a pre-restore copy that fails SQLite's quick check", async () => {
+	const layout = makeLayout();
+	try {
+		const backupPath = join(layout.root, "backups", "pre-restore.sqlite");
+		await Bun.write(backupPath, "not a sqlite database");
+		await writeFile(layout.dbPath, "broken-restored-bytes");
+		await writeMarker(layout, {
+			outcome: "failed",
+			preRestoreBackup: "pre-restore.sqlite",
+			preRestoreBackupPath: backupPath,
+			revertRequested: true,
+		});
+
+		const reverted = await recoverRequestedRestoreRevert(layout.root, DB_FILE_NAME);
+
+		expect(reverted).toBe(false);
+		expect(await readFile(layout.dbPath, "utf8")).toBe("broken-restored-bytes");
+		expect(existsSync(`${layout.dbPath}.restore-failed`)).toBe(false);
+		// Terminal: the refusal is recorded, the failed restore stays reported.
+		expect(JSON.parse(await readFile(layout.markerPath, "utf8"))).toEqual({
+			path: layout.dbPath,
+			outcome: "failed",
+			preRestoreBackup: "pre-restore.sqlite",
+			preRestoreBackupPath: backupPath,
+			revertRequested: false,
+			revertFailed: true,
+		});
+		// A boot on the still-broken database never re-arms the revert.
+		expect(await requestRevertOnOpenFailure(layout.root, DB_FILE_NAME)).toBe(false);
+		expect(JSON.parse(await readFile(layout.markerPath, "utf8"))).toMatchObject({ revertRequested: false, revertFailed: true });
+	} finally {
+		cleanup(layout);
+	}
+});
+
+test("never retries a revert whose safety copy was already refused", async () => {
+	const layout = makeLayout();
+	try {
+		const backupPath = join(layout.root, "backups", "pre-restore.sqlite");
+		await writeSafetyCopy(backupPath, "pre-restore");
+		await writeFile(layout.dbPath, "broken-restored-bytes");
+		// Even a now-valid copy is not retried after a refusal: the flag is terminal.
+		await writeMarker(layout, {
+			outcome: "failed",
+			preRestoreBackupPath: backupPath,
+			revertRequested: true,
+			revertFailed: true,
+		});
+
+		expect(await recoverRequestedRestoreRevert(layout.root, DB_FILE_NAME)).toBe(false);
+		expect(await readFile(layout.dbPath, "utf8")).toBe("broken-restored-bytes");
 	} finally {
 		cleanup(layout);
 	}
@@ -229,7 +297,7 @@ test("an unopenable restored database leaves a revert request the next boot fulf
 	const layout = makeLayout();
 	try {
 		const backupPath = join(layout.root, "backups", "pre-restore.sqlite");
-		await Bun.write(backupPath, "pre-restore-bytes");
+		await writeSafetyCopy(backupPath, "pre-restore");
 		await writeFile(layout.dbPath, "unopenable-restored-bytes");
 		await writeMarker(layout, {
 			outcome: "failed",
@@ -242,7 +310,7 @@ test("an unopenable restored database leaves a revert request the next boot fulf
 		expect(JSON.parse(await readFile(layout.markerPath, "utf8"))).toMatchObject({ revertRequested: true });
 		// ...and the next boot swaps the safety copy back before opening the database.
 		expect(await recoverRequestedRestoreRevert(layout.root, DB_FILE_NAME)).toBe(true);
-		expect(await readFile(layout.dbPath, "utf8")).toBe("pre-restore-bytes");
+		expect(await readFile(layout.dbPath)).toEqual(await readFile(backupPath));
 		// A failure after the revert never requests a second one.
 		expect(await requestRevertOnOpenFailure(layout.root, DB_FILE_NAME)).toBe(false);
 	} finally {

@@ -190,8 +190,8 @@ export class DatabaseFactory {
 	 * Runs `VACUUM INTO` in a short-lived child process on its own connection;
 	 * see `DatabaseMaintenance.backup`.
 	 */
-	async backup(targetPath: string): Promise<void> {
-		await this.maintenance.backup(targetPath);
+	async backup(targetPath: string, options: { migrationPending?: boolean } = {}): Promise<void> {
+		await this.maintenance.backup(targetPath, options);
 	}
 
 	/** SQLite's quick consistency check, in a child process; see `DatabaseMaintenance.quickCheck`. */

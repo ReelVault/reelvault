@@ -30,6 +30,8 @@ export interface RestoreMarker {
 	revertRequested?: boolean | undefined;
 	/** The safety copy was already swapped back; a later failure never reverts a second time. */
 	reverted?: boolean | undefined;
+	/** The safety copy failed its check and was never installed; a later failure never retries it. */
+	revertFailed?: boolean | undefined;
 	/** SHA-256 of the staged database the swap was meant to install; resolves a pending marker at boot. */
 	restoredSha256?: string | undefined;
 	/** Tag of the BETTER_AUTH_SECRET this restore was prepared with, so a lost secrets file is visible at boot. */
@@ -48,6 +50,8 @@ export interface RestoreMarkerNotice {
 	preRestoreBackupPath: string | null;
 	/** The restored database would not boot and this boot already swapped the safety copy back. */
 	reverted: boolean;
+	/** The safety copy was corrupt and is never installed; no later boot retries the revert. */
+	revertFailed?: boolean | undefined;
 	/** The boot secret differs from the one the restore was prepared with: stored secrets cannot be decrypted. */
 	fingerprintMismatch: boolean;
 	/** When the restore began, before staging, when the marker recorded it. */
@@ -78,6 +82,7 @@ function isRestoreMarker(value: unknown): value is RestoreMarker {
 		isOptionalNonEmptyString(value.preRestoreBackupPath) &&
 		(value.revertRequested === undefined || typeof value.revertRequested === "boolean") &&
 		(value.reverted === undefined || typeof value.reverted === "boolean") &&
+		(value.revertFailed === undefined || typeof value.revertFailed === "boolean") &&
 		isOptionalNonEmptyString(value.restoredSha256) &&
 		isOptionalNonEmptyString(value.secretFingerprint) &&
 		isOptionalNonEmptyString(value.startedAt)
@@ -193,6 +198,7 @@ export async function readRestoreMarker(rootDir: string, timeoutMs: number = FS_
 		preRestoreBackup: parsed.preRestoreBackup ?? null,
 		preRestoreBackupPath: parsed.preRestoreBackupPath ?? null,
 		reverted: parsed.reverted === true,
+		revertFailed: parsed.revertFailed === true,
 		fingerprintMismatch,
 		startedAt,
 		durationMs,
@@ -209,7 +215,9 @@ export async function readRestoreMarker(rootDir: string, timeoutMs: number = FS_
 export async function requestRestoreRevert(input: { dbPath: string; notice: RestoreMarkerNotice; rootDir: string }): Promise<boolean> {
 	const { notice } = input;
 	// A revert already ran (or there is nothing to revert to): never revert twice.
-	if (notice.reverted || notice.preRestoreBackup === null || notice.preRestoreBackupPath === null) return false;
+	// A refused safety copy is terminal too: retrying it every boot would only re-check it.
+	if (notice.reverted || notice.revertFailed === true || notice.preRestoreBackup === null || notice.preRestoreBackupPath === null)
+		return false;
 
 	const marker: RestoreMarker = {
 		fileName: notice.fileName,

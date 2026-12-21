@@ -1,11 +1,17 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { MIB } from "@/utils/bytes/bytes.utils";
 
-import { databaseCheckTimeoutMs, type MaintenanceWorker, minimumBackupFreeBytes } from "./database-maintenance.manager";
+import {
+	backupFreeSpaceRequirement,
+	databaseCheckTimeoutMs,
+	type MaintenanceWorker,
+	migrationWalHeadroomBytes,
+	minimumBackupFreeBytes,
+} from "./database-maintenance.manager";
 import type { MaintenanceReply } from "./database-maintenance.worker";
 import { DatabaseFactory } from "./database.factory";
 
@@ -88,6 +94,52 @@ test("requires the copied database bytes plus a ten percent or 16 MiB margin", (
 	expect(minimumBackupFreeBytes(100 * MIB)).toBe(116 * MIB);
 	expect(minimumBackupFreeBytes(200 * MIB)).toBe(220 * MIB);
 	expect(minimumBackupFreeBytes(1000)).toBe(16 * MIB + 1000);
+	expect(minimumBackupFreeBytes(100 * MIB, 50 * MIB)).toBe(166 * MIB);
+});
+
+test("reserves one WAL frame per database page for a pending migration", () => {
+	expect(migrationWalHeadroomBytes(0)).toBe(0);
+	expect(migrationWalHeadroomBytes(4096)).toBe(4120);
+	// A WAL frame is one page plus its header, whatever the database page size.
+	expect(migrationWalHeadroomBytes(8192, 8192)).toBe(8216);
+	// 1 GiB = 262,144 pages of 4 KiB, each plus its 24-byte frame header.
+	expect(migrationWalHeadroomBytes(1024 * MIB)).toBe(262_144 * 4120);
+});
+
+test("refuses a migration backup when the volume holds the snapshot but not the migration WAL", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "rv-backup-wal-headroom-"));
+	const livePath = join(dir, "live.sqlite");
+	let freeBytes = 0;
+	const factory = new DatabaseFactory(livePath, { readFreeBytes: () => Promise.resolve(freeBytes) });
+	try {
+		factory.sqlite.run("CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT NOT NULL)");
+		factory.sqlite.run("PRAGMA wal_checkpoint(TRUNCATE)");
+		const sourceBytes = statSync(livePath).size;
+		freeBytes = minimumBackupFreeBytes(sourceBytes);
+
+		// The snapshot itself fits...
+		await factory.backup(join(dir, "plain.sqlite"));
+		// ...but a schema migration runs right after it and needs its WAL headroom.
+		await expect(factory.backup(join(dir, "migration.sqlite"), { migrationPending: true })).rejects.toMatchObject({
+			code: "database.backup_failed",
+			params: { reason: "insufficient_disk_space" },
+		});
+		expect(existsSync(join(dir, "migration.sqlite"))).toBe(false);
+	} finally {
+		factory.shutdown();
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("checks the migration WAL on the database volume only when it is a separate volume", () => {
+	const wal = migrationWalHeadroomBytes(100 * MIB);
+
+	// Snapshot and WAL share one volume: both must fit there.
+	expect(backupFreeSpaceRequirement(100 * MIB, true, true)).toEqual({ targetBytes: 116 * MIB + wal, databaseBytes: 0 });
+	// Separate volumes: the snapshot on the backup volume, the WAL on the database volume.
+	expect(backupFreeSpaceRequirement(100 * MIB, true, false)).toEqual({ targetBytes: 116 * MIB, databaseBytes: wal });
+	// No pending migration: no WAL reserve at all.
+	expect(backupFreeSpaceRequirement(100 * MIB, false, false)).toEqual({ targetBytes: 116 * MIB, databaseBytes: 0 });
 });
 
 test("refuses a backup the target volume cannot hold, before VACUUM INTO writes anything", async () => {

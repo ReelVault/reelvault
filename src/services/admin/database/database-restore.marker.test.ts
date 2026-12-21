@@ -837,6 +837,14 @@ test("no revert is requested after one already ran or when the backup path is un
 			notice: { ...notice, preRestoreBackupPath: null },
 		}),
 	).toBe(false);
+	// A safety copy already refused as corrupt is never retried either.
+	expect(
+		await requestRestoreRevert({
+			dbPath: join(restoreRoot, "reelvault.sqlite"),
+			rootDir: restoreRoot,
+			notice: { ...notice, revertFailed: true },
+		}),
+	).toBe(false);
 	expect(existsSync(join(restoreRoot, RESTORE_MARKER_FILE_NAME))).toBe(false);
 });
 

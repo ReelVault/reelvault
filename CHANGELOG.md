@@ -160,6 +160,7 @@
 
 ### Fixes
 
+- **Migration retries no longer pile up full database snapshots** - a matching pre-migration snapshot is reused (same version, tags and bytes) and old ones pruned to the retention setting, a legacy v0 journal is upgraded instead of bricking boot, the free-space guard reserves the migration WAL on the database volume, and a corrupt pre-restore copy is refused instead of installed.
 - **Update recovery no longer throws away the only backup** - an interrupted swap with an unreadable or mismatched version marker restores the live tree instead of discarding it, Windows starts complete a half-moved pending release, and a configured ffmpeg path in settings.env is exported to the server process.
 - **One XML worker error no longer rejects the whole parse queue** - queued documents are drained by the respawned worker with a bounded retry: the max event-loop gap drops 85.2 -> 1.1 ms and 9/9 requests are preserved instead of 0/9.
 - **Silent realtime peers are reaped again** - liveness counts only inbound frames now, so a half-open connection that stopped reading or ponging is closed after 60 s of inbound silence (neither Bun's idle timeout nor the old sweep could reap it while the server kept sending heartbeats); a socket whose send throws is closed instead of staying open outside the connection cap.

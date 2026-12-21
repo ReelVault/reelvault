@@ -1,24 +1,25 @@
 import { Database } from "bun:sqlite";
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { MIGRATIONS_DIR } from "@/integrations/drizzle-orm/constants/migrations.constants";
-import { DatabaseFactory, MIGRATIONS_TABLE_NAME } from "@/integrations/drizzle-orm/database.factory";
+import { minimumBackupFreeBytes } from "@/integrations/drizzle-orm/database-maintenance.manager";
+import { DatabaseFactory, type DatabaseFactoryOptions, MIGRATIONS_TABLE_NAME } from "@/integrations/drizzle-orm/database.factory";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { backupManifestPath, inspectBackupManifest } from "./backup-manifest.utils";
-import { migrateWithBackup } from "./migration-safety.service";
+import { createPreDataMigrationBackup, migrateWithBackup } from "./migration-safety.service";
 
 const root = mkdtempSync(join(tmpdir(), "reelvault-migrate-backup-"));
 const created: DatabaseFactory[] = [];
 const activeStubs: MethodStub[] = [];
 
-function createCase(name: string): { factory: DatabaseFactory; backupsDir: string } {
-	const factory = new DatabaseFactory(join(root, `${name}.sqlite`));
+function createCase(name: string, options: DatabaseFactoryOptions = {}): { factory: DatabaseFactory; backupsDir: string } {
+	const factory = new DatabaseFactory(join(root, `${name}.sqlite`), options);
 	created.push(factory);
 
 	return { factory, backupsDir: join(root, `${name}-backups`) };
@@ -133,5 +134,93 @@ describe("pre-migration backup", () => {
 		expect(backupPath).toBeNull();
 		expect(applied).toBe(knownTagCount());
 		expect(sqliteFiles(backupsDir)).toEqual([]);
+	});
+
+	test("reuses one snapshot across a failing-migration restart loop instead of copying the database every boot", async () => {
+		const { factory, backupsDir } = createCase("crash-loop");
+		activeStubs.push(
+			stubMethod(factory, "migrate", () => {
+				throw new DomainError("internal", "migration failed", { code: "database.backup_failed" });
+			}),
+		);
+
+		for (let boot = 0; boot < 3; boot++) {
+			await expect(migrateWithBackup({ factory, backupsDir })).rejects.toMatchObject({ code: "database.backup_failed" });
+		}
+
+		expect(sqliteFiles(backupsDir)).toHaveLength(1);
+	});
+
+	test("prunes old pre-migration snapshots to the stored retention count", async () => {
+		const { factory, backupsDir } = createCase("snapshot-retention");
+		mkdirSync(backupsDir, { recursive: true });
+		// Snapshots from earlier boots with other schema states: no manifest, so never reused.
+		for (const stamp of ["2020-01-01T00-00-00.000Z", "2020-01-02T00-00-00.000Z", "2020-01-03T00-00-00.000Z"]) {
+			writeFileSync(join(backupsDir, `pre-migration-${stamp}.sqlite`), "");
+		}
+		// The settings cache is not loaded yet at migration time: the stored value is read from the DB directly.
+		factory.sqlite.run(
+			"CREATE TABLE system_settings (key text PRIMARY KEY, value text NOT NULL, created_at integer NOT NULL, updated_at integer NOT NULL)",
+		);
+		factory.sqlite.run("INSERT INTO system_settings (key, value, created_at, updated_at) VALUES (?, '2', 0, 0)", [
+			"system.database.backupRetentionCount",
+		]);
+		activeStubs.push(stubMethod(factory, "migrate", () => ({ applied: 1 })));
+		const backupPath = (await migrateWithBackup({ factory, backupsDir })).backupPath;
+
+		// The two newest survive: the snapshot just taken and the newest old one.
+		const kept = sqliteFiles(backupsDir).toSorted();
+		expect(kept).toHaveLength(2);
+		expect(kept).toContain("pre-migration-2020-01-03T00-00-00.000Z.sqlite");
+		expect(kept).toContain(backupPath!.slice(backupsDir.length + 1));
+	});
+
+	test("does not reuse a snapshot taken by another server version", async () => {
+		const { factory, backupsDir } = createCase("reuse-version");
+		activeStubs.push(stubMethod(factory, "getMigrationStatus", () => ({ tags: ["pending"], applied: 0 })));
+		activeStubs.push(stubMethod(factory, "migrate", () => ({ applied: 1 })));
+		const first = (await migrateWithBackup({ factory, backupsDir })).backupPath!;
+		// A later release can add a data migration without a schema change; an older snapshot must not be reused.
+		const manifest = JSON.parse(readFileSync(backupManifestPath(first), "utf8")) as { serverVersion: string };
+		manifest.serverVersion = "0.0.0-other";
+		writeFileSync(backupManifestPath(first), JSON.stringify(manifest));
+
+		await migrateWithBackup({ factory, backupsDir });
+
+		expect(sqliteFiles(backupsDir)).toHaveLength(2);
+	});
+
+	test("does not reuse a snapshot whose bytes no longer match its manifest", async () => {
+		const { factory, backupsDir } = createCase("reuse-bitrot");
+		activeStubs.push(stubMethod(factory, "getMigrationStatus", () => ({ tags: ["pending"], applied: 0 })));
+		activeStubs.push(stubMethod(factory, "migrate", () => ({ applied: 1 })));
+		const first = (await migrateWithBackup({ factory, backupsDir })).backupPath!;
+		// Same size, different bytes: the cheap manifest summary still accepts it, the checksum does not.
+		const bytes = readFileSync(first);
+		const lastIndex = bytes.length - 1;
+		bytes[lastIndex] = (bytes[lastIndex] ?? 0) ^ 0xff;
+		writeFileSync(first, bytes);
+
+		await migrateWithBackup({ factory, backupsDir });
+
+		expect(sqliteFiles(backupsDir)).toHaveLength(2);
+	});
+
+	test("reserves migration WAL headroom for the pre-migration snapshot but not the data-migration one", async () => {
+		let freeBytes = 0;
+		const { factory, backupsDir } = createCase("wal-headroom", { readFreeBytes: () => Promise.resolve(freeBytes) });
+		factory.sqlite.run("CREATE TABLE probe (id INTEGER PRIMARY KEY, value TEXT NOT NULL)");
+		factory.sqlite.run("PRAGMA wal_checkpoint(TRUNCATE)");
+		freeBytes = minimumBackupFreeBytes(statSync(join(root, "wal-headroom.sqlite")).size);
+
+		// The snapshot alone fits, but the schema migration after it needs room for its WAL.
+		await expect(migrateWithBackup({ factory, backupsDir })).rejects.toMatchObject({
+			code: "database.backup_failed",
+			params: { reason: "insufficient_disk_space" },
+		});
+		expect(sqliteFiles(backupsDir)).toEqual([]);
+		// A data migration commits batch by batch: no WAL reserve, the same free space is enough.
+		const dataSnapshot = await createPreDataMigrationBackup({ factory, backupsDir });
+		expect(dataSnapshot.startsWith(join(backupsDir, "pre-data-migration-"))).toBe(true);
 	});
 });

@@ -12,6 +12,7 @@ import { MIGRATIONS_DIR, MIGRATIONS_TABLE_NAME, PRE_MIGRATION_REPAIRS_TABLE_NAME
 import type { SqliteConnection } from "./database-connection.connection";
 import type { DatabaseMaintenance } from "./database-maintenance.manager";
 import type { DatabaseType } from "./database.types";
+import { migrationsJournalHasNames } from "./migration-journal.utils";
 import { ensureFtsObjects } from "./query/fts.initializer";
 
 /**
@@ -123,6 +124,9 @@ export class MigrationRunner {
 	/** Migration tags recorded in the journal, in apply order. Legacy rows without a name carry no tag. */
 	getAppliedMigrationTags(): string[] {
 		if (!this.hasMigrationsJournal()) return [];
+		// A v0 journal predates the `name` column; drizzle upgrades it on the next
+		// migrate(), so the boot pre-checks read no tags instead of failing.
+		if (!migrationsJournalHasNames(this.connection.sqlite)) return [];
 
 		const rows: unknown = this.connection.sqlite.query(`SELECT name FROM ${MIGRATIONS_TABLE_NAME} ORDER BY id`).all();
 		if (!Array.isArray(rows)) return [];

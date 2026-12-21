@@ -42,6 +42,28 @@ test("accepts a real backup whose quick check and migration journal pass in the 
 	expect(await databaseMaintenanceRepository.verifyBackupFile(path)).toBe(true);
 });
 
+test("reads a backup with a legacy v0 migrations journal instead of failing", async () => {
+	const path = join(tempDir, "legacy-journal.sqlite");
+	await databaseFactory.backup(path);
+	const writable = new Database(path);
+	const rows = writable.query("SELECT id, hash, created_at FROM __drizzle_migrations ORDER BY id").all() as Array<{
+		id: number;
+		hash: string;
+		created_at: number;
+	}>;
+	writable.run("DROP TABLE __drizzle_migrations");
+	writable.run("CREATE TABLE __drizzle_migrations (id INTEGER PRIMARY KEY, hash text NOT NULL, created_at numeric)");
+	for (const row of rows) {
+		writable.run("INSERT INTO __drizzle_migrations (id, hash, created_at) VALUES (?, ?, ?)", [row.id, row.hash, row.created_at]);
+	}
+	writable.close();
+
+	// A pre-v1 journal carries no tags; the count is still readable.
+	expect(databaseMaintenanceRepository.getBackupMigrationTags(path)).toEqual([]);
+	expect(databaseMaintenanceRepository.getBackupMigrationCount(path)).toBe(rows.length);
+	expect(databaseMaintenanceRepository.inspectBackupContents(path)?.migrationTags).toEqual([]);
+});
+
 test("remaps paths in a staging copy without leaving a rollback journal behind", async () => {
 	const path = join(tempDir, "remap.sqlite");
 	await databaseFactory.backup(path);

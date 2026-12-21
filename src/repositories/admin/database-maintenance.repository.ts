@@ -6,6 +6,7 @@ import { getTableColumns, getTableName } from "drizzle-orm";
 import { serverConstants } from "@/config/server/server.constants";
 import { databaseFactory, MIGRATIONS_TABLE_NAME } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { migrationsJournalHasNames } from "@/integrations/drizzle-orm/migration-journal.utils";
 import { isExpectedFtsTrigger } from "@/integrations/drizzle-orm/query/fts.initializer";
 import { DomainError } from "@/utils/errors/domain.errors";
 
@@ -76,6 +77,9 @@ function prefixParams(root: string): string[] {
 
 function readMigrationTags(db: Database): string[] {
 	if (!hasMigrationsJournal(db)) return [];
+	// A v0 journal predates the `name` column; its rows carry no tag (the
+	// migrator upgrades the table when the database next boots).
+	if (!migrationsJournalHasNames(db)) return [];
 
 	const rows = db.query<{ name: string }, []>(`SELECT name FROM ${MIGRATIONS_TABLE_NAME} ORDER BY id`).all();
 

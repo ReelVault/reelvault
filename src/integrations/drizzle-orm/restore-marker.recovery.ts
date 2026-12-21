@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { copyFile, rename, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
@@ -137,7 +138,7 @@ export async function requestRevertOnOpenFailure(rootDir: string, dbFileName: st
 		// An unreadable marker is left for the boot report, which owns its message.
 		return false;
 	}
-	if (!isRecord(parsed) || parsed.revertRequested === true || parsed.reverted === true) return false;
+	if (!isRecord(parsed) || parsed.revertRequested === true || parsed.reverted === true || parsed.revertFailed === true) return false;
 	if (!(isNonEmptyString(parsed.path) && isNonEmptyString(parsed.preRestoreBackupPath))) return false;
 	if (resolve(parsed.path) !== resolve(join(rootDir, dbFileName))) return false;
 
@@ -160,10 +161,36 @@ interface RevertRequest {
 
 /** The revert fields a marker must carry; anything else is left to the boot report. */
 function requestedRevert(parsed: unknown): RevertRequest | null {
-	if (!isRecord(parsed) || parsed.revertRequested !== true) return null;
+	if (!isRecord(parsed) || parsed.revertRequested !== true || parsed.revertFailed === true) return null;
 	if (!(isNonEmptyString(parsed.path) && isNonEmptyString(parsed.preRestoreBackupPath))) return null;
 
 	return { path: parsed.path, preRestoreBackupPath: parsed.preRestoreBackupPath, marker: parsed };
+}
+
+/**
+ * SQLite's quick-check problems of a file about to be installed, or `[]` when
+ * it reads cleanly. The marker names the pre-restore copy by path only, so the
+ * bytes are checked here before they replace a database; a file SQLite cannot
+ * open is one problem, not a crash.
+ */
+function databaseFileProblems(path: string): string[] {
+	let db: Database;
+	try {
+		db = new Database(path, { readonly: true });
+	} catch (error) {
+		return [`cannot be opened: ${error instanceof Error ? error.message : String(error)}`];
+	}
+	try {
+		return db
+			.query("PRAGMA quick_check")
+			.values()
+			.map((row) => String(row[0]))
+			.filter((line) => line !== "ok");
+	} catch (error) {
+		return [`cannot be read: ${error instanceof Error ? error.message : String(error)}`];
+	} finally {
+		db.close();
+	}
 }
 
 /**
@@ -172,6 +199,8 @@ function requestedRevert(parsed: unknown): RevertRequest | null {
  * {@link recoverPendingRestoreSwap}, and rewrites the marker as `reverted`: the boot
  * report still names the failed restore, and a second failure never reverts again
  * (the loop guard). The restored copy is kept beside the database for diagnosis.
+ * The safety copy is quick-checked first: installing corrupt bytes would replace the
+ * only remaining copy of the restored database with a database that cannot open.
  */
 export async function recoverRequestedRestoreRevert(rootDir: string, dbFileName: string): Promise<boolean> {
 	const markerPath = join(rootDir, RESTORE_MARKER_FILE_NAME);
@@ -201,6 +230,23 @@ export async function recoverRequestedRestoreRevert(rootDir: string, dbFileName:
 		});
 		// Drop the request: retrying it on every boot would bury the real failure.
 		await rm(markerPath, { force: true });
+
+		return false;
+	}
+
+	const problems = databaseFileProblems(revert.preRestoreBackupPath);
+	if (problems.length > 0) {
+		logger.error("The pre-restore backup is corrupt; refusing to install it over the restored database", {
+			preRestoreBackupPath: revert.preRestoreBackupPath,
+			problems: problems.slice(0, 5),
+		});
+		// Terminal: a corrupt copy never becomes good by retrying, and every boot
+		// would pay a full quick check of it. The boot report still names it.
+		await writeFile(markerPath, `${JSON.stringify({ ...revert.marker, revertRequested: false, revertFailed: true })}\n`, {
+			mode: 0o600,
+		}).catch((markerError: unknown) =>
+			logger.error("Could not record the failed revert after a corrupt pre-restore backup", { error: markerError }),
+		);
 
 		return false;
 	}
