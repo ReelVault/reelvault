@@ -1,4 +1,6 @@
-import { describe, expect, mock, test } from "bun:test";
+import { describe, expect, mock, spyOn, test } from "bun:test";
+
+import { SyntaxValidator } from "fast-xml-validator";
 
 import { parseXmlDocumentInline } from "./xml-document.parser";
 
@@ -27,5 +29,19 @@ describe("lenient XML parser loading", () => {
 
 		expect(document?.values).toEqual({ movie: { title: "A&nbsp;B" } });
 		expect(constructions).toBe(2);
+	});
+});
+
+describe("native parser precedence", () => {
+	test("a document the native parser accepts never reaches the validator", async () => {
+		const validate = spyOn(SyntaxValidator, "validate");
+		try {
+			const document = await parseXmlDocumentInline("<movie><title>Native first</title></movie>");
+
+			expect(document?.values).toEqual({ movie: { title: "Native first" } });
+			expect(validate).not.toHaveBeenCalled();
+		} finally {
+			validate.mockRestore();
+		}
 	});
 });

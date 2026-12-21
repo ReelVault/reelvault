@@ -58,8 +58,9 @@ interface XmlReaderTools {
 	readonly validator: typeof SyntaxValidator;
 }
 
-// Loaded on the first sidecar read and shared after that, so boot does not pay for the XML package.
-// A failed load is retried by the next read instead of being cached for the process lifetime.
+// Loaded on the first document Bun's native parser rejects and shared after that, so boot and
+// the normal path do not pay for the XML package. A failed load is retried by the next read
+// instead of being cached for the process lifetime.
 const loadXmlReaderTools = createRetryableLoader(createXmlReaderTools);
 
 async function createXmlReaderTools(): Promise<XmlReaderTools> {
@@ -114,14 +115,6 @@ export function hasForbiddenXmlDeclaration(input: string): boolean {
 export async function parseXmlDocumentInline(input: string): Promise<XmlDocument | null> {
 	if (hasForbiddenXmlDeclaration(input)) return null;
 
-	const { validator } = await loadXmlReaderTools();
-	try {
-		// Throws on malformed input (caught below); a valid document falls through.
-		validator.validate(input);
-	} catch {
-		return null;
-	}
-
 	try {
 		// Bun's native XML parser is strict and conforming: it throws on
 		// malformed input and on unrepresentable nesting (the guard above
@@ -130,11 +123,21 @@ export async function parseXmlDocumentInline(input: string): Promise<XmlDocument
 
 		return isRecord(values) ? { values } : null;
 	} catch {
-		// The validator is more lenient than Bun, and the old parser was too: an
-		// undeclared entity (a real NFO with `&nbsp;`) used to keep its literal
-		// text. Fall back exactly once so such documents keep their old result
-		// instead of silently losing every field.
+		// Only a native rejection reaches the JS validator: it decides whether
+		// the document is still worth the lenient parse below.
+		const { validator } = await loadXmlReaderTools();
 		try {
+			// Throws on malformed input (caught below); a valid document falls through.
+			validator.validate(input);
+		} catch {
+			return null;
+		}
+
+		try {
+			// The validator is more lenient than Bun, and the old parser was too: an
+			// undeclared entity (a real NFO with `&nbsp;`) used to keep its literal
+			// text. Fall back exactly once so such documents keep their old result
+			// instead of silently losing every field.
 			const values: unknown = (await loadLenientXmlParser()).parse(input);
 
 			return isRecord(values) ? { values } : null;
