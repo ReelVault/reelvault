@@ -207,3 +207,22 @@ test("an images scope primed during a run still runs after that run finishes", a
 	await sleep(0);
 	expect(runs).toEqual(["start:all", "end:all", "start:images", "end:images"]);
 });
+
+test("unpriming during a run does not make the running batch execute a second time", async () => {
+	const coordinator = new RefreshCoordinator();
+	const runs: string[] = [];
+	coordinator.prime("m1", "all", () => Promise.resolve(), "refresh");
+	const { execute, release } = gatedExecute(runs);
+	const running = coordinator.request("m1", "images", execute);
+	await Promise.resolve();
+	expect(runs).toEqual(["start:images"]);
+
+	// The cancelled job drops its parked batch, replacing the stored queue array
+	// while the drain is awaiting the running batch.
+	coordinator.unprime("m1", "refresh");
+	release();
+
+	await expect(running).resolves.toBe("images");
+	await sleep(0);
+	expect(runs).toEqual(["start:images", "end:images"]);
+});

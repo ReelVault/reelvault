@@ -344,7 +344,9 @@ export async function runClaimedDownload(
 		await downloadsRepository.releaseClaim(row.id);
 		throw error;
 	} finally {
-		context.abortHandles.delete(row.id);
+		// A newer run of the same row may have replaced this handle while this one
+		// was settling: only remove the entry this run still owns.
+		if (context.abortHandles.get(row.id) === abortProcess) context.abortHandles.delete(row.id);
 	}
 }
 

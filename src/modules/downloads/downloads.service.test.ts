@@ -1682,6 +1682,51 @@ describe("DownloadsService abort during a run", () => {
 	});
 });
 
+describe("DownloadsService overlapping runs of one download", () => {
+	test("a finished run keeps the newer run's kill switch and leaves its processing row alone", async () => {
+		await insertDownload({ id: "dl-overlap", status: "processing" });
+		const row = await downloadsRepository.findById("dl-overlap");
+		if (!row) throw new Error("Expected the download row");
+
+		const pending = {
+			row,
+			sourcePath: "/media/movie.mkv",
+			filePath: "/media/movie.mkv",
+			durationSeconds: 3_600,
+			sourceFileName: "My.Movie.mkv",
+			sourceSizeBytes: 1_000,
+		};
+		const context: DownloadRunContext = { logger: downloadsService.logger, abortHandles: new Map() };
+
+		let releaseExit!: () => void;
+		const exitGate = new Promise<void>((resolve) => {
+			releaseExit = resolve;
+		});
+		let secondRunStarted = false;
+		fakeFfmpeg(1, async () => {
+			secondRunStarted = true;
+			await exitGate;
+		});
+
+		// The pool force-released the first handler and the requeued job starts a
+		// second run of the same row while the first one is still settling.
+		const firstRun = runClaimedDownload(context, pending, {});
+		context.abortHandles.get("dl-overlap")?.();
+		const secondRun = runClaimedDownload(context, pending, {});
+		await firstRun;
+		await waitFor(() => secondRunStarted);
+
+		expect((await downloadsRepository.findById("dl-overlap"))?.status).toBe("processing");
+
+		// The kill switch the map holds must stop the second run, not the first.
+		context.abortHandles.get("dl-overlap")?.();
+		releaseExit();
+		await secondRun;
+
+		expect((await downloadsRepository.findById("dl-overlap"))?.status).toBe("pending");
+	});
+});
+
 describe("DownloadsService concurrent thread budget", () => {
 	test("two downloads running at once split the ffmpeg thread budget between them", async () => {
 		capturedOutputArgs.splice(0);

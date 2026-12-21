@@ -197,8 +197,12 @@ export class RefreshCoordinator {
 				batch.started = true;
 				batch.primed = false;
 				await this.runBatch(metadataId, batch);
-				const index = queue.indexOf(batch);
-				if (index !== -1) queue.splice(index, 1);
+				// unprime/clearPrimed may have replaced the stored array while the batch
+				// ran: remove it from the live queue, never from the array captured before
+				// the await, or the next iteration finds the batch again and runs it twice.
+				const current = this.queues.get(metadataId);
+				const index = current?.indexOf(batch) ?? -1;
+				if (current && index !== -1) current.splice(index, 1);
 			}
 		} finally {
 			this.draining.delete(metadataId);
