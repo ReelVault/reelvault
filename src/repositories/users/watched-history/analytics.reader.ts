@@ -1,10 +1,10 @@
 import { and, desc, eq, gte, inArray, lt, type SQL, sql, type Subquery } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 
-import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { metadataImageOn, metadataOn, posterImagesOn } from "@/integrations/drizzle-orm/utils/join-conditions.utils";
-import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "@/repositories/catalog/metadata-filters.utils";
+import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "@/repositories/catalog/content-rating.filters";
 import { topBy } from "@/utils/array/array.utils";
 import { formatDateOnly } from "@/utils/time/time.utils";
 
@@ -19,9 +19,8 @@ type TopTitleTotals = Subquery & {
 };
 
 /** Joins the poster and metadata onto the top titles, ordered by time played. */
-function selectTopMedia<T extends TopTitleTotals>(totals: T) {
-	return databaseFactory
-		.getClient()
+function selectTopMedia<T extends TopTitleTotals>(client: DatabaseTransaction, totals: T) {
+	return client
 		.select({
 			id: schema.metadata.id,
 			title: schema.metadata.title,
@@ -41,14 +40,16 @@ function selectTopMedia<T extends TopTitleTotals>(totals: T) {
 }
 
 /** Finished-title plays from watched history, narrowed to one profile and time window. */
-function watchedPlays({ profileId, since, until }: { profileId?: string | undefined; since?: Date | undefined; until?: Date | undefined }) {
+function watchedPlays(
+	client: DatabaseTransaction,
+	{ profileId, since, until }: { profileId?: string | undefined; since?: Date | undefined; until?: Date | undefined },
+) {
 	const conditions: SQL[] = [];
 	if (profileId) conditions.push(eq(schema.watchedHistory.profileId, profileId));
 	if (since) conditions.push(gte(schema.watchedHistory.watchedAt, since));
 	if (until) conditions.push(lt(schema.watchedHistory.watchedAt, until));
 
-	return databaseFactory
-		.getClient()
+	return client
 		.select({
 			id: schema.watchedHistory.id,
 			profileId: schema.watchedHistory.profileId,
@@ -70,13 +71,13 @@ type WatchedPlays = ReturnType<typeof watchedPlays>;
  * or a content-rating ceiling joins metadata before the limit so it shrinks the grouped set.
  */
 function aggregateTitleTotals(
+	client: DatabaseTransaction,
 	plays: WatchedPlays,
 	limit: number,
 	mediaType?: "movie" | "tv_show",
 	contentRatingPolicy?: ContentRatingPolicyFilter,
 ) {
-	let totalsQuery = databaseFactory
-		.getClient()
+	let totalsQuery = client
 		.select({
 			metadataId: schema.mediaFiles.metadataId,
 			totalDurationWatched: sql<number>`sum(coalesce(${plays.durationWatched}, 0))`.mapWith(Number).as("total_duration"),
@@ -101,17 +102,25 @@ function aggregateTitleTotals(
 		.as("top");
 }
 
-export async function findTopWatchedMedia(options: {
+export interface TopWatchedMediaOptions {
 	profileId?: string | undefined;
 	since?: Date | undefined;
 	until?: Date | undefined;
 	limit?: number | undefined;
 	mediaType?: "movie" | "tv_show" | undefined;
 	contentRatingPolicy?: ContentRatingPolicyFilter | undefined;
-}): Promise<TopWatchedRow[]> {
-	const totals = aggregateTitleTotals(watchedPlays(options), options.limit ?? 10, options.mediaType, options.contentRatingPolicy);
+}
 
-	return await selectTopMedia(totals);
+export async function findTopWatchedMedia(client: DatabaseTransaction, options: TopWatchedMediaOptions): Promise<TopWatchedRow[]> {
+	const totals = aggregateTitleTotals(
+		client,
+		watchedPlays(client, options),
+		options.limit ?? 10,
+		options.mediaType,
+		options.contentRatingPolicy,
+	);
+
+	return await selectTopMedia(client, totals);
 }
 
 /**
@@ -129,8 +138,7 @@ interface AnalyticsPlay {
 }
 
 /** Loads the window's plays once; every admin figure derives from this one pass in memory. */
-async function loadAnalyticsPlays(since: Date, minInterruptedSeconds: number): Promise<AnalyticsPlay[]> {
-	const client = databaseFactory.getClient();
+async function loadAnalyticsPlays(client: DatabaseTransaction, since: Date, minInterruptedSeconds: number): Promise<AnalyticsPlay[]> {
 	const finished = client
 		.select({
 			id: schema.watchedHistory.id,
@@ -173,12 +181,11 @@ interface TitleTotal {
 }
 
 /** Ranks per-title totals by time played and joins metadata/poster onto the kept rows only. */
-async function toTopTitleRows(totals: TitleTotal[], limit: number): Promise<TopWatchedRow[]> {
+async function toTopTitleRows(client: DatabaseTransaction, totals: TitleTotal[], limit: number): Promise<TopWatchedRow[]> {
 	const ranked = topBy(totals, limit, (total) => total.totalDurationWatched);
 	if (ranked.length === 0) return [];
 
-	const rows = await databaseFactory
-		.getClient()
+	const rows = await client
 		.select({
 			id: schema.metadata.id,
 			title: schema.metadata.title,
@@ -207,17 +214,18 @@ async function toTopTitleRows(totals: TitleTotal[], limit: number): Promise<TopW
 	});
 }
 
-/** Most-played titles by time played, over the same plays as {@link findGlobalAnalytics}. */
-export async function findTopPlayedMedia({
-	since,
-	minInterruptedSeconds,
-	limit = 10,
-}: {
+export interface TopPlayedMediaOptions {
 	since: Date;
 	minInterruptedSeconds: number;
 	limit?: number;
-}): Promise<TopWatchedRow[]> {
-	const plays = await loadAnalyticsPlays(since, minInterruptedSeconds);
+}
+
+/** Most-played titles by time played, over the same plays as {@link findGlobalAnalytics}. */
+export async function findTopPlayedMedia(
+	client: DatabaseTransaction,
+	{ since, minInterruptedSeconds, limit = 10 }: TopPlayedMediaOptions,
+): Promise<TopWatchedRow[]> {
+	const plays = await loadAnalyticsPlays(client, since, minInterruptedSeconds);
 	const totals = new Map<string, TitleTotal>();
 	for (const play of plays) {
 		if (play.metadataId === null) continue;
@@ -231,7 +239,7 @@ export async function findTopPlayedMedia({
 		if (play.isFullWatch) total.isCompleted = true;
 	}
 
-	return await toTopTitleRows([...totals.values()], limit);
+	return await toTopTitleRows(client, [...totals.values()], limit);
 }
 
 interface ProfileTotal {
@@ -260,17 +268,18 @@ function daysFromCivil(year: number, month: number, day: number): number {
 	return era * 146097 + dayOfEra - 719468;
 }
 
-/** Admin dashboard figures over finished titles and interrupted sessions since `since`, computed in one pass. */
-export async function findGlobalAnalytics({
-	since,
-	minInterruptedSeconds,
-	topLimit = 10,
-}: {
+export interface GlobalAnalyticsOptions {
 	since: Date;
 	minInterruptedSeconds: number;
 	topLimit?: number;
-}) {
-	const [plays, profileRows] = await Promise.all([loadAnalyticsPlays(since, minInterruptedSeconds), loadProfileInfos()]);
+}
+
+/** Admin dashboard figures over finished titles and interrupted sessions since `since`, computed in one pass. */
+export async function findGlobalAnalytics(
+	client: DatabaseTransaction,
+	{ since, minInterruptedSeconds, topLimit = 10 }: GlobalAnalyticsOptions,
+) {
+	const [plays, profileRows] = await Promise.all([loadAnalyticsPlays(client, since, minInterruptedSeconds), loadProfileInfos(client)]);
 	const profileById = new Map(profileRows.map((row) => [row.id, row]));
 
 	let totalSeconds = 0;
@@ -323,8 +332,8 @@ export async function findGlobalAnalytics({
 
 	const leaderboard = buildLeaderboard(profileTotals, profileById);
 	const [recentPlays, topPlayed] = await Promise.all([
-		buildRecentPlays(plays, profileById),
-		toTopTitleRows([...titleTotals.values()], topLimit),
+		buildRecentPlays(client, plays, profileById),
+		toTopTitleRows(client, [...titleTotals.values()], topLimit),
 	]);
 	const { hourlyRows, dailyRows } = buildDistribution(distribution);
 
@@ -344,9 +353,8 @@ export async function findGlobalAnalytics({
 type ProfileInfo = Awaited<ReturnType<typeof loadProfileInfos>>[number];
 
 /** Every profile with its user, for the leaderboard and recent-plays joins (a few hundred rows at most). */
-async function loadProfileInfos() {
-	return await databaseFactory
-		.getClient()
+async function loadProfileInfos(client: DatabaseTransaction) {
+	return await client
 		.select({
 			id: schema.profiles.id,
 			profileName: schema.profiles.name,
@@ -384,7 +392,7 @@ function buildLeaderboard(profileTotals: Map<string, ProfileTotal>, profileById:
 }
 
 /** The 15 most recent plays that join to a profile and a title, newest first. */
-async function buildRecentPlays(plays: AnalyticsPlay[], profileById: Map<string, ProfileInfo>) {
+async function buildRecentPlays(client: DatabaseTransaction, plays: AnalyticsPlay[], profileById: Map<string, ProfileInfo>) {
 	const candidates = plays
 		.filter((play) => play.metadataId !== null && profileById.has(play.profileId))
 		.toSorted((left, right) => right.watchedAt.getTime() - left.watchedAt.getTime());
@@ -404,8 +412,7 @@ async function buildRecentPlays(plays: AnalyticsPlay[], profileById: Map<string,
 		const batch = candidates.slice(cursor, cursor + (15 - recent.length));
 		cursor += batch.length;
 		const metadataIds = [...new Set(batch.flatMap((play) => (play.metadataId === null ? [] : [play.metadataId])))];
-		const rows = await databaseFactory
-			.getClient()
+		const rows = await client
 			.select({
 				id: schema.metadata.id,
 				title: schema.metadata.title,

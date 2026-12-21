@@ -487,6 +487,7 @@
 
 ### Performance
 
+- **Analytics, insights and wrapped compute off the main thread** - the aggregate-over-plays queries run in a worker with a read-only connection mirroring the server pragmas: max event-loop delay 89.4 -> 1.6 ms (analytics), 98.1 -> 2.1 ms (insights), 99.8 -> 1.8 ms (wrapped), with identical DTOs and equal compute wall.
 - **Plugin event dispatch is ~2.3x faster and bounded globally** - synchronous handlers are called inline instead of through a concurrency pool (N=50: 7,770 -> 3,374 ns) and one shared semaphore caps in-flight handler bodies at the IO budget (1,600 -> 16 under a 100-publish burst).
 - **Discover snapshots and marker imports no longer stall the server** - the snapshot read/validate runs in a worker (max event-loop gap 4.71 -> 0.07 ms on a 466 KB snapshot) and the marker NDJSON parse yields every 2 ms (34.55 -> 1.09 ms for 50,000 lines), for +0.6/+1.9 ms of wall time.
 - **Artifact reads and list rows stop repeating work** - a sidecar sprite GET drops from 2 statements to 0 warm (0.11-0.13 -> 0.028-0.032 ms) through a bounded artifact-row cache and a generation-keyed library-paths cache, and the list/by-id routes hoist or thread values they already have (adminFragments once per page, the profile policy once per GET).

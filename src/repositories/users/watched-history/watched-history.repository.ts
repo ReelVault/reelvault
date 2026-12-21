@@ -1,4 +1,15 @@
-import { findGlobalAnalytics, findTopPlayedMedia, findTopWatchedMedia } from "./analytics.reader";
+import { systemResourcesService } from "@/config/system-resources.service";
+import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
+import type { ContentRatingPolicyFilter } from "@/repositories/catalog/content-rating.filters";
+
+import {
+	findGlobalAnalytics,
+	findTopPlayedMedia,
+	findTopWatchedMedia,
+	type GlobalAnalyticsOptions,
+	type TopPlayedMediaOptions,
+	type TopWatchedMediaOptions,
+} from "./analytics.reader";
 import {
 	clearForProfile,
 	countAll,
@@ -21,14 +32,17 @@ export const watchedHistoryRepository = {
 	isWatched,
 	findPage: findWatchedPage,
 	/** Aggregated per (metadata, local day, hour) insight rows; see {@link findInsightAggregates}. */
-	findInsightAggregates,
-	findInsightRelations,
-	findFirstWatchedAt,
+	findInsightAggregates: (profileId: string, since?: Date, until?: Date, contentRatingPolicy?: ContentRatingPolicyFilter) =>
+		findInsightAggregates(databaseFactory.getClient(), profileId, since, until, contentRatingPolicy),
+	findInsightRelations: (metadataIds: string[]) =>
+		findInsightRelations(databaseFactory.getClient(), metadataIds, systemResourcesService.getRelationQueryConcurrency()),
+	findFirstWatchedAt: (profileId: string, contentRatingPolicy?: ContentRatingPolicyFilter) =>
+		findFirstWatchedAt(databaseFactory.getClient(), profileId, contentRatingPolicy),
 	findPluginHistoryPage,
 	findPluginHistoryStats,
-	findTopWatchedMedia,
-	findTopPlayedMedia,
-	findGlobalAnalytics,
+	findTopWatchedMedia: (options: TopWatchedMediaOptions) => findTopWatchedMedia(databaseFactory.getClient(), options),
+	findTopPlayedMedia: (options: TopPlayedMediaOptions) => findTopPlayedMedia(databaseFactory.getClient(), options),
+	findGlobalAnalytics: (options: GlobalAnalyticsOptions) => findGlobalAnalytics(databaseFactory.getClient(), options),
 	/** Records a play that ends now. */
 	recordPlay,
 	/** Records many plays that end now in one insert (bulk "mark watched"). */

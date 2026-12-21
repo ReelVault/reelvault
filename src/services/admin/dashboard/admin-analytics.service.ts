@@ -3,7 +3,7 @@ import type { AdminAnalytics, TopWatchedMedia } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import { DAY, MINUTE } from "@/config/server/server.constants";
 import { buildHourlyHeatmap, recentDayKeys } from "@/repositories/users/analytics.utils";
-import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
+import { runGlobalAnalytics } from "@/repositories/users/watched-history/analytics-worker.runner";
 import { toTopWatchedMedia } from "@/services/users/history/top-media.mapper";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { createLogger } from "@/utils/logging/logger.utils";
@@ -32,7 +32,8 @@ class AdminAnalyticsService {
 				? new Date(now.getTime() - clampedDays * DAY)
 				: new Date(now.getTime() - serverConfig.analytics.windowDays * DAY);
 
-			const globalData = await watchedHistoryRepository.findGlobalAnalytics({ since, minInterruptedSeconds });
+			// The compute runs in a worker (own read-only connection) so a cache miss cannot hold the event loop.
+			const globalData = await runGlobalAnalytics({ since, minInterruptedSeconds });
 			const topContentRaw = globalData.topPlayed;
 
 			const topContent: TopWatchedMedia[] = topContentRaw.map((m) => toTopWatchedMedia(m));

@@ -1,11 +1,10 @@
 import { and, eq, gte, inArray, lt, min, type SQL } from "drizzle-orm";
 
-import { systemResourcesService } from "@/config/system-resources.service";
-import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { metadataOn } from "@/integrations/drizzle-orm/utils/join-conditions.utils";
-import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "@/repositories/catalog/metadata-filters.utils";
+import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "@/repositories/catalog/content-rating.filters";
 import { unique } from "@/utils/array/array.utils";
 import { formatDateOnly } from "@/utils/time/time.utils";
 
@@ -31,6 +30,7 @@ export interface InsightAggregate {
  * title first, so a play of a title the profile may not see never reaches a total.
  */
 export async function findInsightAggregates(
+	client: DatabaseTransaction,
 	profileId: string,
 	since?: Date,
 	until?: Date,
@@ -41,8 +41,7 @@ export async function findInsightAggregates(
 
 	if (until) conditions.push(lt(schema.watchedHistory.watchedAt, until));
 
-	let query = databaseFactory
-		.getClient()
+	let query = client
 		.select({
 			metadataId: schema.mediaFiles.metadataId,
 			watchedAt: schema.watchedHistory.watchedAt,
@@ -94,10 +93,13 @@ export async function findInsightAggregates(
  * content-rating ceiling joins the title, so the all-time window starts at the
  * first play the profile may still see — the same rows its totals count.
  */
-export async function findFirstWatchedAt(profileId: string, contentRatingPolicy?: ContentRatingPolicyFilter): Promise<Date | null> {
+export async function findFirstWatchedAt(
+	client: DatabaseTransaction,
+	profileId: string,
+	contentRatingPolicy?: ContentRatingPolicyFilter,
+): Promise<Date | null> {
 	const conditions: SQL[] = [eq(schema.watchedHistory.profileId, profileId)];
-	let query = databaseFactory
-		.getClient()
+	let query = client
 		.select({ first: min(schema.watchedHistory.watchedAt) })
 		.from(schema.watchedHistory)
 		.innerJoin(schema.mediaFiles, eq(schema.mediaFiles.id, schema.watchedHistory.mediaFileId))
@@ -113,12 +115,11 @@ export async function findFirstWatchedAt(profileId: string, contentRatingPolicy?
 }
 
 /** Genres and cast of the given titles, for the insight page's breakdowns. */
-export async function findInsightRelations(metadataIds: string[]) {
+export async function findInsightRelations(client: DatabaseTransaction, metadataIds: string[], concurrency?: number) {
 	const uniqueMetadataIds = unique(metadataIds);
 	if (uniqueMetadataIds.length === 0) return { genres: [], actors: [] };
 
-	const client = databaseFactory.getClient();
-	const concurrency = { concurrency: systemResourcesService.getRelationQueryConcurrency() };
+	const chunkOptions = { concurrency };
 
 	const [genres, actors] = await Promise.all([
 		mapChunked(
@@ -129,7 +130,7 @@ export async function findInsightRelations(metadataIds: string[]) {
 					.from(schema.metadataGenres)
 					.innerJoin(schema.genres, eq(schema.genres.id, schema.metadataGenres.genreId))
 					.where(inArray(schema.metadataGenres.metadataId, metadataIdChunk)),
-			concurrency,
+			chunkOptions,
 		),
 		mapChunked(
 			uniqueMetadataIds,
@@ -139,7 +140,7 @@ export async function findInsightRelations(metadataIds: string[]) {
 					.from(schema.metadataCast)
 					.innerJoin(schema.people, eq(schema.people.id, schema.metadataCast.personId))
 					.where(inArray(schema.metadataCast.metadataId, metadataIdChunk)),
-			concurrency,
+			chunkOptions,
 		),
 	]);
 
