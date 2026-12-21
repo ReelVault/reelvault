@@ -11,13 +11,19 @@ export const operations = schema.workerOperations;
 /** Clears a running job's claim identically across every terminal/recovery transition. */
 export const RELEASE_CLAIM = { leaseUntil: null, runnerId: null, claimToken: null } as const;
 
-/** WHERE guard for a running-job transition, optionally scoped to a runner and claim token. */
-export function runningJobWhere(id: string, runnerId?: string, claimToken?: string): SQL | undefined {
+/**
+ * WHERE guard for a running-job transition, optionally scoped to a runner,
+ * claim token and attempt. The attempt guard is for writes requested by the
+ * handler itself, which has no claim token: a force-released attempt that a
+ * newer claim already replaced must not move the newer row.
+ */
+export function runningJobWhere(id: string, runnerId?: string, claimToken?: string, attempts?: number): SQL | undefined {
 	return and(
 		eq(items.id, id),
 		eq(items.status, "running"),
 		...(runnerId ? [eq(items.runnerId, runnerId)] : []),
 		...(claimToken ? [eq(items.claimToken, claimToken)] : []),
+		...(attempts === undefined ? [] : [eq(items.attempts, attempts)]),
 	);
 }
 
