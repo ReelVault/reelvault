@@ -62,6 +62,8 @@ const CAP_PROBE_SETTLE_MS = 100;
  * proves the zero margin does not (in practice) cut an idle WebSocket.
  */
 const IDLE_HOLD_MS = 3 * STALE_SWEEP_INTERVAL_MS + 5000;
+/** Official clients ping every 25 s; inbound frames are the only liveness signal. */
+const CLIENT_PING_INTERVAL_MS = 25_000;
 const IDLE_HOLD_SOCKETS = 20;
 
 interface WsMessage {
@@ -611,12 +613,17 @@ task("realtime: idle hold", async () => {
 			connections.push(connection);
 		}
 		const startedAt = performance.now();
-		// Clients send nothing at all: the server heartbeat is the only traffic.
-		await sleep(IDLE_HOLD_MS);
+		// Clients ping like the official ones: the server counts only inbound
+		// frames as liveness and reaps a silent socket after 60 s by design.
+		for (let held = CLIENT_PING_INTERVAL_MS; held < IDLE_HOLD_MS; held += CLIENT_PING_INTERVAL_MS) {
+			await sleep(CLIENT_PING_INTERVAL_MS);
+			for (const connection of connections) connection.socket.send("ping");
+		}
+		await sleep(Math.max(0, IDLE_HOLD_MS - (performance.now() - startedAt)));
 		const elapsedMs = performance.now() - startedAt;
 		const open = connections.filter((connection) => connection.socket.readyState === WebSocket.OPEN).length;
 		printTable(
-			`WS idle hold (heartbeat every ${STALE_SWEEP_INTERVAL_MS / 1000} s, global idleTimeout 30 s)`,
+			`WS idle hold (clients ping every ${CLIENT_PING_INTERVAL_MS / 1000} s, reap after 60 s inbound silence)`,
 			["held s", "sockets", "open at end", "close codes"],
 			[[(elapsedMs / 1000).toFixed(0), String(connections.length), String(open), closes.join(", ") || "-"]],
 		);

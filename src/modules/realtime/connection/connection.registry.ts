@@ -111,6 +111,19 @@ export class ConnectionRegistry {
 		return this.collect(this.clientsByUser.get(userId));
 	}
 
+	/**
+	 * Yields a user's connections without materializing an array. The fan-out
+	 * path over many users uses this so one send allocates no per-member array.
+	 */
+	*iterateConnectionsByUser(userId: string): IterableIterator<ClientConnection> {
+		const ids = this.clientsByUser.get(userId);
+		if (!ids) return;
+		for (const id of ids) {
+			const connection = this.clients.get(id);
+			if (connection) yield connection;
+		}
+	}
+
 	countByUser(userId: string): number {
 		return this.clientsByUser.get(userId)?.size ?? 0;
 	}

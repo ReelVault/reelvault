@@ -9,6 +9,77 @@ function connection(): ClientConnection {
 	});
 }
 
+describe("ClientConnection liveness and send outcomes", () => {
+	test("records inbound frames as liveness", () => {
+		const conn = connection();
+		conn.lastInboundAt = 1_600_000_000_000;
+		const originalNow = Date.now;
+		Date.now = () => 1_700_000_000_123;
+
+		try {
+			conn.touch();
+			expect(conn.lastInboundAt).toBe(1_700_000_000_123);
+		} finally {
+			Date.now = originalNow;
+		}
+	});
+
+	test("a delivered send is not peer activity", () => {
+		const conn = connection();
+		conn.lastInboundAt = 1_600_000_000_000;
+
+		expect(conn.safeSend("frame")).toBe("delivered");
+
+		expect(conn.lastInboundAt).toBe(1_600_000_000_000);
+	});
+
+	test("closes the socket when a send throws", () => {
+		const closes: Array<{ code: number | undefined; reason: string | undefined }> = [];
+		const conn = new ClientConnection({
+			connectionId: "conn-throw",
+			userId: "user-1",
+			socket: {
+				send: () => {
+					throw new Error("peer gone");
+				},
+				close: (code, reason) => {
+					closes.push({ code, reason });
+				},
+			},
+		});
+
+		expect(conn.safeSend("frame")).toBe("closed");
+
+		expect(closes).toEqual([{ code: 1011, reason: "Send failed" }]);
+	});
+
+	test("leaves liveness unchanged when a send is dropped", () => {
+		const conn = new ClientConnection({
+			connectionId: "conn-drop",
+			userId: "user-1",
+			socket: { send: () => -1 },
+		});
+		conn.lastInboundAt = 1_600_000_000_000;
+
+		expect(conn.safeSend("frame")).toBe("dropped");
+
+		expect(conn.lastInboundAt).toBe(1_600_000_000_000);
+	});
+
+	test("leaves liveness unchanged when the socket is already closed", () => {
+		const conn = new ClientConnection({
+			connectionId: "conn-closed",
+			userId: "user-1",
+			socket: { send: () => 1, readyState: 2 },
+		});
+		conn.lastInboundAt = 1_600_000_000_000;
+
+		expect(conn.safeSend("frame")).toBe("closed");
+
+		expect(conn.lastInboundAt).toBe(1_600_000_000_000);
+	});
+});
+
 describe("ClientConnection resync queue bounds", () => {
 	test("drops the whole queue when a 2,001st live frame arrives", () => {
 		const conn = connection();
@@ -31,54 +102,6 @@ describe("ClientConnection resync queue bounds", () => {
 
 		expect(conn.pendingLiveCount).toBe(0);
 		expect(conn.pendingLiveBytes).toBe(0);
-	});
-
-	test("stores the threaded timestamp as liveness on a delivered send", () => {
-		const conn = connection();
-
-		expect(conn.safeSend("frame", 1_700_000_000_000)).toBe("delivered");
-
-		expect(conn.lastActiveAt).toBe(1_700_000_000_000);
-	});
-
-	test("leaves liveness unchanged when a threaded send is dropped", () => {
-		const conn = new ClientConnection({
-			connectionId: "conn-drop",
-			userId: "user-1",
-			socket: { send: () => -1 },
-		});
-		conn.lastActiveAt = 1_600_000_000_000;
-
-		expect(conn.safeSend("frame", 1_700_000_000_000)).toBe("dropped");
-
-		expect(conn.lastActiveAt).toBe(1_600_000_000_000);
-	});
-
-	test("leaves liveness unchanged when a threaded send finds a closed socket", () => {
-		const conn = new ClientConnection({
-			connectionId: "conn-closed",
-			userId: "user-1",
-			socket: { send: () => 1, readyState: 2 },
-		});
-		conn.lastActiveAt = 1_600_000_000_000;
-
-		expect(conn.safeSend("frame", 1_700_000_000_000)).toBe("closed");
-
-		expect(conn.lastActiveAt).toBe(1_600_000_000_000);
-	});
-
-	test("defaults liveness to the wall clock when no timestamp is threaded through", () => {
-		const conn = connection();
-		conn.lastActiveAt = 1_600_000_000_000;
-		const originalNow = Date.now;
-		Date.now = () => 1_700_000_000_123;
-
-		try {
-			expect(conn.safeSend("frame")).toBe("delivered");
-			expect(conn.lastActiveAt).toBe(1_700_000_000_123);
-		} finally {
-			Date.now = originalNow;
-		}
 	});
 
 	test("weighs queued live frames by their threaded byte lengths", () => {

@@ -131,13 +131,11 @@ export class RealtimeService {
 		}
 
 		const currentSeq = this.seq;
-		// One clock read timestamps every liveness refresh this replay causes.
-		const at = this.now();
 
 		if (!Number.isInteger(request.since) || request.since < 0 || request.since > currentSeq || this.isGapTooOld(request.since)) {
 			connection.resyncPending = false;
 			connection.clearQueuedWhileResyncing();
-			this.sendOne(connection, this.resyncFrame("resync.reset", currentSeq, "gap"), at);
+			this.sendOne(connection, this.resyncFrame("resync.reset", currentSeq, "gap"));
 
 			return;
 		}
@@ -167,15 +165,15 @@ export class RealtimeService {
 				high = mid;
 			}
 		}
-		if (!this.replayBufferedEvents({ connection, authorized, low, snapshotHead, snapshotLength, at })) return;
+		if (!this.replayBufferedEvents({ connection, authorized, low, snapshotHead, snapshotLength })) return;
 
 		if (!connection.isResyncPending) return;
 
-		const completeOutcome = this.sendOneOutcome(connection, this.resyncFrame("resync.complete", currentSeq), at);
-		if (completeOutcome === "dropped") this.resetResyncQueue(connection, at);
+		const completeOutcome = this.sendOneOutcome(connection, this.resyncFrame("resync.complete", currentSeq));
+		if (completeOutcome === "dropped") this.resetResyncQueue(connection);
 		if (completeOutcome !== "delivered") return;
 		connection.lastReplayedSeq = currentSeq;
-		this.flushResyncQueue(connection, at);
+		this.flushResyncQueue(connection);
 	}
 
 	/**
@@ -189,9 +187,8 @@ export class RealtimeService {
 		low: number;
 		snapshotHead: number;
 		snapshotLength: number;
-		at: number;
 	}): boolean {
-		const { connection, authorized, low, snapshotHead, snapshotLength, at } = input;
+		const { connection, authorized, low, snapshotHead, snapshotLength } = input;
 		for (let index = low; index < snapshotLength; index++) {
 			// An overflow during replay already reset the client; nothing else in
 			// this replay may be sent or the client would see a partial stream.
@@ -203,10 +200,10 @@ export class RealtimeService {
 			// seq. A dropped frame never reached the client, so roll back first.
 			const previousSeq = connection.lastReplayedSeq;
 			connection.lastReplayedSeq = event.seq;
-			const outcome = this.sendOneOutcome(connection, connection.compact ? event.wire.compact : this.buildLegacyEnvelope(event.wire), at);
+			const outcome = this.sendOneOutcome(connection, connection.compact ? event.wire.compact : this.buildLegacyEnvelope(event.wire));
 			if (outcome === "dropped") {
 				connection.lastReplayedSeq = previousSeq;
-				this.resetResyncQueue(connection, at);
+				this.resetResyncQueue(connection);
 			}
 			if (outcome !== "delivered") return false;
 		}
@@ -322,7 +319,8 @@ export class RealtimeService {
 			if (seen.has(userId)) continue;
 			seen.add(userId);
 			scopes.push(`user:${userId}`);
-			connections.push(...this.registry.findConnectionsByUser(userId));
+			// One collect loop over the registry's user index: no per-member array.
+			for (const connection of this.registry.iterateConnectionsByUser(userId)) connections.push(connection);
 		}
 		if (scopes.length === 0) return;
 
@@ -552,7 +550,7 @@ export class RealtimeService {
 		}
 	}
 
-	private flushResyncQueue(connection: ClientConnection, at?: number): void {
+	private flushResyncQueue(connection: ClientConnection): void {
 		// Read through a closure: a send may reset the client re-entrantly, and a
 		// direct property check is narrowed to `true` for the rest of the loop.
 		const stillPending = (): boolean => connection.isResyncPending;
@@ -560,32 +558,28 @@ export class RealtimeService {
 		// are delivered after the replay instead of being dropped or duplicated.
 		while (stillPending() && connection.pendingLiveCount > 0) {
 			for (const message of connection.drainQueuedWhileResyncing()) {
-				this.sendOne(connection, message, at);
+				this.sendOne(connection, message);
 				if (!stillPending()) return;
 			}
 		}
 		connection.resyncPending = false;
 	}
 
-	private resetResyncQueue(connection: ClientConnection, at?: number): void {
+	private resetResyncQueue(connection: ClientConnection): void {
 		connection.clearQueuedWhileResyncing();
 		connection.resyncPending = false;
 		this.logger.warn("Realtime resync queue overflow; resetting client", { connectionId: connection.connectionId });
-		this.sendOne(connection, this.resyncFrame("resync.reset", connection.lastReplayedSeq, "gap"), at);
+		this.sendOne(connection, this.resyncFrame("resync.reset", connection.lastReplayedSeq, "gap"));
 	}
 
 	/** Sends each socket the wire shape it negotiated, returns how many were delivered. */
 	private dispatch(connections: Iterable<ClientConnection>, wire: RealtimeWireEvent): number {
 		let delivered = 0;
-		// One clock read timestamps every liveness refresh in this fan-out,
-		// taken on the first delivery so a replay-only fan-out reads no clock.
-		let at: number | undefined;
 		// One derivation serves every legacy socket in this fan-out, built only
 		// when a legacy socket is present; the compact form is already
 		// serialized and shared by all compact sockets.
 		let legacy: string | undefined;
 		for (const conn of connections) {
-			at ??= this.now();
 			let message: string;
 			let bytes: number;
 			if (conn.compact) {
@@ -597,22 +591,22 @@ export class RealtimeService {
 				bytes = wire.legacyBytes;
 			}
 			if (conn.resyncPending) {
-				if (!conn.queueWhileResyncing(message, bytes)) this.resetResyncQueue(conn, at);
+				if (!conn.queueWhileResyncing(message, bytes)) this.resetResyncQueue(conn);
 				continue;
 			}
-			if (this.sendOne(conn, message, at)) delivered++;
+			if (this.sendOne(conn, message)) delivered++;
 		}
 
 		return delivered;
 	}
 
-	private sendOne(connection: ClientConnection, message: string, at?: number): boolean {
-		return this.sendOneOutcome(connection, message, at) === "delivered";
+	private sendOne(connection: ClientConnection, message: string): boolean {
+		return this.sendOneOutcome(connection, message) === "delivered";
 	}
 
 	/** Like {@link sendOne}, but the caller decides what a drop means (the resync replay must not claim completeness after one). */
-	private sendOneOutcome(connection: ClientConnection, message: string, at?: number): SendOutcome {
-		const outcome = connection.safeSend(message, at);
+	private sendOneOutcome(connection: ClientConnection, message: string): SendOutcome {
+		const outcome = connection.safeSend(message);
 		if (outcome === "delivered") {
 			this.totalMessagesSent++;
 
@@ -683,14 +677,22 @@ export class RealtimeService {
 		const now = Date.now();
 		const heartbeat = JSON.stringify({ type: "ping", occurredAt: new Date(now).toISOString() });
 		for (const conn of connections) {
-			const wasStale = now - conn.lastActiveAt > CLIENT_STALE_TIMEOUT_MS;
-			// A server heartbeat makes liveness depend on the socket, not on
-			// the client implementing an app-level ping. A delivered heartbeat
-			// refreshes `lastActiveAt`; a dead peer fails or stays dropped.
-			const outcome = conn.safeSend(heartbeat, now);
-			if (outcome === "closed" || (wasStale && outcome === "dropped")) {
+			// Only an inbound frame proves the peer is still there: a successful send
+			// is a buffered write, and the heartbeat below itself resets Bun's WS idle
+			// timer, so the transport never pings a half-open peer while the app keeps
+			// writing (probed: heartbeats shorter than idleTimeout defeat it). Inbound
+			// silence past the timeout is therefore the reap condition, not a failed
+			// send.
+			if (now - conn.lastInboundAt > CLIENT_STALE_TIMEOUT_MS) {
 				this.logger.debug("Reaping stale realtime client connection", { connectionId: conn.connectionId });
 				conn.close(1000, "Stale heartbeat");
+				this.unregister(conn.connectionId);
+				continue;
+			}
+
+			const outcome = conn.safeSend(heartbeat);
+			if (outcome === "closed") {
+				this.logger.debug("Realtime connection closed during heartbeat", { connectionId: conn.connectionId });
 				this.unregister(conn.connectionId);
 			}
 		}

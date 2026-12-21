@@ -1,6 +1,7 @@
 import {
 	RESYNC_LIVE_QUEUE_MAX_BYTES,
 	RESYNC_LIVE_QUEUE_MAX_MESSAGES,
+	WS_CLOSE_INTERNAL_ERROR,
 	WS_CLOSE_TRY_AGAIN_LATER,
 } from "@/modules/realtime/realtime.constants";
 import type { ClientConnectionInput, RealtimeSocket } from "@/modules/realtime/realtime.types";
@@ -30,7 +31,12 @@ export class ClientConnection {
 	lastReplayedSeq = 0;
 	private readonly queuedLive: string[] = [];
 	private queuedLiveBytes = 0;
-	lastActiveAt: number;
+	/**
+	 * Last inbound frame from the peer (or registration). A successful send only
+	 * proves the kernel buffered a write, so this is the sole liveness signal the
+	 * stale sweep can trust.
+	 */
+	lastInboundAt: number;
 
 	constructor(input: ClientConnectionInput) {
 		this.connectionId = input.connectionId;
@@ -41,14 +47,14 @@ export class ClientConnection {
 		this.isAdmin = input.isAdmin === true;
 		this.compact = input.compact === true;
 		this.socket = input.socket;
-		this.lastActiveAt = Date.now();
+		this.lastInboundAt = Date.now();
 	}
 
 	touch(): void {
-		this.lastActiveAt = Date.now();
+		this.lastInboundAt = Date.now();
 	}
 
-	safeSend(serializedMessage: string, at?: number): SendOutcome {
+	safeSend(serializedMessage: string): SendOutcome {
 		try {
 			if (typeof this.socket.readyState === "number" && this.socket.readyState > 1) {
 				return "closed";
@@ -56,10 +62,9 @@ export class ClientConnection {
 
 			const result = this.socket.send(serializedMessage);
 			if (result === WS_BUFFER_FULL) {
-				// Backpressure: the message never reached the client. Do not refresh
-				// lastActiveAt — a socket that never drains must not look active to the
-				// stale sweep, and after enough drops we close it so the client
-				// reconnects and resynchronizes instead of silently missing events.
+				// Backpressure: the message never reached the client. After enough
+				// drops close the socket so the client reconnects and resynchronizes
+				// instead of silently missing events.
 				this.consecutiveDrops++;
 				if (this.consecutiveDrops >= MAX_CONSECUTIVE_DROPS) {
 					this.close(WS_CLOSE_TRY_AGAIN_LATER, "Client too slow");
@@ -70,10 +75,13 @@ export class ClientConnection {
 			}
 
 			this.consecutiveDrops = 0;
-			this.lastActiveAt = at ?? Date.now();
 
 			return "delivered";
 		} catch {
+			// A socket whose send threw is unusable: close it here, or it stays open
+			// after the caller unregisters it and keeps accepting inbound frames.
+			this.close(WS_CLOSE_INTERNAL_ERROR, "Send failed");
+
 			return "closed";
 		}
 	}

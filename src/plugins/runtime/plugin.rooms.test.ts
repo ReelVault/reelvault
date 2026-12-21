@@ -33,9 +33,12 @@ function fixture(gate: () => void = () => undefined) {
 	let gateCalls = 0;
 	const rooms = createPluginRooms(PLUGIN_ID, {
 		sendToUsers: (userIds, type, payloadJson) => {
-			dispatches.push({ userIds, type, payloadJson });
+			// The room hands over its member iterator; materialize once for the
+			// recorded assertion and the deliveries.
+			const members = [...userIds];
+			dispatches.push({ userIds: members, type, payloadJson });
 			const payload = JSON.parse(payloadJson) as PluginRoomMessage;
-			for (const userId of userIds) deliveries.push({ userId, type, payload });
+			for (const userId of members) deliveries.push({ userId, type, payload });
 		},
 		isUserOnline: (userId) => onlineUsers.has(userId),
 		now: () => clock,

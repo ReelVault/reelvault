@@ -27,6 +27,9 @@ export const WS_CLOSE_TRY_AGAIN_LATER = 1013;
 /** WebSocket close code "Policy Violation" — used when a resync claims another scope. */
 export const WS_CLOSE_POLICY_VIOLATION = 1008;
 
+/** WebSocket close code "Internal Error" — a socket whose send threw is closed with it. */
+export const WS_CLOSE_INTERNAL_ERROR = 1011;
+
 /** Bounded replay window: the newest events and nothing older than five minutes. */
 export const RESYNC_BUFFER_MAX_EVENTS = 500;
 export const RESYNC_BUFFER_MAX_AGE_MS = 5 * 60_000;

@@ -34,16 +34,18 @@ connection before it reaches Bun.
 
 The realtime service sends a heartbeat frame on every stale-sweep tick - one per
 `STALE_SWEEP_INTERVAL_MS` (30 s, `src/modules/realtime/realtime.constants.ts`). A
-delivered heartbeat refreshes the connection's liveness, and a connection with no
-successful send for `CLIENT_STALE_TIMEOUT_MS` (60 s) is reaped. The heartbeat interval
-equals the global idle timeout exactly, so there is no margin for timer jitter. A
-measured hold found no practical problem: 20 sockets kept idle (clients sending
-nothing) for 95 s - three heartbeat periods - stayed open with no close frames on the
-current Bun, and a separate 150 s probe of the same setup also stayed open. Whether
-Bun's idle timer applies to an upgraded WebSocket at all, or resets on the outbound
-heartbeat, is still not documented; the `realtime: idle hold` benchmark phase
-re-checks the behavior after a Bun upgrade. A proxy keeps the long read timeout on
-`/v1/events/ws` either way (below).
+delivered heartbeat is only a buffered write, not proof the peer is alive, and it
+resets Bun's WebSocket idle timer (default `idleTimeout` 120 s with `sendPings`
+on), so with a 30 s heartbeat the transport never reaps a half-open peer. A probe
+with a shortened idle timeout confirmed it: with no application sends the socket
+was closed at the inactivity timeout, while heartbeats shorter than the timeout
+kept it open indefinitely. The stale sweep therefore reaps on **inbound**
+silence: a connection that has sent no frame for `CLIENT_STALE_TIMEOUT_MS`
+(60 s) is closed by the application. The official clients ping every 25 s
+(`website/src/client/hooks/use-realtime.ts`, `app/src/common/features/realtime/heartbeat.ts`);
+a receive-only client that sends nothing is reaped and has to reconnect. A proxy
+keeps the long read timeout on `/v1/events/ws` (below) because the server still
+writes a heartbeat every 30 s.
 
 ## Recommended reverse-proxy policy
 

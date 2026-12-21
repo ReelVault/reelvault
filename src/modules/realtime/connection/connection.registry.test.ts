@@ -77,3 +77,15 @@ describe("ConnectionRegistry per-user count", () => {
 		expect(registry.countByUser("user-1")).toBe(1);
 	});
 });
+
+describe("ConnectionRegistry per-user iteration", () => {
+	test("yields every connection of one user in registration order and nothing for an unknown user", () => {
+		const registry = new ConnectionRegistry();
+		registry.add(connection("conn-1", "user-1"));
+		registry.add(connection("conn-2", "user-1"));
+		registry.add(connection("conn-3", "user-2"));
+
+		expect(connectionIds(registry.iterateConnectionsByUser("user-1"))).toEqual(["conn-1", "conn-2"]);
+		expect(connectionIds(registry.iterateConnectionsByUser("user-missing"))).toEqual([]);
+	});
+});

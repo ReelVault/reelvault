@@ -74,6 +74,25 @@ describe("wsProtocol inbound frame size", () => {
 	});
 });
 
+describe("wsProtocol pong frame", () => {
+	test("answers a ping with the exact pong frame for that millisecond", async () => {
+		const { socket, sent } = connect();
+		const originalNow = Date.now;
+		Date.now = () => 1_700_000_123_456;
+		try {
+			await wsProtocol.onMessage(socket, "ping", "user-1");
+			await wsProtocol.onMessage(socket, "ping", "user-1");
+		} finally {
+			Date.now = originalNow;
+		}
+
+		expect(sent).toEqual([
+			'{"type":"pong","occurredAt":"2023-11-14T22:15:23.456Z"}',
+			'{"type":"pong","occurredAt":"2023-11-14T22:15:23.456Z"}',
+		]);
+	});
+});
+
 describe("wsProtocol inbound frame budget", () => {
 	test("closes a connection that sends one frame over the per-window budget", async () => {
 		const { socket, closes } = connect();

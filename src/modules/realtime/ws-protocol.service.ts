@@ -213,8 +213,18 @@ function parseFrame(message: unknown): InboundFrame | null {
 	return isRecord(message) ? message : null;
 }
 
+// Single-entry memo for the pong frame: app pings burst within one millisecond,
+// so they reuse the last timestamp/serialization instead of rebuilding both.
+let lastPongAt = Number.NaN;
+let lastPongFrame = "";
+
 function sendPong(ws: ProtocolSocket): void {
-	ws.send(JSON.stringify({ type: "pong", occurredAt: new Date().toISOString() }));
+	const now = Date.now();
+	if (now !== lastPongAt) {
+		lastPongAt = now;
+		lastPongFrame = JSON.stringify({ type: "pong", occurredAt: new Date(now).toISOString() });
+	}
+	ws.send(lastPongFrame);
 }
 
 function sendJson(ws: ProtocolSocket, payload: Record<string, unknown>): void {

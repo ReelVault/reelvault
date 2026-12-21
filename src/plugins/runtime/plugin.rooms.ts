@@ -40,8 +40,12 @@ interface RoomEntry {
  * pass recorders and a pinned clock. `gate` reuses the host capability check.
  */
 export interface PluginRoomDeps {
-	/** Receives every member plus the once-serialized payload, so fan-out stamps one shared sequence. */
-	readonly sendToUsers?: (userIds: readonly string[], type: RoomEventType, payloadJson: string) => void;
+	/**
+	 * Receives every member plus the once-serialized payload, so fan-out stamps
+	 * one shared sequence. The iterable is the room's live member view: consume
+	 * it synchronously, do not retain it.
+	 */
+	readonly sendToUsers?: (userIds: Iterable<string>, type: RoomEventType, payloadJson: string) => void;
 	readonly isUserOnline?: (userId: string) => boolean;
 	readonly now?: () => number;
 	readonly gate?: () => void;
@@ -50,7 +54,7 @@ export interface PluginRoomDeps {
 /** Rooms are keyed by plugin id, so a plugin cannot reach another plugin's rooms. */
 const roomsByPlugin = new Map<string, Map<string, RoomEntry>>();
 
-function defaultSendToUsers(userIds: readonly string[], type: RoomEventType, payloadJson: string): void {
+function defaultSendToUsers(userIds: Iterable<string>, type: RoomEventType, payloadJson: string): void {
 	realtimeService.sendSerializedToUsers(userIds, type, payloadJson);
 }
 
@@ -209,7 +213,7 @@ function createRoomApi(pluginId: string, id: string, state: RoomState, maxMember
 				});
 			}
 			state.windowCount++;
-			if (state.members.size > 0) deps.sendToUsers([...state.members.keys()], type, payloadJson);
+			if (state.members.size > 0) deps.sendToUsers(state.members.keys(), type, payloadJson);
 		},
 		close: (_reason) => {
 			deps.gate();

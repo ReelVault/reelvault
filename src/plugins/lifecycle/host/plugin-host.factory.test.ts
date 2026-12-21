@@ -202,6 +202,7 @@ let activeStubs: Array<{ restore(): void }> = [];
 let broadcastStub: { calls: unknown[][]; restore(): void };
 let sendToUserStub: MethodStub;
 let sendSerializedToUsersStub: MethodStub;
+let sendSerializedToUsersCalls: Array<[string[], string, string]>;
 let sendToProfileStub: MethodStub;
 let sendToSessionStub: MethodStub;
 let scope: ScopeSpy;
@@ -213,7 +214,15 @@ function useHostFixtures(): void {
 		activeStubs = [];
 		broadcastStub = stubMethod(realtimeService, "broadcast", (type: string) => type);
 		sendToUserStub = stubMethod(realtimeService, "sendToUser", () => undefined);
-		sendSerializedToUsersStub = stubMethod(realtimeService, "sendSerializedToUsers", () => undefined);
+		sendSerializedToUsersCalls = [];
+		sendSerializedToUsersStub = stubMethod(
+			realtimeService,
+			"sendSerializedToUsers",
+			(userIds: Iterable<string>, type: string, payloadJson: string) => {
+				// The room hands over a live member view; snapshot it here like the fan-out does.
+				sendSerializedToUsersCalls.push([[...userIds], type, payloadJson]);
+			},
+		);
 		sendToProfileStub = stubMethod(realtimeService, "sendToProfile", () => undefined);
 		sendToSessionStub = stubMethod(realtimeService, "sendToSession", () => undefined);
 		activeStubs.push(broadcastStub, sendToUserStub, sendSerializedToUsersStub, sendToProfileStub, sendToSessionStub);
@@ -402,7 +411,7 @@ describe("createPluginHost rooms", () => {
 
 		expect(scope.used).toEqual(["realtimeRooms", "realtimeRooms", "realtimeRooms"]);
 		expect(scope.roomScopes).toEqual(["org.reelvault.hosted"]);
-		expect(sendSerializedToUsersStub.calls).toEqual([
+		expect(sendSerializedToUsersCalls).toEqual([
 			[["user-1"], "plugin:org.reelvault.hosted:room", '{"roomId":"watch-1","type":"play","data":{"position":12}}'],
 		]);
 	});
