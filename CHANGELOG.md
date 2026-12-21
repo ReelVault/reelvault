@@ -161,6 +161,7 @@
 
 ### Fixes
 
+- **Hardware decode is verified at boot** - a GPU whose decoder fails is demoted to software with one warning instead of failing every stream that trusts the encode-only verdict; the cold capability probe grows by about 100 ms.
 - **A restore result written before the upgrade stays readable** - a missing field is normalized instead of rejecting the file.
 - **The restore marker is fsynced before the revert is recorded** so a crash cannot leave a marker whose reverted bytes are missing.
 - **Realtime resync replays whole sequence groups** - a split group can no longer end with resync.complete while an event is missing, and a reset that cannot be delivered closes the connection instead of leaving a silent gap.

@@ -5,6 +5,7 @@ import type { ErrorCode } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { FFMPEG_FILE_INPUT_ARGS, FFMPEG_LAVFI_INPUT_ARGS, FFMPEG_QUIET_ARGS } from "@/integrations/ffmpeg/args/ffmpeg.args";
+import { errorMessage } from "@/utils/errors/domain.errors";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
 import { withTempPath } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
@@ -14,7 +15,7 @@ import { runFfmpegDiagnostic } from "./probe.utils";
 
 const logger = createLogger("FfmpegCapabilities");
 
-/** Result of the test encode proving the selected encoder can actually run. */
+/** Result of the boot hardware verification: the test encode, then the decoder test of the same candidate. */
 export interface HwaccelVerification {
 	encoder: string;
 	ok: boolean;
@@ -92,7 +93,31 @@ export async function verifyHwaccelCandidates(
 				device: candidate.device,
 			});
 
-			return { detected: candidate, verification };
+			// The encoder passing says nothing about the decoder, and the same
+			// verdict feeds the decode args of streaming and the plugin frame paths.
+			// A decode-broken accelerator is dropped entirely instead of being
+			// advertised as hardware for every stream.
+			let decode: DecodeTestResult;
+			try {
+				decode = await runHwaccelDecodeTest(candidate, HW_VERIFY_TIMEOUT_MS);
+			} catch (error) {
+				// The decoder check is an extra safety net: a failed probe must
+				// degrade to software, never keep the server from booting.
+				decode = { ok: false, code: "ffmpeg.hwaccel.verify_failed", detail: errorMessage(error) };
+			}
+			if (decode.ok) return { detected: candidate, verification };
+
+			logger.warn("HW decoder test failed despite a working encoder — using software", {
+				type: candidate.type,
+				device: candidate.device,
+				code: decode.code,
+				detail: decode.detail,
+			});
+
+			return {
+				detected: SOFTWARE_HWACCEL,
+				verification: { encoder: candidate.h264Encoder, ok: false, code: "ffmpeg.hwaccel.verify_failed", detail: decode.detail },
+			};
 		}
 
 		firstFailure ??= verification;
@@ -252,18 +277,24 @@ function diagnosticResult(exitCode: number, stderr: string, code: ErrorCode): De
 }
 
 /**
- * Proves the accelerator can hardware-decode, not just encode — frame extraction
- * (trickplay, thumbnails) leans on the decoder while streaming leans on the encoder.
- * Generates a tiny H.264 elementary stream in the transcodes tmp dir, then decodes
- * it with the accelerator's input args. Not run at startup — on demand only.
+ * Proves the accelerator can hardware-decode, not just encode: streaming decodes
+ * at the input and the plugin frame/sprite paths lean on the decoder (core
+ * trickplay is CPU-only). Generates a tiny H.264 elementary stream, then decodes
+ * it with the accelerator's input args. Runs at boot after the test encode, and
+ * on demand from admin diagnostics with the scaled CPU timeout.
+ *
+ * The probe file lives in the cache dir, not the transcodes tmp dir: the boot
+ * probe overlaps the startup cleanup that wipes transcodes, and a probe file
+ * deleted mid-run would report a false decode failure.
  */
-export async function runHwaccelDecodeTest(hw: DetectedHwaccel): Promise<DecodeTestResult> {
+export async function runHwaccelDecodeTest(hw: DetectedHwaccel, timeoutMs?: number): Promise<DecodeTestResult> {
 	if (hw.type === "none") return { ok: false, code: "ffmpeg.hwaccel.none_effective", detail: null };
 
-	const tmpDir = join(serverConfig.paths.transcodes, ".tmp");
-	await createDirectory(tmpDir);
+	const budgetMs = timeoutMs ?? decodeTestTimeoutMs();
+	const probeDir = serverConfig.paths.cache;
+	await createDirectory(probeDir);
 
-	return await withTempPath(join(tmpDir, "hwaccel_decode_probe"), ".bin", async (probePath) => {
+	return await withTempPath(join(probeDir, "hwaccel_decode_probe"), ".bin", async (probePath) => {
 		// Raw H.264 elementary stream with a .bin suffix — no temp file may look like
 		// a media file, cleanup helpers refuse to delete those.
 		const generate = await runFfmpegDiagnostic(
@@ -287,7 +318,7 @@ export async function runHwaccelDecodeTest(hw: DetectedHwaccel): Promise<DecodeT
 				"-y",
 				probePath,
 			],
-			decodeTestTimeoutMs(),
+			budgetMs,
 			{ stdout: "ignore" },
 		);
 		const generated = diagnosticResult(generate.exitCode, generate.stderr, "ffmpeg.decode_test.generate_failed");
@@ -295,7 +326,7 @@ export async function runHwaccelDecodeTest(hw: DetectedHwaccel): Promise<DecodeT
 
 		const decode = await runFfmpegDiagnostic(
 			[...FFMPEG_QUIET_ARGS, ...hardwareDecodeArgs(hw), ...FFMPEG_FILE_INPUT_ARGS, "-i", probePath, "-frames:v", "2", "-f", "null", "-"],
-			decodeTestTimeoutMs(),
+			budgetMs,
 			{ stdout: "ignore" },
 		);
 		return diagnosticResult(decode.exitCode, decode.stderr, "ffmpeg.decode_test.decode_failed");

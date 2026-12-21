@@ -28,8 +28,8 @@ import { type HwaccelVerification, verifyHwaccelCandidates } from "./verify.serv
 
 const logger = createLogger("FfmpegCapabilities");
 
-/** Bumped whenever the persisted shape or its key changes: an older file is ignored and re-probed. */
-const PROBE_CACHE_SCHEMA = 1;
+/** Bumped whenever the persisted shape, its key or the meaning of a stored verdict changes: an older file is ignored and re-probed. */
+const PROBE_CACHE_SCHEMA = 2;
 const PROBE_CACHE_FILE_NAME = "ffmpeg-capabilities.json";
 const PROBE_CACHE_MAX_BYTES = MIB;
 const DRI_DIRECTORY = "/dev/dri";

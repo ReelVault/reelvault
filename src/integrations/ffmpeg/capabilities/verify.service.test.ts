@@ -12,11 +12,14 @@ import { verifyHwaccelCandidates } from "./verify.service";
 // The test encode is the one place where the host's ffmpeg build decides the
 // outcome: a build without NVENC fails the encode even on a machine that has
 // the GPU. The probe is therefore replaced, so the expectations hold on every
-// build and every machine. Per-encoder plans override the shared exit code;
+// build and every machine. Per-call plans override the shared exit code;
 // a plan delay honors the caller's abort signal like the real spawn does.
+type ProbeKind = "encode" | "decode-generate" | "decode";
+
 interface ProbeCall {
 	args: string[];
 	timeoutMs: number | undefined;
+	kind: ProbeKind;
 	encoder: string;
 	signal: AbortSignal | undefined;
 }
@@ -31,12 +34,20 @@ const probeCalls: ProbeCall[] = [];
 const probePlans = new Map<string, ProbePlan>();
 let probeExitCode = 0;
 
+/** The decode probe generates from testsrc2 and decodes with hwaccel flags; anything else is the candidate's test encode. */
+function classifyProbe(args: string[]): { kind: ProbeKind; encoder: string } {
+	if (args.some((arg) => arg.startsWith("testsrc2"))) return { kind: "decode-generate", encoder: "libx264" };
+	if (args.includes("-hwaccel")) return { kind: "decode", encoder: "" };
+	const encoderIndex = args.indexOf("-c:v");
+
+	return { kind: "encode", encoder: encoderIndex === -1 ? "" : (args[encoderIndex + 1] ?? "") };
+}
+
 mockModuleWithRealExports("@/integrations/ffmpeg/capabilities/probe.utils", {
 	runFfmpegDiagnostic: async (args: string[], timeoutMs?: number, options?: { signal?: AbortSignal | undefined }) => {
-		const encoderIndex = args.indexOf("-c:v");
-		const encoder = encoderIndex === -1 ? "" : (args[encoderIndex + 1] ?? "");
-		probeCalls.push({ args, timeoutMs, encoder, signal: options?.signal });
-		const plan = probePlans.get(encoder);
+		const { kind, encoder } = classifyProbe(args);
+		probeCalls.push({ args, timeoutMs, kind, encoder, signal: options?.signal });
+		const plan = probePlans.get(kind === "encode" ? encoder : kind);
 		if (plan?.error) throw plan.error;
 		if (plan?.delayMs) await delay(plan.delayMs, options?.signal);
 		const exitCode = plan?.exitCode ?? probeExitCode;
@@ -163,7 +174,7 @@ describe("verifyHwaccelCandidates candidate selection", () => {
 		const result = await verifyHwaccelCandidates([NVENC, QSV, VAAPI]);
 
 		expect(result.detected.type).toBe("nvenc");
-		expect(probeCalls.map((call) => call.encoder)).toEqual(["h264_nvenc", "h264_qsv"]);
+		expect(probeCalls.filter((call) => call.kind === "encode").map((call) => call.encoder)).toEqual(["h264_nvenc", "h264_qsv"]);
 	});
 
 	it("aborts the lower-preference encode still running when the preferred one passes", async () => {
@@ -193,5 +204,57 @@ describe("verifyHwaccelCandidates when a test encode throws", () => {
 		probePlans.set("h264_vaapi", { error: spawnError });
 
 		await expect(verifyHwaccelCandidates([NVENC, VAAPI])).rejects.toBe(spawnError);
+	});
+});
+
+describe("verifyHwaccelCandidates boot decode verification", () => {
+	it("keeps the accelerator when its decoder test passes", async () => {
+		const result = await verifyHwaccelCandidates([NVENC]);
+
+		expect(result.detected.type).toBe("nvenc");
+		expect(probeCalls.filter((call) => call.kind === "decode")).toHaveLength(1);
+	});
+
+	it("falls back to software when the accelerator encodes but cannot decode", async () => {
+		probePlans.set("decode", { exitCode: 1 });
+
+		const result = await verifyHwaccelCandidates([NVENC]);
+
+		expect(result.detected).toEqual(SOFTWARE);
+		expect(result.verification?.ok).toBe(false);
+		expect(result.verification?.code).toBe("ffmpeg.hwaccel.verify_failed");
+		expect(result.verification?.detail).toBe("no such device");
+	});
+
+	it("falls back to software when the decoder probe throws instead of keeping the accelerator", async () => {
+		probePlans.set("decode", { error: new Error("spawn failed") });
+
+		const result = await verifyHwaccelCandidates([NVENC]);
+
+		expect(result.detected).toEqual(SOFTWARE);
+		expect(result.verification?.code).toBe("ffmpeg.hwaccel.verify_failed");
+		expect(result.verification?.detail).toBe("spawn failed");
+	});
+
+	it("does not run the decoder test when every encoder fails", async () => {
+		probeExitCode = 1;
+
+		await verifyHwaccelCandidates([NVENC]);
+
+		expect(probeCalls.filter((call) => call.kind !== "encode")).toHaveLength(0);
+	});
+
+	it("gives the boot decoder test the fixed short budget", async () => {
+		await verifyHwaccelCandidates([NVENC]);
+
+		const decodeTimeouts = probeCalls.filter((call) => call.kind !== "encode").map((call) => call.timeoutMs);
+		expect(decodeTimeouts).toEqual([5_000, 5_000]);
+	});
+
+	it("decodes through the candidate's own accelerator", async () => {
+		await verifyHwaccelCandidates([VAAPI]);
+
+		const decode = probeCalls.find((call) => call.kind === "decode");
+		expect(decode?.args).toContain("vaapi");
 	});
 });
