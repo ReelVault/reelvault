@@ -1,4 +1,4 @@
-import { and, eq, gt, gte, lt, lte, or, type SQL, sql, type SQLWrapper } from "drizzle-orm";
+import { gt, gte, isDriverValueEncoder, lt, lte, type SQL, sql, type SQLWrapper } from "drizzle-orm";
 
 import { DomainError } from "@/utils/errors/domain.errors";
 import { safeParseJson } from "@/utils/text/json.utils";
@@ -124,11 +124,31 @@ export function decodeCursorForMode(
 	return mode.sort === "createdAt" ? decodeCursor(cursor) : decodeSortCursor(cursor, mode.sort, mode.order);
 }
 
-/** Keyset seek predicate for a `(date, id)` descending order: strictly older, or same date with a smaller id. */
-export function keysetWhere(dateColumn: SQLWrapper, idColumn: SQLWrapper, cursor: CreatedAtCursor): SQL | undefined {
+/**
+ * Keyset seek predicate for a `(date, id)` descending order: strictly older,
+ * or same date with a smaller id. Written as one row value so SQLite turns it
+ * into a single range on the `(date, id)` index; the expanded OR form gives no
+ * range and scans every row from the start of the index (measured).
+ *
+ * The cursor carries milliseconds while timestamp columns store seconds, so
+ * the date binds through the date column's own encoder instead of reaching the
+ * driver unmapped.
+ */
+export function keysetWhere(dateColumn: SQLWrapper, idColumn: SQLWrapper, cursor: CreatedAtCursor): SQL {
 	const date = new Date(cursor.createdAt);
 
-	return or(lt(dateColumn, date), and(eq(dateColumn, date), lt(idColumn, cursor.id)));
+	return sql`(${dateColumn}, ${idColumn}) < (${datePosition(date, dateColumn)}, ${cursor.id})`;
+}
+
+/**
+ * The cursor date as a bound parameter. A timestamp column stores seconds
+ * while the cursor carries milliseconds, so the value must pass through the
+ * column's own encoder; a wrapper without one binds the date as given.
+ */
+function datePosition(date: Date, column: SQLWrapper): SQLWrapper {
+	if (isDriverValueEncoder(column)) return sql.param(date, column);
+
+	return sql.param(date);
 }
 
 function rowValueSeek(sortColumn: SQLWrapper, idColumn: SQLWrapper, cursor: SortValueCursor, order: KeysetOrder): SQL {

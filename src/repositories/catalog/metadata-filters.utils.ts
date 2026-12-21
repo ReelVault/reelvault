@@ -33,6 +33,7 @@ import {
 	filterLte,
 	filterM2M,
 	parseCommaSeparated,
+	type RelationFilterShape,
 } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import type { QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { applySorting } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
@@ -182,6 +183,20 @@ function buildStartsWithFilter(value: string): SQL | undefined {
 	return and(gte(schema.metadata.sortTitleKey, lower), lt(schema.metadata.sortTitleKey, next));
 }
 
+/**
+ * Relations whose page measured faster with a correlated `EXISTS` on the
+ * migrated copy: for a large match set `EXISTS` walks the title index in page
+ * order and stops at the page size, while the `IN` list materializes every
+ * matching id and sorts it first. The remaining relations keep `IN` because
+ * their match sets are small enough that the materialized list wins (file,
+ * cast, crew, collection, keyword, company); see the Q2-2 measurements.
+ */
+const EXISTS_RELATIONS: ReadonlySet<MetadataRelationFilter> = new Set(["library", "genre"]);
+
+function relationShape(relation: MetadataRelationFilter): RelationFilterShape {
+	return EXISTS_RELATIONS.has(relation) ? "exists" : "in";
+}
+
 function buildRelationFilter(relation: MetadataRelationFilter, ids: string[] | undefined): SQL | undefined {
 	if (relation === "library" || relation === "file") {
 		return filterM2M(
@@ -190,6 +205,7 @@ function buildRelationFilter(relation: MetadataRelationFilter, ids: string[] | u
 			schema.mediaFiles,
 			schema.mediaFiles.metadataId,
 			relation === "library" ? schema.mediaFiles.libraryId : schema.mediaFiles.id,
+			relationShape(relation),
 		);
 	}
 
@@ -203,7 +219,7 @@ function buildRelationFilter(relation: MetadataRelationFilter, ids: string[] | u
 	} as const;
 	const [junctionTable, junctionField] = relationTables[relation];
 
-	return filterM2M(schema.metadata.id, ids, junctionTable, junctionTable.metadataId, junctionField);
+	return filterM2M(schema.metadata.id, ids, junctionTable, junctionTable.metadataId, junctionField, relationShape(relation));
 }
 
 /**

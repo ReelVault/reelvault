@@ -490,6 +490,7 @@
 
 ### Performance
 
+- **Keyset pages use the index range and genre/library filters switch to EXISTS** - the row-value cursor makes deep pages O(limit) instead of O(position) (synthetic position 190k: 4.45 -> 0.0036 ms; real metadata page: 0.150 -> 0.011 ms), genre and library pages drop 1.06 -> 0.060 and 4.50 -> 0.82 ms where EXISTS wins (rare values trade ~0.5-0.9 ms), and the group list is cached for 10 s.
 - **Retention and progress writes stop blocking the loop** - the daily cleanup runs in guarded chunks with a loop yield: max timer gap at 100k jobs 812.0 -> 245.3 ms, and a 32-entry progress batch issues 34 UPDATEs instead of 64 (same final percent); a failed terminalize backs off one grace window.
 - **The orphan subtitle sweep walks each root once and rendition deletes stop probing** - one merged walk halves readdir/stat of the daily job (204 -> 102 calls, 7.95 -> 2.31 ms on a 100-sidecar fixture) and a tri-state delete removes 2 stats per deleted rendition; the dead hasCachedSubtitleVtt export is gone.
 - **Plugin loading scales with the number of plugins** - UI manifest tags are memoized and the auth-provider/service buses are listed only when the manifest declares them: registry load 1.8-2.2x and the no-contributes reconcile 123-406x faster at 50/100 plugins, with identical registries.

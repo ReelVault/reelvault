@@ -28,7 +28,7 @@ describe("QueryFiltering", () => {
 		);
 	});
 
-	test("m2m keeps only the metadata linked to one of the listed ids", async () => {
+	test("m2m keeps only the metadata linked to one of the listed ids in either shape", async () => {
 		const db = client();
 		const genreIds: string[] = [];
 		for (const name of ["Drama", "Comedy", "Horror"]) {
@@ -44,17 +44,20 @@ describe("QueryFiltering", () => {
 			await db.insert(schema.metadataGenres).values({ metadataId: show.id, genreId: genre.id });
 		}
 
-		const filter = filterM2M(
-			schema.metadata.id,
-			genreIds.slice(0, 2),
-			schema.metadataGenres,
-			schema.metadataGenres.metadataId,
-			schema.metadataGenres.genreId,
-		);
-		assertPresent(filter, "m2m filter");
+		for (const shape of ["in", "exists"] as const) {
+			const filter = filterM2M(
+				schema.metadata.id,
+				genreIds.slice(0, 2),
+				schema.metadataGenres,
+				schema.metadataGenres.metadataId,
+				schema.metadataGenres.genreId,
+				shape,
+			);
+			assertPresent(filter, "m2m filter");
 
-		const shows = await db.select({ title: schema.metadata.title }).from(schema.metadata).where(filter).orderBy(schema.metadata.title);
-		expect(shows).toEqual([{ title: "Comedy Show" }, { title: "Drama Show" }]);
+			const shows = await db.select({ title: schema.metadata.title }).from(schema.metadata).where(filter).orderBy(schema.metadata.title);
+			expect(shows).toEqual([{ title: "Comedy Show" }, { title: "Drama Show" }]);
+		}
 	});
 
 	test("like treats % and _ as literal text, not wildcards", async () => {

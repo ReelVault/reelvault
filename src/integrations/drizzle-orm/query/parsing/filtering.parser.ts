@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray, lte, or, type SQL, sql } from "drizzle-orm";
+import { and, eq, exists, gte, inArray, lte, or, type SQL, sql } from "drizzle-orm";
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 
 import { serverConstants } from "@/config/server/server.constants";
@@ -57,12 +57,21 @@ function assertFilterValueLimit(values: string[]): void {
 	}
 }
 
+/**
+ * How a many-to-many filter is expressed: `in` materializes the junction match
+ * once as an IN list, `exists` probes the junction per candidate row. Which one
+ * is faster depends on the size of the match set, so callers choose per filter
+ * from measurements, never by default.
+ */
+export type RelationFilterShape = "in" | "exists";
+
 export function filterM2M(
 	column: SQLiteColumn,
 	values: string | string[] | undefined,
 	junctionTable: SQLiteTable,
 	junctionColumn: SQLiteColumn,
 	junctionField: SQLiteColumn,
+	shape: RelationFilterShape = "in",
 ): SQL | undefined {
 	if (!values) return undefined;
 
@@ -70,6 +79,16 @@ export function filterM2M(
 	if (!ids || ids.length === 0) return undefined;
 
 	assertFilterValueLimit(ids);
+
+	if (shape === "exists") {
+		return exists(
+			databaseFactory
+				.getClient()
+				.select({ one: sql`1` })
+				.from(junctionTable)
+				.where(and(eq(junctionColumn, column), inArray(junctionField, ids))),
+		);
+	}
 
 	return inArray(
 		column,

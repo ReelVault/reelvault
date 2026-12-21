@@ -1,10 +1,14 @@
 import { describe, expect, test } from "bun:test";
 
+import { desc } from "drizzle-orm";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 
+import { explainQueryPlan } from "../../../../../tests/helpers/query-plan.helper";
 import { seededRandom } from "../../../../../tests/helpers/random.helper";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import {
+	type CreatedAtCursor,
 	decodeCursor,
 	decodeCursorFor,
 	decodeCursorForMode,
@@ -12,6 +16,7 @@ import {
 	encodeCursor,
 	encodeSortCursor,
 	keysetRowValueWhere,
+	keysetWhere,
 	type SortValueCursor,
 } from "./keyset-cursor.utils";
 
@@ -103,7 +108,7 @@ describe("decodeCursorForMode", () => {
 	});
 });
 
-const { client } = useTestDatabase();
+const { client, sqlite } = useTestDatabase();
 
 /** Independent (sortKey, id) ordering; titles and ids are ASCII, as in SQLite's BINARY collation. */
 function sortedIds(rows: Array<{ id: string; title: string }>): string[] {
@@ -182,5 +187,68 @@ describe("keyset row-value pagination over tied sort keys", () => {
 
 			expect(await pageIds(pageSize)).toEqual(sortedIds(rows));
 		}
+	});
+});
+
+/** One createdAt-keyset page, ordered exactly like the list call sites: (createdAt, id) descending. */
+function createdAtPage(cursor: CreatedAtCursor | undefined, limit = 2) {
+	return client()
+		.select({ id: schema.metadata.id, createdAt: schema.metadata.createdAt })
+		.from(schema.metadata)
+		.where(cursor ? keysetWhere(schema.metadata.createdAt, schema.metadata.id, cursor) : undefined)
+		.orderBy(desc(schema.metadata.createdAt), desc(schema.metadata.id))
+		.limit(limit);
+}
+
+describe("keyset createdAt seek", () => {
+	test("seeks the (createdAt, id) index instead of scanning it", async () => {
+		const db = client();
+		const base = Date.UTC(2026, 0, 1);
+		await db.insert(schema.metadata).values(
+			Array.from({ length: 200 }, (_, index) => ({
+				id: `m-${String(index).padStart(3, "0")}`,
+				stableKey: `key-${index}`,
+				title: `Title ${index}`,
+				type: "movie" as const,
+				releaseDate: "2001-01-01",
+				createdAt: new Date(base + index * 1000),
+			})),
+		);
+
+		const query = createdAtPage({ createdAt: base + 100_000, id: "m-100" }).toSQL();
+		const plan = explainQueryPlan(sqlite(), query.sql, query.params);
+
+		// The OR form can never produce the row-value range; it scans or unions indexes.
+		expect(plan).toContain("metadata_created_id_idx");
+		expect(plan).toContain("(created_at,id)<(?,?)");
+	});
+
+	test("pages tied createdAt values by id without a repeat or a gap", async () => {
+		const db = client();
+		const tied = new Date(Date.UTC(2026, 1, 1));
+		await db.insert(schema.metadata).values(
+			["m-1", "m-2", "m-3", "m-4", "m-5"].map((id) => ({
+				id,
+				stableKey: id,
+				title: id,
+				type: "movie" as const,
+				releaseDate: "2001-01-01",
+				createdAt: tied,
+			})),
+		);
+
+		const seen: string[] = [];
+		let cursor: CreatedAtCursor | undefined;
+		for (;;) {
+			const page = await createdAtPage(cursor);
+			if (page.length === 0) break;
+			seen.push(...page.map((row) => row.id));
+			const last = page.at(-1);
+			if (!last || page.length < 2) break;
+			// The cursor carries the row's milliseconds; the column stores seconds.
+			cursor = { createdAt: last.createdAt.getTime(), id: last.id };
+		}
+
+		expect(seen).toEqual(["m-5", "m-4", "m-3", "m-2", "m-1"]);
 	});
 });

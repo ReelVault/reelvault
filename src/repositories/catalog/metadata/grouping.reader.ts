@@ -2,6 +2,8 @@ import { eq, type SQL, sql } from "drizzle-orm";
 
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { MIB } from "@/utils/bytes/bytes.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
 
 import { metadataDecadeOfRelease } from "./release-year.utils";
 
@@ -88,9 +90,41 @@ export async function readCatalogGroups(where: SQL | undefined, groupBy: Exclude
 	return await genreGroups(where);
 }
 
+/**
+ * A page turn recomputes the same aggregate over the whole filtered set; the
+ * count beside it is already cached for 10 s, so the groups share that TTL and
+ * contract: group counts may trail a write by up to 10 s. The caller's filter
+ * signature is part of the key, so two different filter sets never share an entry.
+ */
+const GROUPS_CACHE_TTL_MS = 10_000;
+const GROUPS_CACHE_MAX_SIZE = 250;
+const GROUPS_CACHE_MAX_WEIGHT = MIB;
+const GROUP_ENTRY_OVERHEAD_BYTES = 64;
+
+const groupsCache = new MemoryCache<CatalogGroup[]>({
+	ttlMs: GROUPS_CACHE_TTL_MS,
+	maxSize: GROUPS_CACHE_MAX_SIZE,
+	maxWeight: GROUPS_CACHE_MAX_WEIGHT,
+	weigh: (groups) =>
+		groups.reduce(
+			(bytes, group) => bytes + Buffer.byteLength(group.key, "utf8") + Buffer.byteLength(group.label, "utf8") + 32,
+			GROUP_ENTRY_OVERHEAD_BYTES,
+		),
+	name: "db.groups",
+});
+
+/** Drops every cached group aggregate; tests call it between cases so one case's groups never answer for the next. */
+export function clearGroupsCache(): void {
+	groupsCache.clear();
+}
+
 /** An ungrouped page omits `groups` instead of shipping an empty array. */
-export async function readOptionalGroups(where: SQL | undefined, groupBy: MetadataGroupBy): Promise<CatalogGroup[] | undefined> {
+export async function readOptionalGroups(
+	where: SQL | undefined,
+	groupBy: MetadataGroupBy,
+	cacheKey: string,
+): Promise<CatalogGroup[] | undefined> {
 	if (groupBy === "none") return undefined;
 
-	return await readCatalogGroups(where, groupBy);
+	return await groupsCache.getOrSet(`${groupBy}:${cacheKey}`, () => readCatalogGroups(where, groupBy));
 }
