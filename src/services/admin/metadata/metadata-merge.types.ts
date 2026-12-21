@@ -44,13 +44,7 @@ export interface MetadataMergeCounts {
 }
 
 export type MergeConflictKind =
-	| "episode_numbering"
-	| "external_id"
-	| "provider_link"
-	| "collection"
-	| "provider_rating"
-	| "playlist_item"
-	| "user_rating";
+	"episode_numbering" | "external_id" | "provider_link" | "collection" | "provider_rating" | "playlist_item" | "user_rating";
 
 export interface MetadataMergeConflict {
 	sourceId: string;

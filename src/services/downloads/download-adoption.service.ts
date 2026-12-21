@@ -90,8 +90,7 @@ interface PendingAdoption {
 }
 
 type PlannedAdoption =
-	| { readonly kind: "final"; readonly item: DownloadAdoptionItem }
-	| { readonly kind: "pending"; readonly pending: PendingAdoption };
+	{ readonly kind: "final"; readonly item: DownloadAdoptionItem } | { readonly kind: "pending"; readonly pending: PendingAdoption };
 
 function pendingAdoptions(planned: readonly PlannedAdoption[]): PendingAdoption[] {
 	return planned.flatMap((entry) => (entry.kind === "pending" ? [entry.pending] : []));

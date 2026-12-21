@@ -24,8 +24,7 @@ export type XmlParseWorkerResponse =
 
 /** A worker reply with its pool `id` stripped, as seen by the reader. */
 export type XmlParseWorkerResult =
-	| { readonly ok: true; readonly document: XmlDocument | null }
-	| { readonly ok: false; readonly error: string };
+	{ readonly ok: true; readonly document: XmlDocument | null } | { readonly ok: false; readonly error: string };
 
 /**
  * Resolves the document carried by a worker reply payload: the JSON string

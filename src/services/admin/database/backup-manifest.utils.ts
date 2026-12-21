@@ -59,11 +59,7 @@ export interface BackupManifest {
 export type BackupManifestStatus = "valid" | "legacy" | "invalid";
 
 export type BackupManifestReason =
-	| "malformed_manifest"
-	| "unsupported_format"
-	| "size_mismatch"
-	| "migration_tags_mismatch"
-	| "checksum_mismatch";
+	"malformed_manifest" | "unsupported_format" | "size_mismatch" | "migration_tags_mismatch" | "checksum_mismatch";
 
 export interface BackupManifestInspection {
 	status: BackupManifestStatus;

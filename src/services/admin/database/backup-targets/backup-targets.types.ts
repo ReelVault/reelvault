@@ -37,9 +37,7 @@ export type BackupTarget = LocalBackupTarget | S3BackupTarget | SftpBackupTarget
 
 /** A target safe to send to an API client or a log: every secret is replaced. */
 export type RedactedBackupTarget =
-	| LocalBackupTarget
-	| (Omit<S3BackupTarget, "secretAccessKey"> & { secretAccessKey: string })
-	| SftpBackupTarget;
+	LocalBackupTarget | (Omit<S3BackupTarget, "secretAccessKey"> & { secretAccessKey: string }) | SftpBackupTarget;
 
 /** Process-local view of the last replication outcomes, keyed by target id. */
 export interface BackupTargetStatus {

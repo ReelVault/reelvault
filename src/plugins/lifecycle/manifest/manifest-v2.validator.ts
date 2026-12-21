@@ -141,10 +141,7 @@ function validatePermissionCoverage(value: Record<string, unknown>): void {
 
 /** The one field-level rule language shared by every entry list below. */
 type FieldCheck =
-	| { kind: "id"; pattern: RegExp; noun: string }
-	| { kind: "enum"; values: ReadonlySet<string> }
-	| { kind: "integer" }
-	| { kind: "version" };
+	{ kind: "id"; pattern: RegExp; noun: string } | { kind: "enum"; values: ReadonlySet<string> } | { kind: "integer" } | { kind: "version" };
 
 type EntryRule =
 	| { kind: "plain" }
@@ -157,8 +154,7 @@ type EntryRule =
 	  };
 
 type ContributionRule =
-	| { kind: "list"; max: number; entry: EntryRule; entryFail?: FieldError; kindMaxima?: Readonly<Record<string, number>> }
-	| { kind: "ui" };
+	{ kind: "list"; max: number; entry: EntryRule; entryFail?: FieldError; kindMaxima?: Readonly<Record<string, number>> } | { kind: "ui" };
 
 /**
  * The contribution kinds in validation order. Adding a kind is one row here,

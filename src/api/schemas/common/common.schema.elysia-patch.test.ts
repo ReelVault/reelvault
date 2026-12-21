@@ -18,7 +18,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 const REPO_ROOT = resolve(import.meta.dir, "../../../..");
-const LOCKED_ELYSIA_VERSION = "1.4.32";
+const LOCKED_ELYSIA_VERSION = "1.4.34";
 const PATCH_MARKERS = ['expectedProperty === "default"', 'expectedProperty !== "default"'] as const;
 const LOCKED_ELYSIA_PATTERN = /"elysia": \["elysia@([^"]+)"/;
 
@@ -205,7 +205,7 @@ describe("installed elysia patch pin", () => {
 		const [manifestText, lockText, patchText] = await Promise.all([
 			Bun.file(join(REPO_ROOT, "package.json")).text(),
 			Bun.file(join(REPO_ROOT, "bun.lock")).text(),
-			Bun.file(join(REPO_ROOT, "patches/elysia@1.4.32.patch")).text(),
+			Bun.file(join(REPO_ROOT, "patches/elysia@1.4.34.patch")).text(),
 		]);
 		const manifest: unknown = JSON.parse(manifestText);
 		const patchedDependencies = isRecord(manifest) && isRecord(manifest.patchedDependencies) ? manifest.patchedDependencies : undefined;
@@ -213,7 +213,7 @@ describe("installed elysia patch pin", () => {
 		const locked = LOCKED_ELYSIA_PATTERN.exec(lockText)?.[1];
 
 		expect(locked).toBe(LOCKED_ELYSIA_VERSION);
-		expect(patchPath).toBe("patches/elysia@1.4.32.patch");
+		expect(patchPath).toBe("patches/elysia@1.4.34.patch");
 		for (const marker of PATCH_MARKERS) expect(patchText).toContain(marker);
 	});
 });

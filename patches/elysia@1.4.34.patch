@@ -1,8 +1,8 @@
 diff --git a/dist/schema.js b/dist/schema.js
-index e19d6c2a2aa68e30d3ec2b81f7514270c96bd033..82336fc01b0bd7e22a162aa742dae40d2f821009 100644
+index ba30e39e6d7594bcc8d7d03790ba39ee59180610..72e87da1a5e01d55be0b7fc1a8a49e4337520b5a 100644
 --- a/dist/schema.js
 +++ b/dist/schema.js
-@@ -125,10 +125,12 @@ const isOptional = (schema) => schema ? schema?.[import_typebox.Kind] === "Impor
+@@ -126,10 +126,12 @@ const isOptional = (schema) => schema ? schema?.[import_typebox.Kind] === "Impor
    const schema = _schema.schema ?? _schema;
    if (schema[import_typebox.Kind] === "Import" && _schema.References)
      return _schema.References().some((schema2) => hasProperty(expectedProperty, schema2));
@@ -16,7 +16,7 @@ index e19d6c2a2aa68e30d3ec2b81f7514270c96bd033..82336fc01b0bd7e22a162aa742dae40d
    if (schema.allOf)
      return schema.allOf.some(
        (s) => hasProperty(expectedProperty, s)
-@@ -145,7 +147,7 @@ const isOptional = (schema) => schema ? schema?.[import_typebox.Kind] === "Impor
+@@ -146,7 +148,7 @@ const isOptional = (schema) => schema ? schema?.[import_typebox.Kind] === "Impor
        if (expectedProperty in property) return !0;
        if (property.type === "object") {
          if (hasProperty(expectedProperty, property)) return !0;
@@ -26,7 +26,7 @@ index e19d6c2a2aa68e30d3ec2b81f7514270c96bd033..82336fc01b0bd7e22a162aa742dae40d
            if (hasProperty(expectedProperty, property.anyOf[i]))
              return !0;
 diff --git a/dist/schema.mjs b/dist/schema.mjs
-index 4753f213ba342eeab6db9f0abcfc5d5795ca2f42..e36658aa2af5455f7f959f34fdecc1d24501764f 100644
+index e287995c873ffd4e21559a897fa932d4c1cb0db6..3c7eb2a9176e559eccec2bff2d1a5cc6132ce759 100644
 --- a/dist/schema.mjs
 +++ b/dist/schema.mjs
 @@ -105,10 +105,12 @@ const isOptional = (schema) => schema ? schema?.[Kind] === "Import" && schema.Re

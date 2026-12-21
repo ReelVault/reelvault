@@ -5,13 +5,7 @@ import { DomainError, isMissingFile } from "@/utils/errors/domain.errors";
 
 /** Failures a bounded file or directory operation can record against its storage. */
 export type StorageFailureReason =
-	| "frame_timeout"
-	| "frame_error"
-	| "grid_timeout"
-	| "grid_error"
-	| "empty_sprite"
-	| "read_timeout"
-	| "io_error";
+	"frame_timeout" | "frame_error" | "grid_timeout" | "grid_error" | "empty_sprite" | "read_timeout" | "io_error";
 
 /**
  * The circuit breaker the leaf layers consult. `system/storage-health.service`

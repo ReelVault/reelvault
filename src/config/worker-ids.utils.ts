@@ -5,12 +5,7 @@ export const LIBRARY_SCAN_WORKER_ID = "library-scan";
  * Several worker definitions can belong to one category — e.g. the image
  * optimization variants share the image-processing concurrency budget. */
 export type CanonicalWorkerId =
-	| "image-processing"
-	| "media-file-technical-refresh"
-	| "metadata-refresh"
-	| "media-file-analysis"
-	| "scanning"
-	| "transcode";
+	"image-processing" | "media-file-technical-refresh" | "metadata-refresh" | "media-file-analysis" | "scanning" | "transcode";
 
 /** Categories that receive an automatic CPU concurrency budget; the rest get 1. */
 export type BudgetedWorkerId = "image-processing" | "metadata-refresh" | "media-file-technical-refresh" | "media-file-analysis";

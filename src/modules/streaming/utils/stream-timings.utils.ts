@@ -2,10 +2,7 @@ import { systemResourcesService } from "@/config/system-resources.service";
 import { systemSettingsStore } from "@/config/system-settings.store";
 
 type ScaledTimeoutKey =
-	| "stream.playlistTimeoutMs"
-	| "stream.initialSegmentTimeoutMs"
-	| "stream.seekSegmentTimeoutMs"
-	| "stream.recoverySegmentTimeoutMs";
+	"stream.playlistTimeoutMs" | "stream.initialSegmentTimeoutMs" | "stream.seekSegmentTimeoutMs" | "stream.recoverySegmentTimeoutMs";
 
 /** Slow transcode cores get up to 2x the stored base, exactly as before these were settings. */
 function scaledTimeout(key: ScaledTimeoutKey): number {

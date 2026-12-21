@@ -34,9 +34,7 @@ export interface CastLinkClaims {
 }
 
 export type CastLinkVerdict =
-	| { readonly status: "valid"; readonly claims: CastLinkClaims }
-	| { readonly status: "expired" }
-	| { readonly status: "invalid" };
+	{ readonly status: "valid"; readonly claims: CastLinkClaims } | { readonly status: "expired" } | { readonly status: "invalid" };
 
 let cachedSecret: string | undefined;
 let cachedSigningKey: string | undefined;
