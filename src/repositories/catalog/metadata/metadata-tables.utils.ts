@@ -4,6 +4,7 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { createPreparedQuery } from "@/integrations/drizzle-orm/query/prepared-queries.utils";
+import { projectionFor, selectManyWithFields } from "@/integrations/drizzle-orm/query/table-access/field-projection.utils";
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
@@ -109,17 +110,93 @@ export const preparedFindRootsById = createPreparedQuery((client) =>
 		.prepare(),
 );
 
-/** Args shared by the private selectMetadata and the public findMany/findManyWithCursor. */
+/** Args shared by selectMetadata and the public findMany/findManyWithCursor. */
 export interface MetadataSelectArgs<F extends string> {
 	fields?: FieldsConfig<F> | undefined;
 	where?: SQL | undefined;
 	orderBy?: SQL | undefined;
 	limit?: number | undefined;
 	offset?: number | undefined;
+	/** Keeps rows matching this predicate ahead of the rest, each side in `orderBy` order (see findPage). */
+	partitionBy?: SQL | undefined;
 	requiredFields?: Array<keyof typeof metadataColumns> | undefined;
 	/** Relation names to load; every relation the projection asks for when absent. */
 	relations?: ReadonlySet<string> | undefined;
 	tx?: DatabaseTransaction | undefined;
+}
+
+/** The new-content badge reads these columns from the raw row, so every page loads them whatever the caller projects. */
+const NEW_CONTENT_SOURCE_COLUMNS: Array<keyof typeof metadataColumns> = ["type", "createdAt", "latestMediaCreatedAt"];
+
+export function selectMetadata<F extends string>(args: MetadataSelectArgs<F>): Promise<Array<typeof schema.metadata.$inferSelect>>;
+
+export async function selectMetadata({
+	fields,
+	where,
+	orderBy,
+	limit,
+	offset,
+	requiredFields,
+	tx,
+	partitionBy,
+}: MetadataSelectArgs<string>): Promise<unknown[]> {
+	if (partitionBy && orderBy && limit !== undefined) {
+		return await selectPartitionedMetadata({ partitionBy, fields, where, orderBy, limit, offset, requiredFields, tx });
+	}
+
+	// `id` is always required; `createdAt` is added by cursor-mode callers so
+	// the keyset cursor can be built from the projected row.
+	return await selectManyWithFields(metadataTable, {
+		fields,
+		required: ["id", ...NEW_CONTENT_SOURCE_COLUMNS, ...(requiredFields ?? [])],
+		where,
+		orderBy,
+		limit,
+		offset,
+		tx,
+	});
+}
+
+/**
+ * One offset page of an ORDER BY partition: matching rows first, the rest
+ * after, each side in the base order. `ORDER BY CASE ...` has to sort the whole
+ * catalog in a TEMP B-TREE before LIMIT applies; two index-ordered branches
+ * with their own early LIMIT stop once the page is filled. Each branch must
+ * produce offset+limit rows on its own, because the merged page can start
+ * inside either one. The projection is built once and shared by both branches.
+ * UNION ALL returns the left branch's rows before the right branch's, so the
+ * result is exactly the old CASE partition order.
+ */
+async function selectPartitionedMetadata({
+	partitionBy,
+	fields,
+	where,
+	orderBy,
+	limit,
+	offset = 0,
+	requiredFields,
+	tx,
+}: MetadataSelectArgs<string> & { partitionBy: SQL; orderBy: SQL; limit: number }): Promise<unknown[]> {
+	const client = databaseFactory.getClient({ tx });
+	const selection =
+		projectionFor(metadataTable, fields, ["id", ...NEW_CONTENT_SOURCE_COLUMNS, ...(requiredFields ?? [])]) ?? metadataColumns;
+	const branch = (condition: SQL, alias: string) =>
+		client.select().from(
+			client
+				.select(selection)
+				.from(schema.metadata)
+				.where(and(where, condition))
+				.orderBy(orderBy)
+				.limit(limit + offset)
+				.as(alias),
+		);
+	const page = branch(partitionBy, "unwatched_rows")
+		.unionAll(branch(sql`not (${partitionBy})`, "watched_rows"))
+		.limit(limit);
+
+	if (offset > 0) return await page.offset(offset);
+
+	return await page;
 }
 
 /** Flat metadata row (no relations) — the DTO returned by `findRootsById`. */

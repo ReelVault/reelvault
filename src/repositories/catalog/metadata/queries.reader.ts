@@ -27,7 +27,6 @@ import {
 import { withTiebreaker } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
 import type { PrimaryIdReadParams } from "@/integrations/drizzle-orm/query/primary-id.reader";
 import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
-import { selectManyWithFields } from "@/integrations/drizzle-orm/query/table-access/field-projection.utils";
 import { cachedCount, filterSignature } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
 import { parseFieldsForRead } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { findFirstProviderLinkFor } from "@/integrations/drizzle-orm/utils/provider-link.reader";
@@ -55,6 +54,7 @@ import {
 	type metadataColumns,
 	metadataTable,
 	preparedFindRootsById,
+	selectMetadata,
 } from "./metadata-tables.utils";
 
 /** Counts must vary with the server-derived policy, which is not a public filter. */
@@ -93,33 +93,6 @@ export async function findIdsPage(afterId: string | undefined, limit: number, tx
 		.where(afterId ? gt(schema.metadata.id, afterId) : undefined)
 		.orderBy(asc(schema.metadata.id))
 		.limit(limit);
-}
-
-/** The new-content badge reads these columns from the raw row, so every page loads them whatever the caller projects. */
-const NEW_CONTENT_SOURCE_COLUMNS: Array<keyof typeof metadataColumns> = ["type", "createdAt", "latestMediaCreatedAt"];
-
-function selectMetadata<F extends string>(args: MetadataSelectArgs<F>): Promise<Array<typeof schema.metadata.$inferSelect>>;
-
-async function selectMetadata({
-	fields,
-	where,
-	orderBy,
-	limit,
-	offset,
-	requiredFields,
-	tx,
-}: MetadataSelectArgs<string>): Promise<unknown[]> {
-	// `id` is always required; `createdAt` is added by cursor-mode callers so
-	// the keyset cursor can be built from the projected row.
-	return await selectManyWithFields(metadataTable, {
-		fields,
-		required: ["id", ...NEW_CONTENT_SOURCE_COLUMNS, ...(requiredFields ?? [])],
-		where,
-		orderBy,
-		limit,
-		offset,
-		tx,
-	});
 }
 
 export async function findMany<F extends string>(args: MetadataSelectArgs<F>): Promise<Array<LocalMetadataCard<F>>> {
@@ -197,7 +170,10 @@ interface OrderByOptions {
 	usesCreatedAtCursorOrder: boolean;
 	sorting: MetadataSorting | undefined;
 	collectionIds: string | undefined;
-	unwatchedProfileId: string | undefined;
+	/** The viewer's unwatched predicate; also the ORDER BY partition when `partitionUnwatched`. */
+	unwatched: SQL | undefined;
+	/** True when the page splits on `unwatched` instead of sorting by it (a group prefix cannot be partitioned). */
+	partitionUnwatched: boolean;
 	groupOrder: SQL | undefined;
 }
 
@@ -206,7 +182,8 @@ function resolveOrderBy({
 	usesCreatedAtCursorOrder,
 	sorting,
 	collectionIds,
-	unwatchedProfileId,
+	unwatched,
+	partitionUnwatched,
 	groupOrder,
 }: OrderByOptions): SQL | undefined {
 	let ordered: SQL | undefined;
@@ -223,10 +200,7 @@ function resolveOrderBy({
 
 	const prefixes: SQL[] = [];
 	if (groupOrder) prefixes.push(groupOrder);
-	if (unwatchedProfileId) {
-		const unwatched = buildWatchedStatusFilter({ profileId: unwatchedProfileId, status: "unwatched" });
-		if (unwatched) prefixes.push(sql`case when ${unwatched} then 0 else 1 end`);
-	}
+	if (unwatched && !partitionUnwatched) prefixes.push(sql`case when ${unwatched} then 0 else 1 end`);
 
 	return prefixes.length > 0 ? sql`${sql.join(prefixes, sql`, `)}, ${ordered}` : ordered;
 }
@@ -270,12 +244,18 @@ export async function findPage<F extends string>(query?: MetadataListQuery<F>): 
 	const recentWhere = recentSort ? and(where, sql`${schema.metadata.type} IN ('movie', 'tv_show')`) : where;
 	const { groupBy, groupOrder, unwatchedProfileId, hasCustomOrder } = resolveListOptions(query, filters);
 	const page = resolvePageMode(query, sorting, hasCustomOrder, recentWhere, pagination);
+	let unwatched: SQL | undefined;
+	if (unwatchedProfileId) unwatched = buildWatchedStatusFilter({ profileId: unwatchedProfileId, status: "unwatched" });
+	// The partition is only the leading sort term when no group prefix precedes
+	// it; with grouping the CASE order keeps the group-major semantics.
+	const partitionBy = groupOrder === undefined ? unwatched : undefined;
 
 	const orderBy = resolveOrderBy({
 		usesCreatedAtCursorOrder: page.kind === "keyset" && page.mode.sort === "createdAt",
 		sorting,
 		collectionIds: filters?.collectionIds,
-		unwatchedProfileId,
+		unwatched,
+		partitionUnwatched: partitionBy !== undefined,
 		groupOrder,
 	});
 
@@ -311,7 +291,16 @@ export async function findPage<F extends string>(query?: MetadataListQuery<F>): 
 
 	const [total, data, groups] = await Promise.all([
 		countPromise,
-		findMany({ where: page.where, orderBy, limit: pagination.limit, offset: pagination.offset, requiredFields, fields, relations }),
+		findMany({
+			where: page.where,
+			orderBy,
+			limit: pagination.limit,
+			offset: pagination.offset,
+			requiredFields,
+			fields,
+			relations,
+			partitionBy,
+		}),
 		groupsPromise,
 	]);
 

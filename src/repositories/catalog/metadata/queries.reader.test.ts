@@ -19,6 +19,20 @@ const db = useTestDatabase();
 // The count cache is process-wide; another file's page can seed the same signature.
 beforeEach(clearCountCache);
 
+/** Runs `query` while recording every SQL text the repository prepares. */
+async function captureStatements(query: () => Promise<unknown>): Promise<string[]> {
+	const sqlite = db.sqlite();
+	const nativeQuery = sqlite.query.bind(sqlite);
+	const stub = stubMethod(sqlite, "query", nativeQuery);
+	try {
+		await query();
+	} finally {
+		stub.restore();
+	}
+
+	return stub.calls.map(([sql]) => String(sql));
+}
+
 const TITLES = [
 	{ id: "m-1", title: "Alpha", sortTitle: null },
 	{ id: "m-2", title: "alpha", sortTitle: null },
@@ -581,26 +595,116 @@ describe("foldersFirst folder order", () => {
 
 	test("serves the folder-first page from the expression index instead of a temp B-tree", async () => {
 		await seedFolderTitles();
-		const sqlite = db.sqlite();
-		const nativeQuery = sqlite.query.bind(sqlite);
-		const statements: string[] = [];
-		const stub = stubMethod(sqlite, "query", (sql: string) => {
-			statements.push(sql);
-
-			return nativeQuery(sql);
-		});
-		try {
-			await findPage({ foldersFirst: true, limit: 2 });
-		} finally {
-			stub.restore();
-		}
+		const statements = await captureStatements(() => findPage({ foldersFirst: true, limit: 2 }));
 
 		const pageSql = statements.find((sql) => sql.includes('from "metadata"') && sql.includes("order by") && sql.includes("coalesce"));
 		if (!pageSql) throw new Error(`The folder-first page query was not captured:\n${statements.join("\n")}`);
 
-		const plan = explainQueryPlan(sqlite, pageSql, [2]);
+		const plan = explainQueryPlan(db.sqlite(), pageSql, [2]);
 
 		expect(plan).toContain("USING INDEX metadata_folders_first_expr_idx");
+		expect(plan).not.toContain("TEMP B-TREE");
+	});
+});
+
+describe("unwatchedFirst partition", () => {
+	/**
+	 * Six titles in title order, two per decade, alternating watched/unwatched
+	 * inside each decade: the partition and the group prefix can be told apart.
+	 */
+	const ROWS = [
+		{ id: "uf-a", title: "Alpha", year: 1990, watched: true },
+		{ id: "uf-b", title: "Bravo", year: 1990, watched: false },
+		{ id: "uf-c", title: "Charlie", year: 2000, watched: true },
+		{ id: "uf-d", title: "Delta", year: 2000, watched: false },
+		{ id: "uf-e", title: "Echo", year: 2010, watched: true },
+		{ id: "uf-f", title: "Foxtrot", year: 2010, watched: false },
+	] as const;
+
+	async function seedUnwatchedFirst(): Promise<void> {
+		const client = db.client();
+		// Inserted in reverse title order, so rowid order cannot pass for the ordered
+		// branch order: a missing ORDER BY would visibly reorder the page.
+		await insertMetadata(
+			client,
+			ROWS.toReversed().map((row) => ({
+				id: row.id,
+				stableKey: row.id,
+				title: row.title,
+				type: "movie" as const,
+				releaseDate: `${row.year}-01-01`,
+			})),
+		);
+		await client.insert(schema.libraries).values({ id: "uf-lib", name: "Library", type: "movies" });
+		await client
+			.insert(schema.movies)
+			.values(ROWS.map((row) => ({ id: `movie-${row.id}`, stableKey: `movie-${row.id}`, metadataId: row.id })));
+		await client.insert(schema.mediaFiles).values(
+			ROWS.map((row) => ({
+				id: `file-${row.id}`,
+				libraryId: "uf-lib",
+				metadataId: row.id,
+				movieId: `movie-${row.id}`,
+				fileName: `${row.id}.mkv`,
+				filePath: `/media/${row.id}.mkv`,
+			})),
+		);
+		await client.insert(schema.users).values({ id: "uf-user", name: "Viewer", email: "viewer@example.test", emailVerified: true });
+		await client.insert(schema.profiles).values({ id: "uf-p1", userId: "uf-user", name: "Viewer" });
+		await client.insert(schema.playbackProgress).values(
+			ROWS.filter((row) => row.watched).map((row) => ({
+				profileId: "uf-p1",
+				mediaFileId: `file-${row.id}`,
+				position: 100,
+				duration: 100,
+				completed: true,
+			})),
+		);
+	}
+
+	test("puts the viewer's unwatched titles first and keeps the title order inside each side", async () => {
+		await seedUnwatchedFirst();
+
+		const page = await findPage({ limit: 10, unwatchedFirst: true, viewerProfileId: "uf-p1" });
+
+		expect(page.data.map((row) => row.id)).toEqual(["uf-b", "uf-d", "uf-f", "uf-a", "uf-c", "uf-e"]);
+	});
+
+	test("pages the watched side after the unwatched rows run out", async () => {
+		await seedUnwatchedFirst();
+		const ids: string[] = [];
+		for (const pageNumber of [1, 2, 3]) {
+			const page = await findPage({ page: pageNumber, limit: 2, unwatchedFirst: true, viewerProfileId: "uf-p1" });
+			ids.push(...page.data.map((row) => row.id));
+		}
+
+		// Page 3 starts after all three unwatched rows: a branch limited to `limit`
+		// instead of offset+limit would have dropped the last watched pair.
+		expect(ids).toEqual(["uf-b", "uf-d", "uf-f", "uf-a", "uf-c", "uf-e"]);
+	});
+
+	test("keeps the group prefix ahead of the unwatched partition", async () => {
+		await seedUnwatchedFirst();
+
+		const page = await findPage({ limit: 10, groupBy: "decade", unwatchedFirst: true, viewerProfileId: "uf-p1" });
+
+		// Decades ascend and the unwatched title leads inside each: a UNION ALL
+		// that ignored the group prefix would return every unwatched title first.
+		expect(page.data.map((row) => row.id)).toEqual(["uf-b", "uf-a", "uf-d", "uf-c", "uf-f", "uf-e"]);
+	});
+
+	test("serves the partition from index-ordered branches instead of a temp B-tree", async () => {
+		await seedUnwatchedFirst();
+		const statements = await captureStatements(() => findPage({ limit: 2, unwatchedFirst: true, viewerProfileId: "uf-p1" }));
+
+		const pageSql = statements.find((sql) => sql.includes('from "metadata"') && sql.toLowerCase().includes("union all"));
+		if (!pageSql) throw new Error(`The unwatched-first page query was not captured:\n${statements.join("\n")}`);
+
+		// One profile id and one branch limit per branch, then the page limit.
+		const plan = explainQueryPlan(db.sqlite(), pageSql, ["uf-p1", 2, "uf-p1", 2, 2]);
+
+		expect(plan).toContain("UNION ALL");
+		expect(plan).toContain("USING INDEX metadata_title_key_id_latest_media_idx");
 		expect(plan).not.toContain("TEMP B-TREE");
 	});
 });

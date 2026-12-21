@@ -51,6 +51,25 @@ function requiredKey(required: readonly string[], dedupe: boolean): string {
 	return [...required].toSorted().join(",");
 }
 
+/**
+ * The projected column set for one fields config, from the same cache
+ * `selectManyWithFields` uses. Undefined when the config requests no fields:
+ * the caller then selects the whole table. Exported for readers that compose
+ * their own statement (a UNION ALL branch) but must project exactly like the
+ * plain select path.
+ */
+export function projectionFor<TTable extends DatabaseTables>(
+	repository: TableAccessBase<TTable>,
+	fields: FieldsConfig | undefined,
+	required: readonly string[] = [],
+): Record<string, SQLiteColumn> | undefined {
+	if (!fields?.fields.length) return undefined;
+
+	const fieldsKey = `${repository.tableName}|${fieldsSegment(fields.fields)}|${requiredKey(required, true)}`;
+
+	return projectionCache.get(fieldsKey) ?? buildProjection(repository, fieldsKey, fields.fields, required);
+}
+
 export function selectManyWithFields<TTable extends DatabaseTables, F extends string>(
 	repository: TableAccessBase<TTable>,
 	params: ProjectedSelectParams<F>,
@@ -61,10 +80,8 @@ export async function selectManyWithFields<TTable extends DatabaseTables>(
 	params: ProjectedSelectParams<string>,
 ): Promise<unknown[]> {
 	const { fields, required = [], ...rest } = params;
-	if (!fields?.fields.length) return await selectMany(repository, rest);
-
-	const fieldsKey = `${repository.tableName}|${fieldsSegment(fields.fields)}|${requiredKey(required, true)}`;
-	const selection = projectionCache.get(fieldsKey) ?? buildProjection(repository, fieldsKey, fields.fields, required);
+	const selection = projectionFor(repository, fields, required);
+	if (!selection) return await selectMany(repository, rest);
 
 	const client = databaseFactory.getClient({ tx: rest.tx });
 	const baseQuery = client.select(selection).from(repository.table).where(rest.where).$dynamic();
