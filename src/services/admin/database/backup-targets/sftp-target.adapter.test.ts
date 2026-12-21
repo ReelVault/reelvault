@@ -19,10 +19,12 @@ const realHashBackupFile = (
 	requireModule("@/services/admin/database/backup-file-hash.utils") as typeof import("@/services/admin/database/backup-file-hash.utils")
 ).hashBackupFile;
 const hashedModes: number[] = [];
-// The hash is the last step before a downloaded copy is dropped; record the mode it was handed.
+const hashedPaths: string[] = [];
+// The hash is the last step before a downloaded copy is dropped; record the mode and path it was handed.
 mockModuleWithRealExports("@/services/admin/database/backup-file-hash.utils", {
 	hashBackupFile: async (path: string) => {
 		hashedModes.push(statSync(path).mode & 0o777);
+		hashedPaths.push(path);
 
 		return await realHashBackupFile(path);
 	},
@@ -56,7 +58,7 @@ const FAKE_SFTP_SCRIPT = [
 	"      fi",
 	"      ;;",
 	'    put) mkdir -p "$(dirname -- "$3")" && cp -- "$2" "$3" || exit 1 ;;',
-	'    get) if [ -e "$3" ]; then stat -c "%a" "$3" >> "$RV_FAKE_SFTP_MODE_LOG"; fi; cp -- "$2" "$3" || exit 1 ;;',
+	'    get) if [ -e "$3" ]; then stat -c "%a" "$3" >> "$RV_FAKE_SFTP_MODE_LOG"; fi; cp -- "$2" "$3" || exit 1; if [ -n "$RV_FAKE_SFTP_CORRUPT_GET" ]; then printf Z | dd of="$3" bs=1 seek=0 conv=notrunc status=none; fi ;;',
 	'    rm) rm -f -- "$2" ;;',
 	'    *) echo "unknown command: $cmd" >&2 && exit 1 ;;',
 	"  esac",
@@ -101,6 +103,7 @@ async function installFakeSftp(retentionCount = 7): Promise<FakeSftp> {
 	Bun.env.RV_FAKE_SFTP_COUNT = join(dir, "count");
 	Bun.env.RV_FAKE_SFTP_EARLY_EXIT_AFTER = "";
 	Bun.env.RV_FAKE_SFTP_FLOOD_BYTES = "";
+	Bun.env.RV_FAKE_SFTP_CORRUPT_GET = "";
 
 	const cleanup = async () => {
 		Bun.env.PATH = savedPath;
@@ -109,6 +112,7 @@ async function installFakeSftp(retentionCount = 7): Promise<FakeSftp> {
 		Bun.env.RV_FAKE_SFTP_COUNT = "";
 		Bun.env.RV_FAKE_SFTP_EARLY_EXIT_AFTER = "";
 		Bun.env.RV_FAKE_SFTP_FLOOD_BYTES = "";
+		Bun.env.RV_FAKE_SFTP_CORRUPT_GET = "";
 		await rm(dir, { recursive: true, force: true });
 	};
 	const target: SftpBackupTarget = {
@@ -195,6 +199,47 @@ test("uploads and verification share one sftp session and the remote copy matche
 
 	const parsed: unknown = JSON.parse(await readFile(join(fake.remoteDir, `${backup.replication.fileName}.manifest.json`), "utf8"));
 	expect(isRecord(parsed) && parsed.sha256).toBe(backup.replication.manifest.sha256);
+});
+
+test("upload hashes the downloaded copy only, never the source backup again", async () => {
+	const backup = await createTestBackup();
+	activeBackups.push(backup);
+	const fake = await installFakeSftp();
+	const hashesBefore = hashedPaths.length;
+
+	await uploadSftp(fake.target, backup.replication, new AbortController().signal);
+
+	const uploadHashes = hashedPaths.slice(hashesBefore);
+	// Mutation caught: inspecting the source again adds a second full read of the source backup.
+	expect(uploadHashes).toHaveLength(1);
+	expect(uploadHashes[0] === backup.replication.filePath).toBe(false);
+	expect(uploadHashes[0]?.startsWith(join(serverConfig.paths.backups, ".rv-sftp-"))).toBe(true);
+});
+
+test("upload refuses a downloaded copy that does not match the manifest even when the source is intact", async () => {
+	const backup = await createTestBackup();
+	activeBackups.push(backup);
+	const fake = await installFakeSftp();
+	Bun.env.RV_FAKE_SFTP_CORRUPT_GET = "1";
+
+	await expect(uploadSftp(fake.target, backup.replication, new AbortController().signal)).rejects.toMatchObject({
+		category: "internal",
+		code: "backup.target_verification_failed",
+	});
+});
+
+test("upload refuses a source backup corrupted after its manifest", async () => {
+	const backup = await createTestBackup();
+	activeBackups.push(backup);
+	const fake = await installFakeSftp();
+	const corrupted = Buffer.from(await readFile(backup.replication.filePath));
+	corrupted.writeUInt8(corrupted.readUInt8(corrupted.length - 1) ^ 0xff, corrupted.length - 1);
+	await writeFile(backup.replication.filePath, corrupted);
+
+	await expect(uploadSftp(fake.target, backup.replication, new AbortController().signal)).rejects.toMatchObject({
+		category: "internal",
+		code: "backup.target_verification_failed",
+	});
 });
 
 test("retention deletes every past-count copy in one sftp session", async () => {

@@ -9,7 +9,6 @@ import {
 	backupInstanceId,
 	type BackupManifest,
 	backupManifestPath,
-	inspectBackupManifest,
 	isBackupManifest,
 } from "@/services/admin/database/backup-manifest.utils";
 import { timeoutSignal } from "@/utils/async/cancellation.utils";
@@ -193,8 +192,11 @@ export async function uploadSftp(target: SftpBackupTarget, replication: BackupRe
 			signal,
 			{ timeoutMs: transferTimeoutMs(replication.manifest.sizeBytes * 2) },
 		);
-		const [inspection, { sha256 }] = await Promise.all([inspectBackupManifest(replication.filePath), hashBackupFile(tempPath)]);
-		if (inspection.status !== "valid" || !constantTimeEquals(sha256, replication.manifest.sha256)) {
+		// The database payload hash is the manifest's sha256, already verified against these bytes before
+		// replication: re-hashing the source here would only repeat that pass. A source changed since then
+		// still fails the download-back comparison below.
+		const { sha256 } = await hashBackupFile(tempPath);
+		if (!constantTimeEquals(sha256, replication.manifest.sha256)) {
 			throw targetError("backup.target_verification_failed", "SFTP copy does not match its manifest", target.id);
 		}
 	});

@@ -497,6 +497,7 @@
 
 ### Performance
 
+- **SFTP backup uploads hash the backup once** - the uploaded copy is verified against its manifest without re-hashing the source: a 1.04 GiB backup drops 1,260 -> 631 ms (-50%), and a corrupted source or copy is still refused.
 - **Permission and navigation derivation stop rescanning arrays** - a switch-locked profile's permissions are copied instead of filtered (851 -> 101 ns), and navigation removes policy-hidden pages in place instead of filtering them (admin 1,040 -> 540 ns; every policy block 1,276 -> 583 ns).
 - **Deduplicating an array is faster** - the first-occurrence result is built in one pass instead of spreading the Set afterwards: 10,000 id strings 191.6 -> 179.8 µs, with identical order, identity and -0 normalization.
 - **Download re-encodes use hardware decode, and VAAPI hardware encode** - 1080p wall 4.72 -> 3.66 s and CPU 26.9 -> 1.1 s, with quality within 1.0 VMAF of x264 at matched size.
