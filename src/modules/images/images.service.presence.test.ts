@@ -2,13 +2,16 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import sharp from "sharp";
+
 import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { imageRepository } from "@/repositories/images/images.repository";
 import { createDirectory, removeTree } from "@/utils/filesystem/directory.utils";
 import { deleteFile, fileExists, writeFile } from "@/utils/filesystem/file.utils";
 import { registerStorageHealthPort } from "@/utils/storage/storage-health.ports";
+
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { imageOptimizationService } from "./image-optimization.service";
 import { ImagesService } from "./images.service";

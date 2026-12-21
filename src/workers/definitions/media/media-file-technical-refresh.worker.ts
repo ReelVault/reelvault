@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+
 import { serverConfig } from "@/config/server/server.config";
 import { mapChaptersToMarkers } from "@/modules/scanner/probe/chapters-to-markers.utils";
 import { mapChaptersToRows } from "@/modules/scanner/probe/chapters-to-rows.utils";

@@ -1,4 +1,5 @@
 import type { InferSelectModel, SQL } from "drizzle-orm";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 

@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
+
 import { imageProcessingService } from "@/modules/images/image-processing.service";
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { CancellationError, delay } from "@/utils/async/cancellation.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
+
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import {
 	insertEpisodes,

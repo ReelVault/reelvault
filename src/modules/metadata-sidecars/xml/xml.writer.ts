@@ -1,5 +1,5 @@
-import type { SidecarWritePolicy, SidecarWriteResult } from "@/modules/metadata-sidecars/sidecar.types";
 import { writeSidecarFileIfChanged } from "@/modules/metadata-sidecars/sidecar-storage.utils";
+import type { SidecarWritePolicy, SidecarWriteResult } from "@/modules/metadata-sidecars/sidecar.types";
 
 export interface XmlDocumentOutput {
 	readonly rootName: string;

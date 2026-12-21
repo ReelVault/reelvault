@@ -1,13 +1,16 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+
 import { eq } from "drizzle-orm";
+
 import { serverConfig } from "@/config/server/server.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { discoverSnapshotStore } from "@/services/users/discover/discover-snapshot.store";
 import { buildDiscoverFullView } from "@/services/users/discover/discover-view.builder";
 import { fileExists } from "@/utils/filesystem/file.utils";
+
 import { insertImages, insertProfiles, insertUsers } from "../../../../tests/helpers/rows.fixture";
 import { useTempDir } from "../../../../tests/helpers/temp-dir.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";

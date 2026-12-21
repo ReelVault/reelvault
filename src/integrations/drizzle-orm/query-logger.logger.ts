@@ -1,7 +1,9 @@
 // blocks: ok-file — the trace file is a developer option, off in normal operation
 import type { Database } from "bun:sqlite";
 import { appendFileSync } from "node:fs";
+
 import type { Logger } from "drizzle-orm/logger";
+
 import { env } from "@/config/env.config";
 import { currentQueryScope, type QueryScope } from "@/utils/http/query-scope.utils";
 import { createLogger } from "@/utils/logging/logger.utils";

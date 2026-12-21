@@ -1,4 +1,5 @@
 import type { ActiveSessionsResponse, PaginationQuery } from "@reelvault/sdk/common";
+
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
 import { realtimeService } from "@/modules/realtime/realtime.service";
@@ -10,7 +11,8 @@ import { recordSecurityEvent } from "@/services/admin/audit/security-audit.utils
 import { assertPresent, assertUserId, DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
-import { effectiveSessionExpiryMs, type SessionPolicyInput, sessionPolicyCutoffs } from "./session-policy.service";
+
+import { effectiveSessionExpiryMs, sessionPolicyCutoffs, type SessionPolicyInput } from "./session-policy.service";
 import { revokeOtherUserSessions } from "./session-revocation.service";
 
 const logger = createLogger("SessionsService");

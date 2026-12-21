@@ -2,11 +2,14 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import type { PluginManifest } from "@reelvault/sdk/plugin";
+
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
-import type { PluginRegistry } from "./plugin.registry";
+
 import { PluginLoadBatches } from "./plugin-loader.batches";
+import type { PluginRegistry } from "./plugin.registry";
 
 const temporaryDirectories: string[] = [];
 

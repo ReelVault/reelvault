@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+
 import { checkProperty, custom } from "../../../tests/helpers/property.helper";
 import { tokenMayAccompany } from "./repository-token.utils";
 

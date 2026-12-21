@@ -1,5 +1,5 @@
-import type { SessionStore } from "./session.store";
 import { canReserveStreamingSession } from "./session-capacity.policy";
+import type { SessionStore } from "./session.store";
 
 /**
  * Tracks slots reserved for sessions that are queued/starting but don't have

@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, setSystemTime, spyOn, test } from "bun:test";
+
 import { Elysia } from "elysia";
+
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { env } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { currentLogLevel, setLogLevel } from "@/utils/logging/logger.utils";
+
 import { hostAllowListMiddleware } from "./host-allow-list.middleware";
 
 const app = new Elysia()

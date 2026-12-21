@@ -1,4 +1,5 @@
 import { which } from "bun";
+
 import { systemdNotify } from "@/config/env.config";
 import { detachCatching, withTimeout } from "@/utils/async/promise.utils";
 import { RecurringTimer } from "@/utils/async/recurring-timer.utils";

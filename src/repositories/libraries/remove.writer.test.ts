@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
+
 import { eq, inArray } from "drizzle-orm";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { refreshFolderPath } from "@/repositories/catalog/metadata/folder-path.writer";
 import { rebuildMediaStats, resetCatalogMediaStatsCache } from "@/repositories/media/media-stats.repository";
+
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { createLibraryStatsCaches } from "./libraries-tables.utils";
@@ -59,16 +62,14 @@ async function countLibraryMedia(client: ReturnType<typeof db.client>, libraryId
 
 function storedRuntime(metadataId: string): number | null {
 	const row = db.sqlite().query("SELECT runtime_seconds AS value FROM metadata WHERE id = ?").get(metadataId) as
-		| { value: number | null }
-		| undefined;
+		{ value: number | null } | undefined;
 
 	return row?.value ?? null;
 }
 
 function storedFolder(metadataId: string): string | null {
 	const row = db.sqlite().query("SELECT folder_path AS value FROM metadata WHERE id = ?").get(metadataId) as
-		| { value: string | null }
-		| undefined;
+		{ value: string | null } | undefined;
 
 	return row?.value ?? null;
 }

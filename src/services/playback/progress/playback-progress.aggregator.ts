@@ -1,4 +1,5 @@
 import type { MetadataPlaybackProgress, PlaybackProgressItem } from "@reelvault/sdk/common";
+
 import {
 	DEFAULT_NEXT_UP_RULES,
 	DEFAULT_SPECIALS_POLICY,
@@ -25,6 +26,7 @@ import {
 } from "@/services/playback/smart-play/smart-play.resolver";
 import { countSpecials, isSpecialEpisode, nextUpEpisodes } from "@/services/playback/smart-play/specials.policy";
 import { groupBy, toMap } from "@/utils/array/array.utils";
+
 import { getPlaybackItemStatus } from "./playback-status.utils";
 
 type ProgressByMediaFile = Map<string, PlaybackProgressItem>;

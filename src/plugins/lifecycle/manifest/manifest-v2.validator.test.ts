@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { validateManifestV2 } from "./manifest-v2.validator";
 
 /**

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import type { SidecarStorageLibrary } from "./sidecar.types";
+
 import { prepareStorageRoots, resolveMetadataStorageMode, resolveSeriesDirectory, usesSidecars } from "./sidecar-storage.utils";
+import type { SidecarStorageLibrary } from "./sidecar.types";
 
 const library: SidecarStorageLibrary = {
 	metadataStorageMode: "database",

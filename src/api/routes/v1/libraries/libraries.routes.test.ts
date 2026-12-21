@@ -2,7 +2,9 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { Elysia } from "elysia";
+
 import { createHttpApp } from "@/api/http-app.factory";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
@@ -13,6 +15,7 @@ import { librariesRepository } from "@/repositories/libraries/libraries.reposito
 import { libraryWatcherService } from "@/services/libraries/watching/library-watcher.service";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { getStorageHealthPort, registerStorageHealthPort } from "@/utils/storage/storage-health.ports";
+
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import { PNG_ICON, SCRIPT_SVG_ICON } from "../../../../../tests/helpers/library-icon.fixture";
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";

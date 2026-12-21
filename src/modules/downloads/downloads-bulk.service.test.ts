@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
+
 import type { DownloadRow } from "@/repositories/downloads/downloads.repository";
 import { DomainError } from "@/utils/errors/domain.errors";
+
 import { runBulkDownloadAction } from "./downloads-bulk.service";
 
 /** The owned row the fake hands back: the media file id names the job, so access and retry failures key off it. */

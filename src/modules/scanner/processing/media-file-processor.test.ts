@@ -1,5 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
+
 import { sleep } from "bun";
+
 import type { FFProbeResult } from "@/integrations/ffprobe/ffprobe.types";
 import {
 	readSidecarMetadataHint as actualReadSidecarMetadataHint,
@@ -9,6 +11,7 @@ import { recognitionService } from "@/modules/recognition/recognition.service";
 import { extractPathProviderIds as actualExtractPathProviderIds } from "@/modules/recognition/utils/recognition.utils";
 import { videoParser } from "@/modules/scanner/probe/video-parser.service";
 import { getFileStats as actualGetFileStats } from "@/utils/filesystem/file.utils";
+
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";

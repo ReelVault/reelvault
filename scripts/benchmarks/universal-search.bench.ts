@@ -17,9 +17,11 @@
 
 import { Database } from "bun:sqlite";
 import { mock } from "bun:test";
+
 import type { UniversalSearchResponse } from "@reelvault/sdk/common";
 import { fmtMs, printTable, suiteArgs, summarizeLatencies, task } from "benchkit";
 import { drizzle } from "drizzle-orm/bun-sqlite";
+
 import { relations } from "@/integrations/drizzle-orm/relations.schema";
 import type { UniversalSearchInput } from "@/repositories/catalog/universal-search.reader";
 import { isRecord } from "@/utils/types/type.utils";

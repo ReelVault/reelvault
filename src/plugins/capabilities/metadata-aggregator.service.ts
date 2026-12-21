@@ -1,4 +1,5 @@
 import type { ProviderMetadataResult, ProviderRating } from "@reelvault/sdk/plugin";
+
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isValidRating } from "@/utils/media/media-metadata.utils";
 import { isNonEmptyString, isNullish } from "@/utils/types/type.utils";

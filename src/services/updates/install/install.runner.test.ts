@@ -2,13 +2,16 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import type { AdminUpdateRelease } from "@reelvault/sdk/common";
+
 import { serverConfig } from "@/config/server/server.config";
 import type { ArchiveFetcher } from "@/plugins/catalog/plugin-package/download.fetcher";
 import { databaseBackupService } from "@/services/admin/database/database-backup.service";
 import { databaseMaintenanceService } from "@/services/admin/database/database-maintenance.service";
 import { updateHistoryService } from "@/services/updates/update-history.service";
 import { createLogger } from "@/utils/logging/logger.utils";
+
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { waitFor } from "../../../../tests/helpers/wait.helper";
 import { cleanupDownload, downloadVerifiedArchive, preUpdateCheck } from "./install.runner";

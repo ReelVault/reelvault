@@ -1,5 +1,6 @@
 import { profileSessionLocksRepository } from "@/repositories/users/profiles/profile-session-locks.repository";
 import { type ProfileRow, profilesRepository } from "@/repositories/users/profiles/profiles.repository";
+
 import { resolvePolicyById } from "./profile-policy.service";
 
 /** After a permitted switch: entering a switch-locked profile locks the session, any other target releases it. */

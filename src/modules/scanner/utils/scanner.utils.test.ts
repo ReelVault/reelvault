@@ -1,7 +1,9 @@
 import { describe, expect, it } from "bun:test";
 import { symlink, writeFile } from "node:fs/promises";
 import { join, sep } from "node:path";
+
 import { registerStorageHealthPort } from "@/utils/storage/storage-health.ports";
+
 import { useTempDir } from "../../../../tests/helpers/temp-dir.helper";
 import { boundScanMaxDepth, filterPathsWithinRoots, isMassRemoval, rootPathRange, statChangedPath } from "./scanner.utils";
 

@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+
 import { usersRepository } from "@/repositories/users/users.repository";
+
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
+import { legacyByteLength } from "./realtime-legacy.utils";
 import { CLIENT_STALE_TIMEOUT_MS, RESYNC_BUFFER_MAX_BYTES } from "./realtime.constants";
 import { RealtimeService } from "./realtime.service";
-import { legacyByteLength } from "./realtime-legacy.utils";
 
 /**
  * A socket that records what the server wrote and closed. `sendResult` scripts the

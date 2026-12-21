@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+
 import { withDeprecation } from "./api-1-6.utils";
 
 test("the deprecation mark is set on the dispatched answer itself", () => {

@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+
 import { systemResourcesService } from "@/config/system-resources.service";
 import type { DownloadQuality } from "@/integrations/drizzle-orm/constants/downloads.constants";
 import { isDownloadQuality } from "@/modules/downloads/download-quality.utils";

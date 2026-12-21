@@ -3,7 +3,9 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { eq } from "drizzle-orm";
+
 import { serverConfig } from "@/config/server/server.config";
 import { CORE_ARTIFACTS_OWNER } from "@/integrations/drizzle-orm/constants/media-artifacts.constants";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -18,6 +20,7 @@ import {
 import { mediaArtifactsRepository } from "@/repositories/artifacts/media-artifacts.repository";
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
 import { recoverLegacyTrickplayGenerations } from "@/services/trickplay/trickplay-legacy-recovery.service";
+
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";

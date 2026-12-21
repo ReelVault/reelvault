@@ -1,4 +1,5 @@
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+
 import { refreshFolderPath } from "./folder-path.writer";
 import { refreshLatestMediaCreatedAt } from "./media-presence.writer";
 import { refreshRuntimeSeconds } from "./runtime-seconds.writer";

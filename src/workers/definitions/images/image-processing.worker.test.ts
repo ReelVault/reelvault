@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+
 import { serverConfig } from "@/config/server/server.config";
 import { imageProcessingService } from "@/modules/images/image-processing.service";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { workerService } from "@/workers/worker.service";
+
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { enqueueImageProcessing, enqueueManyImageProcessing, imageProcessingWorker, processImageTask } from "./image-processing.worker";

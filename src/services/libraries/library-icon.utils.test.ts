@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { PNG_ICON, SAFE_SVG_ICON, SCRIPT_SVG_ICON } from "../../../tests/helpers/library-icon.fixture";
 import { describeLibraryIcon, LIBRARY_ICON_MAX_BYTES } from "./library-icon.utils";
 

@@ -1,5 +1,7 @@
 import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+
 import { Elysia } from "elysia";
+
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
 import { episodeNeighborsRoutes } from "@/api/routes/v1/catalog/episode-neighbors.routes";
@@ -10,6 +12,7 @@ import { profilePreferencesRepository } from "@/repositories/users/profiles/prof
 import { apiKeysService } from "@/services/admin/access/api-keys.service";
 import { metadataRefreshWorker } from "@/workers/definitions/metadata/metadata-refresh.worker";
 import { workerService } from "@/workers/worker.service";
+
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import {

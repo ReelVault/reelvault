@@ -1,5 +1,7 @@
 import type { FSWatcher } from "node:fs";
+
 import type { Logger } from "@reelvault/sdk/common";
+
 import type { LibraryWatcherClock } from "./timing.utils";
 
 export interface WatchedPathEntry {

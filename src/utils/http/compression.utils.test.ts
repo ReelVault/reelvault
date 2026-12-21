@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
+
 import { serverConfig } from "@/config/server/server.config";
 import { SLOW_CORE_FACTOR } from "@/config/system-resources/budgets.utils";
+
 import { checkProperty, custom } from "../../../tests/helpers/property.helper";
 import {
 	compressBuffer,

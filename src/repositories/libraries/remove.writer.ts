@@ -1,5 +1,6 @@
 import { sleep } from "bun";
 import { and, asc, eq, gt, inArray } from "drizzle-orm";
+
 import { serverConfig } from "@/config/server/server.config";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -10,8 +11,9 @@ import { refreshMediaSummaries } from "@/repositories/catalog/metadata/media-sum
 import { imageRepository } from "@/repositories/images/images.repository";
 import { hasCatalogMediaStats, rebuildCatalogFromLibraries } from "@/repositories/media/media-stats.repository";
 import { DomainError } from "@/utils/errors/domain.errors";
-import type { LibraryStatsCaches } from "./libraries.types";
+
 import { clearStatsCaches } from "./libraries-tables.utils";
+import type { LibraryStatsCaches } from "./libraries.types";
 
 type DeleteOperation = typeof schema.libraryDeleteOperations.$inferSelect;
 

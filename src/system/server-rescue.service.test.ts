@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+
 import { MINUTE } from "@/config/server/server.constants";
 import { systemSettingsStore } from "@/config/system-settings.store";
+
 import { ServerRescueService } from "./server-rescue.service";
 
 /** The worst event-loop lag the next check sees. */

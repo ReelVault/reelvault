@@ -1,4 +1,5 @@
 import { dirname, resolve } from "node:path";
+
 import { SERVER_VERSION } from "@/config/version.constants";
 import { CORE_ARTIFACTS_OWNER } from "@/integrations/drizzle-orm/constants/media-artifacts.constants";
 import { TRICKPLAY_ARTIFACT_KIND } from "@/modules/trickplay/trickplay-artifacts.utils";

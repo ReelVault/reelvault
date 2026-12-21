@@ -1,7 +1,8 @@
 import type { WorkerJob as WorkerJobContract, WorkerOperation as WorkerOperationContract, WorkerQueueStats } from "@reelvault/sdk/common";
+
 import type { WorkerItemStats, WorkerItemSummary } from "@/repositories/workers/worker-jobs.types";
-import type { StoredScanProgress } from "@/repositories/workers/worker-operation/scan-progress.types";
 import type { WorkerOperation } from "@/repositories/workers/worker-operation.types";
+import type { StoredScanProgress } from "@/repositories/workers/worker-operation/scan-progress.types";
 import { publicStoredErrorCode } from "@/utils/errors/domain.errors";
 import { safeParseJson } from "@/utils/text/json.utils";
 import { isNotNullish } from "@/utils/types/type.utils";

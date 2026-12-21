@@ -1,4 +1,5 @@
 import type { AdminAnalytics, TopWatchedMedia } from "@reelvault/sdk/common";
+
 import { serverConfig } from "@/config/server/server.config";
 import { DAY, MINUTE } from "@/config/server/server.constants";
 import { buildHourlyHeatmap, recentDayKeys } from "@/repositories/users/analytics.utils";

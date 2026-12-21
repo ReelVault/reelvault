@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
+
 import {
 	cosineSimilarity,
 	RecommendationFeatureInterner,
+	recommendationFeatureKey,
 	type RecommendationFeatureRow,
 	type RecommendationFeatureStats,
-	recommendationFeatureKey,
 } from "@/utils/recommendation/recommendation-feature.utils";
+
 import {
 	hasGenreFeature,
 	type RecommendationCandidate,

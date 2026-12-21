@@ -1,4 +1,5 @@
 import type { ApiKeyScope, MeNavigation, Permission, User } from "@reelvault/sdk/common";
+
 import type { ResolvedProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 
 /** The account shape the permission decision needs; `null` is an anonymous request. */

@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
+
 import { pluginAccessBus } from "@/system/extensions/plugin.access";
+
 import { assertActiveStreamAccess, assertActiveStreamAccessMany, resolveSessionAccess } from "./stream-access.guard";
 
 describe("stream access guard", () => {

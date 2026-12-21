@@ -1,4 +1,5 @@
 import { and, eq, isNotNull, lt } from "drizzle-orm";
+
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { getCatalogMetadataStats } from "@/repositories/catalog/metadata/metadata-stats.repository";
 import { getCatalogMediaStats } from "@/repositories/media/media-stats.repository";

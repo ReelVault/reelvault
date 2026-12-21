@@ -1,4 +1,5 @@
 import type { Subprocess } from "bun";
+
 import { serverConfig } from "@/config/server/server.config";
 import { resolveStreamingThreads } from "@/integrations/ffmpeg/args/ffmpeg.threads";
 import { buildHwaccelInputArgs, buildTranscodeAudioArgs, buildTranscodeVideoArgs } from "@/integrations/ffmpeg/args/ffmpeg.transcode-args";
@@ -7,6 +8,7 @@ import { buildDecisionStreamMapArgs, buildHlsMuxerArgs, buildMetadataStripArgs }
 import { ffmpegProcessTracker } from "@/integrations/ffmpeg/process/ffmpeg.process-tracker";
 import { usesSoftwareVideoEncode } from "@/modules/streaming/ffmpeg/software-fallback.policy";
 import type { StreamStartInput } from "@/modules/streaming/streaming.types";
+
 import { BaseStreamingStrategy } from "./base-streaming.strategy";
 
 /**

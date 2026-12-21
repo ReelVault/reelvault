@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+
 import { eq } from "drizzle-orm";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -10,6 +12,7 @@ import { profilePreferencesRepository } from "@/repositories/users/profiles/prof
 import { discoverService } from "@/services/users/discover/discover.service";
 import { resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
+
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import {

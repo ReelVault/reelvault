@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+
 import { insertLibraries, insertLibraryPaths, insertMediaFiles, insertMetadata, insertMovies } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
-import { librariesRepository } from "./libraries.repository";
 import { createLibraryStatsCaches } from "./libraries-tables.utils";
+import { librariesRepository } from "./libraries.repository";
 import { enrichPathsWithStats } from "./stats.reader";
 
 const db = useTestDatabase();

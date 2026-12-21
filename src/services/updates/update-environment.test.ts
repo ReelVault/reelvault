@@ -2,7 +2,9 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
+
 import { detectInstallType, isPreviousVersionPresent } from "./update-environment.utils";
 
 const roots: string[] = [];

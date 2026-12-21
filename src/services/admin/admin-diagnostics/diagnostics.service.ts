@@ -1,5 +1,7 @@
 import type { ErrorCode } from "@reelvault/sdk/common";
+
 import { DomainError } from "@/utils/errors/domain.errors";
+
 import { buildDiagnosticsBundle } from "./builder.service";
 import { collectDiagnosticsData } from "./collectors.service";
 import type { DiagnosticsBundle } from "./diagnostics.types";

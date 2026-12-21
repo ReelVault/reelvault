@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
+
 import { pluginOperationBus } from "@/system/extensions/plugin.operations";
+
 import { rankRecommendations, rankTrending } from "./discover-rank.operation";
 
 const PLUGIN_ID = "org.reelvault.rank-test";

@@ -190,14 +190,13 @@ const ISO_639_PAIRS: ReadonlyArray<readonly [code: string, code2B: string, code2
 ];
 
 const ISO_639_2_TO_639_1 = new Map<string, string>(
-	ISO_639_PAIRS.flatMap(
-		([code, code2B, code2T]): Array<[string, string]> =>
-			code2T
-				? [
-						[code2B, code],
-						[code2T, code],
-					]
-				: [[code2B, code]],
+	ISO_639_PAIRS.flatMap(([code, code2B, code2T]): Array<[string, string]> =>
+		code2T
+			? [
+					[code2B, code],
+					[code2T, code],
+				]
+			: [[code2B, code]],
 	),
 );
 

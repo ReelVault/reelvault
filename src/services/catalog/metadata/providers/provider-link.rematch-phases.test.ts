@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
+
 import { imageProcessingService } from "@/modules/images/image-processing.service";
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { seasonsRepository } from "@/repositories/catalog/seasons.repository";
 import { delay } from "@/utils/async/cancellation.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
+
 import { stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { insertEpisodes, insertMetadata, insertSeasons, selectMetadata, selectSeasons } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";

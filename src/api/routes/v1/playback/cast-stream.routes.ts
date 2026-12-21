@@ -1,4 +1,5 @@
 import { Elysia, t } from "elysia";
+
 import { rateLimitMiddleware } from "@/api/middleware/http/rate-limit.middleware";
 import { BinaryResponseSchema, commonModel, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { idParams } from "@/api/schemas/common/route-params.schema";

@@ -10,6 +10,7 @@
 import { serverConfig } from "@/config/server/server.config";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { migrateWithBackup } from "@/services/admin/database/migration-safety.service";
+
 import { seedCatalog } from "./benchmarks/lib/seed.utils";
 
 const DEFAULT_ROWS = 500;

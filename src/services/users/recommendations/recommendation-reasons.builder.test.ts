@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
+
 import {
+	recommendationFeatureKey,
 	type RecommendationFeatureKind,
 	type RecommendationFeatureStats,
-	recommendationFeatureKey,
 } from "@/utils/recommendation/recommendation-feature.utils";
+
 import { buildRecommendationReason, reasonSeedIds } from "./recommendation-reasons.builder";
 import type { RecommendationScore } from "./recommendation-score.utils";
 import type { RecommendationTasteProfile } from "./recommendation-taste.builder";

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+
 import { compareContracts, contractCompatibilityOf, contractMismatchWarning } from "./update-contract.utils";
 
 describe("compareContracts", () => {

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { DAY, MINUTE } from "@/config/server/server.constants";
 import { DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -9,6 +10,7 @@ import { recordInterruptedSession } from "@/modules/streaming/runtime/interrupte
 import { interruptedPlaybackSessionRepository } from "@/repositories/playback/interrupted-playback-session.repository";
 import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
+
 import { insertMovieMediaFile, seedTitle } from "../helpers/media.fixture";
 import { useTimeZone } from "../helpers/time-zone.helper";
 

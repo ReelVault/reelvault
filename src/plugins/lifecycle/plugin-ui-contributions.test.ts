@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+
 import type { PluginUiManifest } from "@reelvault/sdk/plugin";
+
 import { applyUiOverrides, filterUiManifest, listUiContributions } from "./plugin-ui-contributions.utils";
 
 const manifest: PluginUiManifest = {

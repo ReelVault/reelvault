@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+
 import { policyRule, profilePolicyRuleRegistry } from "./profile-policy-rules.registry";
 
 afterEach(() => {

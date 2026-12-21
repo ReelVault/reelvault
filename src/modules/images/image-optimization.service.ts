@@ -1,6 +1,8 @@
 import { basename, join } from "node:path";
+
 import { IMAGE_SUPPORTED_WIDTHS, type ImageQuery } from "@reelvault/sdk/common";
 import type { file as bunFile } from "bun";
+
 import { serverConfig } from "@/config/server/server.config";
 import { optimizeImage } from "@/integrations/sharp/sharp.actions";
 import type { SharpImageOptions } from "@/integrations/sharp/sharp.types";
@@ -11,6 +13,7 @@ import { errorMessage } from "@/utils/errors/domain.errors";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
 import { boundedFileExists, fileStatSignature, getFileStats, writeFileAtomic } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
+
 import { imageCacheEviction } from "./cache/image-cache.eviction";
 import { parseImageRequest } from "./cache/image-request.parser";
 import {

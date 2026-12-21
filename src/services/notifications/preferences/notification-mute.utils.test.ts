@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+
 import { parseMutedNotificationTypes } from "./notification-mute.utils";
 
 test("muted types are read from the comma-separated preference, ignoring blanks and repeats", () => {

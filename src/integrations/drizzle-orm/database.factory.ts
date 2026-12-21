@@ -1,16 +1,19 @@
 import type { Database } from "bun:sqlite";
 import { join } from "node:path";
+
 import { drizzle } from "drizzle-orm/bun-sqlite";
+
 import { env } from "@/config/env.config";
 import { errorMessage } from "@/utils/errors/domain.errors";
 import { isRecord } from "@/utils/types/type.utils";
+
 import { MIGRATIONS_DIR, MIGRATIONS_TABLE_NAME } from "./constants/migrations.constants";
-import type { DatabaseTransaction, DatabaseTransactionOptions, DatabaseType } from "./database.types";
 import { existingInstallationEvidence } from "./database-boot.guard";
 import { pageCacheKiBForMemoryKiB, SqliteConnection } from "./database-connection.connection";
 import { DatabaseMaintenance, type MaintenanceWorker } from "./database-maintenance.manager";
 import { MigrationRunner } from "./database-migrations.runner";
 import { WriteCoordinator } from "./database-write.coordinator";
+import type { DatabaseTransaction, DatabaseTransactionOptions, DatabaseType } from "./database.types";
 import { DatabaseQueryLogger, instrumentSqliteClient } from "./query-logger.logger";
 import { relations } from "./relations.schema";
 import { recoverPendingRestoreSwap, recoverRequestedRestoreRevert, requestRevertOnOpenFailure } from "./restore-marker.recovery";

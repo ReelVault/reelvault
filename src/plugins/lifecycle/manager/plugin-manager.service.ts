@@ -1,5 +1,6 @@
 import type { InstallCatalogPluginResponse, PluginConfigDetails } from "@reelvault/sdk/common";
 import type { PluginManifest, PluginRuntime, PluginStatus, SubtitleProvider, SubtitleProviderStatus } from "@reelvault/sdk/plugin";
+
 import { serverConfig } from "@/config/server/server.config";
 import type { PluginScopeRuntimeContributions } from "@/plugins/lifecycle/host/plugin.scope";
 import { PluginLockfileStore } from "@/plugins/lifecycle/installer/lockfile.store";
@@ -13,11 +14,12 @@ import { consentFromManifestForPlugin, type PluginConsent } from "@/services/plu
 import { KeyedMutex } from "@/utils/async/concurrency.utils";
 import { directoryExists } from "@/utils/filesystem/directory.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
+
 import { getPluginConfigDetails, loadStoredConfig, writePluginConfig } from "./config.service";
 import { loadPlugin, reloadAllPlugins, reloadPlugin, setPluginEnabled, uninstallPlugin, unloadPlugin } from "./lifecycle.service";
 import { getPackageDetails, type PluginPackageDetails } from "./package.reader";
 import { loadInstalledPlugins } from "./startup.service";
-import { type PluginManagerState, pluginDirectoryOf, runLifecycle } from "./state.utils";
+import { pluginDirectoryOf, type PluginManagerState, runLifecycle } from "./state.utils";
 import { getStatus } from "./status.reader";
 import { installFromDirectory } from "./upgrade.service";
 

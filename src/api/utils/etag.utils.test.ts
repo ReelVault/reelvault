@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
+
 import { getCachedResponseBody, invalidateProfileResponseBodies, invalidateResponseBodies } from "@/utils/cache/response-body.cache";
 import { requestIdentityKey } from "@/utils/http/http.utils";
+
 import { checkPropertyAsync, custom } from "../../../tests/helpers/property.helper";
 import { buildJsonResponse, withEtagResponse } from "./etag.utils";
 

@@ -1,4 +1,5 @@
 import type { AdminUpdateInstallAllPlan, AdminUpdateRelease } from "@reelvault/sdk/common";
+
 import { serverConfig } from "@/config/server/server.config";
 import { contractVersionOf } from "@/config/version.constants";
 import { readPluginManifests } from "@/plugins/lifecycle/host/plugin-directory.reader";
@@ -8,6 +9,7 @@ import { readPreviousMetadata } from "@/services/updates/update-swap.utils";
 import { readResponseTextBounded } from "@/utils/filesystem/file.utils";
 import { guardedFetch } from "@/utils/http/url-guard.utils";
 import { isNewerVersion } from "@/utils/release/semver.utils";
+
 import {
 	assertDiskSpace,
 	assertInstallAllReleases,

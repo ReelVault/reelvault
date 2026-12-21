@@ -1,8 +1,11 @@
 import { dirname } from "node:path";
+
 import type { ExternalIdentifiers } from "@reelvault/sdk/plugin";
+
 import { metadataSidecarsService } from "@/modules/metadata-sidecars/metadata-sidecars.service";
 import type { CanonicalSidecarDocument, SidecarArtworkReference } from "@/modules/metadata-sidecars/sidecar.types";
 import { createConfinedRealPathResolver } from "@/utils/filesystem/path.utils";
+
 import { type LocalNfoChain, type LocalNfoLookupOptions, locateLocalNfoChain } from "./local-nfo.locator";
 import { invalidateSidecarDocumentCache, readCachedSidecarDocument } from "./local-sidecar-document.cache";
 

@@ -1,4 +1,5 @@
 import type { PlaybackDecision, PlaybackSession } from "@reelvault/sdk/common";
+
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { getEffectiveHwaccel } from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";
 import { assertFFMpegAvailable } from "@/integrations/ffmpeg/ffmpeg.environment";
@@ -33,6 +34,7 @@ import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { isNullish } from "@/utils/types/type.utils";
 import { enqueueStreamInit } from "@/workers/definitions/streaming/stream-initialization.worker";
 import { workerService } from "@/workers/worker.service";
+
 import { fingerprintPlaybackSession, PlaybackSessionIdempotencyRegistry } from "./playback-session.registry";
 import { SessionCreationGuard } from "./session-creation.guard";
 import { hasSessionStartedSubscribers, type PlaybackSessionStartedEvent, publishSessionStarted } from "./session-events.publisher";

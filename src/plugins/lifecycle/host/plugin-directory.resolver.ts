@@ -1,6 +1,8 @@
 import { basename, join } from "node:path";
+
 import type { PluginLockfile } from "@/plugins/lifecycle/installer/lockfile.store";
 import { directoryExists } from "@/utils/filesystem/directory.utils";
+
 import { isPluginDirectoryName } from "./plugin-directory.indexer";
 import { readPluginManifests } from "./plugin-directory.reader";
 

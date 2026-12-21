@@ -1,14 +1,16 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { bench, fixture, fmtMs, group, printTable, summarizeLatencies, task } from "benchkit";
 import sharp from "sharp";
+
 import { JellyfinFormatAdapter } from "@/modules/metadata-sidecars/formats/jellyfin/jellyfin-format.adapter";
 import { ReelVaultFormatAdapter } from "@/modules/metadata-sidecars/formats/reelvault/reelvault-format.adapter";
 import { SidecarArtworkExporter } from "@/modules/metadata-sidecars/saver/sidecar-artwork.exporter";
 import type { SidecarSnapshotDocument } from "@/modules/metadata-sidecars/sidecar.types";
-import { writeXmlDocument } from "@/modules/metadata-sidecars/xml/xml.writer";
 import { readXmlDocument } from "@/modules/metadata-sidecars/xml/xml-document.reader";
+import { writeXmlDocument } from "@/modules/metadata-sidecars/xml/xml.writer";
 import { imageRepository } from "@/repositories/images/images.repository";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 

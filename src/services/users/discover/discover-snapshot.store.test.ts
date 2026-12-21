@@ -3,8 +3,10 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { clearRecommendationFeatureStats } from "@/repositories/users/discover/recommendation-census.reader";
+
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { insertGenres, insertProfiles, insertUsers } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";

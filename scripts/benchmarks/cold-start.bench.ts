@@ -1,4 +1,5 @@
 import { join } from "node:path";
+
 import { bench, fmtMs, metric, percentile, printTable, suiteArgs, summarizeLatencies, task, waitForHealth } from "benchkit";
 import { spawn } from "bun";
 

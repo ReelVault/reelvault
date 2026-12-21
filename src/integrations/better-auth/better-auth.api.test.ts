@@ -1,8 +1,11 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+
 import { makeSignature } from "better-auth/crypto";
 import { eq } from "drizzle-orm";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { betterAuthApi } from "./better-auth.api";
 import { auth } from "./better-auth.config";

@@ -1,6 +1,8 @@
 import type { DownloadQueueCandidate } from "@reelvault/sdk/plugin";
+
 import type { DownloadQuality } from "@/integrations/drizzle-orm/constants/downloads.constants";
 import { assertHookChangesAllowed, hookCandidateInvalid, PLUGIN_HOOK_NAMES, pluginHookBus } from "@/system/extensions/plugin.hooks";
+
 import { DEFAULT_DOWNLOAD_QUALITY, isDownloadQuality } from "./download-quality.utils";
 
 /**

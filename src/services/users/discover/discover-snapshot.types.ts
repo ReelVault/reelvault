@@ -1,4 +1,5 @@
 import type { DiscoverMetadata, DiscoverResponse } from "@reelvault/sdk/common";
+
 import { HOUR } from "@/config/server/server.constants";
 import type { LocalMetadataCard } from "@/repositories/catalog/metadata.types";
 

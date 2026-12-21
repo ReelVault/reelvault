@@ -1,4 +1,5 @@
 import type { AdminUpdateRelease } from "@reelvault/sdk/common";
+
 import { downloadArchive } from "@/plugins/catalog/plugin-package/download.fetcher";
 import { databaseBackupService } from "@/services/admin/database/database-backup.service";
 import { databaseMaintenanceService } from "@/services/admin/database/database-maintenance.service";
@@ -12,6 +13,7 @@ import { assertChecksumMatches } from "@/utils/crypto/crypto.utils";
 import { DomainError, errorCodeOf } from "@/utils/errors/domain.errors";
 import { readResponseTextBounded } from "@/utils/filesystem/file.utils";
 import { guardedFetch } from "@/utils/http/url-guard.utils";
+
 import { applyServerUpdate, applyWebUpdate } from "./apply.service";
 import { assertReleaseArchive } from "./preconditions.guard";
 import type { UpdateInstallState } from "./update-install.types";

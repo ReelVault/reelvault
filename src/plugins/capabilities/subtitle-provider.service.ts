@@ -1,4 +1,5 @@
 import { join } from "node:path";
+
 import type {
 	MediaItem,
 	SubtitleProviderDownloadRequest,
@@ -6,6 +7,7 @@ import type {
 	SubtitleProviderSearchResponse,
 } from "@reelvault/sdk/common";
 import type { SubtitleDownload, SubtitleSearchResult } from "@reelvault/sdk/plugin";
+
 import { serverConfig } from "@/config/server/server.config";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
 import { contentByteSize, createDirectoryOnce, writeFileWithRollback } from "@/plugins/shared/plugin.file-record.utils";
@@ -17,6 +19,7 @@ import { isSubpath } from "@/utils/filesystem/path.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { extractYear } from "@/utils/media/media-match/normalize.utils";
 import { normalizeLower } from "@/utils/types/type.utils";
+
 import { pluginMediaService } from "./plugin.media";
 import { pluginMetadataService } from "./plugin.metadata";
 import { mapProvidersSafely } from "./provider/fan-out.service";

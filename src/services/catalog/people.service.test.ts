@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+
 import type { MetadataProvider, PluginManifest, PluginRuntime, ReelVaultPlugin } from "@reelvault/sdk/plugin";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
+
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import {
 	insertLibraries,

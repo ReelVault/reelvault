@@ -1,6 +1,6 @@
 import { sidecarSyncService } from "@/modules/metadata-sidecars/sidecar-sync.service";
-import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { metadataPersistenceRepository } from "@/repositories/catalog/metadata/metadata-persistence.repository";
+import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
@@ -8,6 +8,7 @@ import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { assertFound } from "@/utils/errors/domain.errors";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+
 import { invalidateReadCaches } from "./read-caches.utils";
 
 interface TagRow {

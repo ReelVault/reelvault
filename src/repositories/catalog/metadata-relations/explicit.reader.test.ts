@@ -2,10 +2,12 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { DatabaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
+
 import { loadJunctionRows, loadRelationRows, shouldLoadRelation } from "./explicit.reader";
 
 const ALL_RELATIONS = "collections,companies,genres,keywords,cast,crew,images,rating,providers,lockedFields";

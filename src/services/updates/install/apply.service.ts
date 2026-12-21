@@ -1,6 +1,7 @@
 // blocks: ok-file — reads one package.json during an update; staging deletes use the async removeTree
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
+
 import { SERVER_VERSION } from "@/config/version.constants";
 import { extractArchiveInWorker } from "@/plugins/catalog/plugin-package/plugin-package-extract.runner";
 import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
@@ -14,6 +15,7 @@ import { swapIntoPlace, swapWebDirectory } from "@/services/updates/update-swap.
 import { GIB } from "@/utils/bytes/bytes.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { removeTree } from "@/utils/filesystem/directory.utils";
+
 import type { UpdateInstallState } from "./update-install.types";
 import { assertNotCancelled, publishJobProgress, setJob } from "./update-install.utils";
 

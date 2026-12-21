@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { check, index, integer, primaryKey, real, type SQLiteColumn, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+
 import { idColumn, tableRef, timestampColumns } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { images } from "@/integrations/drizzle-orm/schemas/images/images.schema";
 import {
@@ -7,6 +8,7 @@ import {
 	createProviderJunction,
 	createRatingsJunction,
 } from "@/integrations/drizzle-orm/utils/junction.utils";
+
 import { collections } from "./collections.schema";
 import { companies } from "./companies.schema";
 import { genres } from "./genres.schema";
@@ -189,7 +191,9 @@ export const metadata = sqliteTable(
 		// also provide the default `title, id` order). The rank query and the
 		// recentlyAdded/addedAt sorts state the type domain explicitly, so the
 		// planner can use the index; NULL stamps stay in it and sort last.
-		index("metadata_latest_media_id_type_idx").on(t.latestMediaCreatedAt, t.id, t.type).where(sql`${t.type} IN ('movie', 'tv_show')`),
+		index("metadata_latest_media_id_type_idx")
+			.on(t.latestMediaCreatedAt, t.id, t.type)
+			.where(sql`${t.type} IN ('movie', 'tv_show')`),
 		// Year/decade filters seek the (type?, release_date) prefix; trailing
 		// title/id keep the bench-checked (release_date, title, id) order on the
 		// index. Production value is the range-prefix seek, not a 3-term ORDER BY.

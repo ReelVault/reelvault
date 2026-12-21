@@ -1,6 +1,8 @@
 // awaits: sequential-file — ranking reads the playback rows written during setup
 import { afterEach, beforeEach, expect, test } from "bun:test";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+
 import { clearPolicyState, seedRatedTitles } from "../../../../tests/helpers/kids-policy.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { discoverTop10Service } from "./discover-top10.service";

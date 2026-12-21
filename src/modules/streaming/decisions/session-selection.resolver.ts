@@ -1,4 +1,5 @@
 import type { ClientCapabilities } from "@reelvault/sdk/common";
+
 import { resolveToneMapConfig } from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";
 import type {
 	AudioStream,
@@ -9,6 +10,7 @@ import type {
 } from "@/modules/streaming/streaming.types";
 import { selectDefaultOrFirstStream } from "@/modules/streaming/utils/stream-selection.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
+
 import { decidePlaybackMode, type StreamingDecision } from "./playback-decision.resolver";
 import { resolveQualityProfile } from "./quality-profile.resolver";
 import { resolvePlaybackPreferences, selectPreferredAudioStream, selectPreferredSubtitle } from "./stream-preferences.resolver";

@@ -1,5 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
+
 import { DomainError } from "@/utils/errors/domain.errors";
+
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { getDiagnosticsBundle } from "./diagnostics.service";
 

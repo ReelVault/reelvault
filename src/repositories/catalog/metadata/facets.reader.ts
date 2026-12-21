@@ -1,6 +1,7 @@
 import { FACET_NAMES, type FacetBucket, type FacetName, type FacetResult, type FacetResults } from "@reelvault/sdk/common";
 import { and, eq, isNotNull, ne, type SQL, sql } from "drizzle-orm";
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { combineFilters } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
@@ -9,12 +10,13 @@ import {
 	buildContentRatingPolicyFilter,
 	buildUserRatingFilter,
 	buildWatchedStatusFilter,
-	type MetadataRepositoryFilters,
 	metadataQueryMap,
+	type MetadataRepositoryFilters,
 } from "@/repositories/catalog/metadata-filters.utils";
 import { resolutionBucketExpression } from "@/repositories/media/filters.utils";
 import { createLoopYielder } from "@/utils/async/event-loop.utils";
 import { coerceBoolean } from "@/utils/types/type.utils";
+
 import { applyGenreMode } from "./queries.reader";
 import { metadataReleaseYear } from "./release-year.utils";
 

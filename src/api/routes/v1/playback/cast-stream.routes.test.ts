@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
+
 import { Elysia } from "elysia";
+
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { issueCastLink } from "@/modules/streaming/cast/cast-url.service";
@@ -7,6 +9,7 @@ import { playlistService } from "@/modules/streaming/playlist/playlist.service";
 import { segmentService } from "@/modules/streaming/segments/segment.service";
 import { sessionLifecycleService } from "@/modules/streaming/sessions/session-lifecycle.service";
 import { pluginAccessBus } from "@/system/extensions/plugin.access";
+
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { useStreamRouteFixtures } from "../../../../../tests/helpers/stream-route.helper";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";

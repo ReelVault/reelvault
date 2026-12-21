@@ -1,4 +1,5 @@
 import { join } from "node:path";
+
 import type {
 	InstallCatalogPluginResponse,
 	PluginCatalogResult,
@@ -6,6 +7,7 @@ import type {
 	PluginValidationResult,
 	UpdatePluginRepositoryBody,
 } from "@reelvault/sdk/common";
+
 import { serverConfig } from "@/config/server/server.config";
 import { pluginStorageService } from "@/plugins/capabilities/plugin.storage";
 import { pluginCatalogService } from "@/plugins/catalog/plugin-catalog.service";

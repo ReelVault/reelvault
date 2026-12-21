@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
+
 import { serverConfig } from "@/config/server/server.config";
+
 import { checkProperty, custom } from "../../../tests/helpers/property.helper";
 import { InMemoryRateLimiter } from "./in-memory.limiter";
 

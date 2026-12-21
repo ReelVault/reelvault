@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { isTextExtractable, resolveSubtitleType, toPublicSubtitle } from "./subtitle.mapper";
 
 const embeddedRow = {

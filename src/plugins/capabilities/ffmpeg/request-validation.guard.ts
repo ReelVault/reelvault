@@ -6,6 +6,7 @@ import {
 	validateFrameExtractionRequest,
 	validateSpriteExtractionRequest,
 } from "@reelvault/sdk/plugin";
+
 import { DomainError } from "@/utils/errors/domain.errors";
 
 export function assertFrameExtractionRequest(request: FrameExtractionRequest): void {

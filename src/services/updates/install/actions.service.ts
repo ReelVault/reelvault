@@ -3,8 +3,9 @@ import { updateHistoryService } from "@/services/updates/update-history.service"
 import { readPreviousMetadata } from "@/services/updates/update-swap.utils";
 import { detach, detachCatching } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
-import { runInstall } from "./install.runner";
+
 import { runInstallAll } from "./install-all.runner";
+import { runInstall } from "./install.runner";
 import {
 	assertDiskSpace,
 	assertInstallAllReleases,

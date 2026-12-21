@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { checkProperty, custom } from "../../../tests/helpers/property.helper";
 import { recognitionService } from "./recognition.service";
 

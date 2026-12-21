@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+
 import { bodyRoutes, MALFORMED_BODIES, prepareMalformedInputSuite, sweep } from "./malformed-input.helper";
 
 prepareMalformedInputSuite();

@@ -1,12 +1,12 @@
-import type { FFProbeResult, FFProbeStream, FfprobeAudioStream, SubtitleStream, VideoStream } from "@/integrations/ffprobe/ffprobe.types";
+import type { FfprobeAudioStream, FFProbeResult, FFProbeStream, SubtitleStream, VideoStream } from "@/integrations/ffprobe/ffprobe.types";
 import { selectDefaultOrFirstStream } from "@/modules/streaming/utils/stream-selection.utils";
 import type { MediaFileSubtitleWrite, MediaFileVideoStreamWrite, TechnicalMediaFileData } from "@/repositories/media/media-files.utils";
 import { escapeRegex } from "@/utils/http/http.utils";
 import {
 	EDITION_TAGS,
 	normalizeForMatching,
-	RESOLUTION_BUCKETS,
 	type ReleaseTagDefinition,
+	RESOLUTION_BUCKETS,
 	SOURCE_TAGS,
 } from "@/utils/release/release-tags.constants";
 

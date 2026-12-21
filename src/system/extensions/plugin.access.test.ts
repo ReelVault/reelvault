@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
+
 import {
 	currentPluginRequestContext,
 	type PluginRequestContext,
 	runWithPluginRequestContext,
 } from "@/plugins/lifecycle/host/plugin-request-context.store";
+
 import { pluginAccessBus } from "./plugin.access";
 
 const PLUGIN_IDS = ["org.example.access", "org.example.broken", "org.example.slow"];

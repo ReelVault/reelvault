@@ -1,4 +1,5 @@
 import { extname } from "node:path";
+
 import { FFMPEG_FILE_INPUT_ARGS } from "@/integrations/ffmpeg/args/ffmpeg.args";
 import { probeBudgetForFormat } from "@/integrations/ffprobe/ffprobe.probe-budgets";
 

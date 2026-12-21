@@ -1,6 +1,8 @@
 import { basename } from "node:path";
+
 import type { MediaIdentity } from "@reelvault/sdk/common";
 import type { ExternalIdentifiers } from "@reelvault/sdk/plugin";
+
 import { readSidecarMetadataHint, type SidecarMetadataHint } from "@/modules/metadata-sidecars/files/local-sidecar.reader";
 import { recognizeWithPluginHooks } from "@/modules/recognition/recognition.service";
 import type { RecognitionResult } from "@/modules/recognition/recognition.types";
@@ -28,6 +30,7 @@ import { normalizePath } from "@/utils/filesystem/path.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import type { TaskSchedulingOptions } from "@/utils/safe-execute/task-context.types";
 import { isNotNullish } from "@/utils/types/type.utils";
+
 import { ensureLocalVideoMetadata } from "./local-video-metadata.service";
 
 interface ProbeAndMapResult {

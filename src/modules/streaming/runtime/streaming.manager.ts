@@ -1,5 +1,7 @@
 import { join } from "node:path";
+
 import type { PlaybackDecision, SessionLifecycleState, TranscodeConfig } from "@reelvault/sdk/common";
+
 import { bootConfig } from "@/config/server/boot.config";
 import { serverConfig } from "@/config/server/server.config";
 import { getEffectiveHwaccel, getToneMappingMethod } from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";
@@ -19,16 +21,17 @@ import type {
 	TerminatedSessionEntry,
 } from "@/modules/streaming/streaming.types";
 import { resolveSeekTimelineStart } from "@/modules/streaming/utils/seek-timeline.utils";
-import { PLAYLIST_FILE_NAME, parseSegmentName } from "@/modules/streaming/utils/segment-name.utils";
+import { parseSegmentName, PLAYLIST_FILE_NAME } from "@/modules/streaming/utils/segment-name.utils";
 import { cleanupIntervalMs, playlistTimeoutMs } from "@/modules/streaming/utils/stream-timings.utils";
 import { findAuthSessionValidity } from "@/services/auth/sessions/session-validity.service";
 import { detachCatching } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { isFiniteNumber } from "@/utils/types/type.utils";
+
+import { SessionReservationTracker } from "./session-state/session-reservation.tracker";
 import { type AuthSessionSweepResult, SessionReaper } from "./session-state/session.reaper";
 import { type SessionContext, SessionStore } from "./session-state/session.store";
-import { SessionReservationTracker } from "./session-state/session-reservation.tracker";
 import { buildSessionDiagnostics, type StreamEnvironment, toProfileSessionView } from "./session-views.mapper";
 import { transcodeProgressMonitor } from "./transcode-progress.monitor";
 

@@ -157,7 +157,7 @@ So an incremental scan of three discovered files with two changed ones reports
   server cannot start (it never opens the live database, keeps the previous file beside it and
   refuses while the server holds the data directory).
 - A query-plan check belongs with any new exposed filter or sort: `bun run benchmark query-plan
-  --strict` fails on a full scan or temp B-tree. See `.claude/rules/benchmarks.md`.
+--strict` fails on a full scan or temp B-tree. See `.claude/rules/benchmarks.md`.
 
 ### Data migrations
 

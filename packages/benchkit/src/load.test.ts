@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+
 import { sleep } from "bun";
+
 import { identityIndexFor, runLoadWindow, subnetIp, weightedMix } from "./load.utils";
 
 describe("runLoadWindow", () => {

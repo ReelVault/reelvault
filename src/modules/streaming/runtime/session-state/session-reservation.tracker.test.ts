@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
+
 import { spawn } from "bun";
+
 import { createMockPlaybackDecision } from "../../../../../tests/helpers/streaming.helper";
-import { SessionStore } from "./session.store";
 import { SessionReservationTracker } from "./session-reservation.tracker";
+import { SessionStore } from "./session.store";
 
 function registration(store: SessionStore, id: string) {
 	store.register({

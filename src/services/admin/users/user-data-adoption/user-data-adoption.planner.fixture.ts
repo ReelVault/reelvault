@@ -1,5 +1,6 @@
 // awaits: sequential-file — the fixture inserts build on rows created by the statements before them
 import { join } from "node:path";
+
 import { DatabaseFactory, MIGRATIONS_TABLE_NAME } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";

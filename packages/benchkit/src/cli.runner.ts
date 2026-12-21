@@ -1,5 +1,6 @@
 import { mkdirSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
+
 import { type BenchmarkArgs, suiteArgs } from "./args.parser";
 import { runDiscovery } from "./bench.runner";
 

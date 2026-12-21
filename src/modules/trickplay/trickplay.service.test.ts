@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bu
 import { mkdtemp, readdir, rm, truncate } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { eq } from "drizzle-orm";
+
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { systemSettingsStore } from "@/config/system-settings.store";
@@ -18,11 +20,11 @@ import { resolveTrickplayStorageMode } from "@/services/trickplay/trickplay-stor
 import { storageHealthService } from "@/system/storage-health.service";
 import { GIB } from "@/utils/bytes/bytes.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
+
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { insertLibraryPaths } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
-import { TrickplayService, trickplayService } from "./trickplay.service";
 import { StorageBudgetTracker } from "./trickplay-budget.tracker";
 import {
 	computeTrickplayPathKey,
@@ -31,6 +33,7 @@ import {
 	TRICKPLAY_SIDECAR_DIR,
 	trickplayManifestFileName,
 } from "./trickplay-storage.utils";
+import { TrickplayService, trickplayService } from "./trickplay.service";
 
 // Media files, artifacts, budget settings and the stats cache run against the migrated test database,
 // and the artifacts are real files under the test root. Stubbed: ffmpeg, a process boundary. The stub

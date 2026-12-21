@@ -11,6 +11,7 @@ import { findIngestLibrary } from "@/services/libraries/ingest-library.cache";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { enqueueMediaFileAnalysis } from "@/workers/definitions/media/media-file-analysis.worker";
 import { enqueueTrickplayGenerationForLibrary } from "@/workers/definitions/media/trickplay-generate.worker";
+
 import type { MediaFileIngestTaskDependencies } from "./media-file-ingest.types";
 
 let mediaFileProcessor: ReturnType<typeof createMediaFileProcessor> | undefined;

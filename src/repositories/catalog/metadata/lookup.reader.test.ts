@@ -1,4 +1,5 @@
 import { beforeEach, expect, test } from "bun:test";
+
 import { insertMetadata } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { findByTitleAndType } from "./lookup.reader";

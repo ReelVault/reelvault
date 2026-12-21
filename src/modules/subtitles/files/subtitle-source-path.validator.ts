@@ -1,4 +1,5 @@
 import { dirname, extname, isAbsolute, resolve } from "node:path";
+
 import { serverConfig } from "@/config/server/server.config";
 import { FS_STAT_TIMEOUT_MS } from "@/config/server/server.constants";
 import { SIDECAR_SUBTITLE_EXTENSIONS } from "@/modules/scanner/processing/sidecar-subtitles.utils";
@@ -9,6 +10,7 @@ import { withTimeout } from "@/utils/async/promise.utils";
 import { assertFound, DomainError } from "@/utils/errors/domain.errors";
 import { getFileStats } from "@/utils/filesystem/file.utils";
 import { isSubpath, normalizePath, resolveConfinedRealPath } from "@/utils/filesystem/path.utils";
+
 import { detectSubtitleText } from "./subtitle-upload.utils";
 
 const SNIFF_BYTES = 8 * 1024;

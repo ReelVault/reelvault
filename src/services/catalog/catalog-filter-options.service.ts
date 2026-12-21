@@ -1,7 +1,9 @@
 import type { CatalogFilterOptionGroup, CatalogFilterOptions } from "@reelvault/sdk/common";
+
 import { readCatalogFilterValues, readProfileCatalogRatings } from "@/repositories/catalog/catalog-filter-options.reader";
 import { allowsAllContent, resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { DomainError } from "@/utils/errors/domain.errors";
+
 import { catalogFilterOptionsCache } from "./catalog-filter-options.cache";
 
 const CATALOG_FILTER_OPTION_GROUPS = {

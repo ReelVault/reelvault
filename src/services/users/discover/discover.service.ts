@@ -1,4 +1,5 @@
 import type { DiscoverMetadata, DiscoverQuery, DiscoverSection, MetadataImageTypesQuery } from "@reelvault/sdk/common";
+
 import { serverConfig } from "@/config/server/server.config";
 import { DAY } from "@/config/server/server.constants";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
@@ -9,6 +10,7 @@ import { assertProfileId } from "@/utils/errors/domain.errors";
 import { queryTracingEnabled, runWithQueryScope } from "@/utils/http/query-scope.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { clamp } from "@/utils/math/math.utils";
+
 import { discoverSnapshotStore } from "./discover-snapshot.store";
 import type { DiscoverView } from "./discover-snapshot.types";
 import { buildDiscoverFallback, loadDiscoverGlobalData } from "./discover-view.builder";

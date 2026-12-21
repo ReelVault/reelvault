@@ -1,5 +1,6 @@
 import type { FfmpegHwaccelOption } from "@/config/definitions/streaming.definitions";
 import { serverConfig } from "@/config/server/server.config";
+
 import { getDetectedDriDevice } from "./probe.utils";
 
 type HwaccelType = Exclude<FfmpegHwaccelOption, "auto">;

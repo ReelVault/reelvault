@@ -3,12 +3,13 @@ import {
 	inverseDocumentFrequency,
 	normalizeRecommendationVector,
 	type RecommendationFeatureInterner,
+	recommendationFeatureKey,
 	type RecommendationFeatureKind,
 	type RecommendationFeatureRow,
-	type RecommendationFeatureStats,
-	recommendationFeatureKey,
 	recommendationFeatureSpecificity,
+	type RecommendationFeatureStats,
 } from "@/utils/recommendation/recommendation-feature.utils";
+
 import {
 	RECOMMENDATION_FEATURE_TYPE_WEIGHTS,
 	RECOMMENDATION_MAX_FEATURES_PER_TITLE,

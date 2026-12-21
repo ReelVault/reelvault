@@ -8,6 +8,7 @@ import type {
 	SidecarFlavor,
 } from "@reelvault/sdk/common";
 import { and, eq, ne, sql } from "drizzle-orm";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -19,8 +20,9 @@ import { findPageWithQueryMap } from "@/integrations/drizzle-orm/query/table-acc
 import type { ProjectedSelectParams } from "@/integrations/drizzle-orm/query/table-access/table-access.types";
 import { defineFindByIdForRead } from "@/repositories/shared/find-by-id-for-read.utils";
 import type { LocalLibraryFilters, LocalLibraryType, LocalLibraryWithRelations } from "@/utils/media/library.types";
-import type { LibraryPathRow, LibraryRelationsLoadOptions, LibraryStatsCaches } from "./libraries.types";
+
 import { libraries } from "./libraries-tables.utils";
+import type { LibraryPathRow, LibraryRelationsLoadOptions, LibraryStatsCaches } from "./libraries.types";
 import { LIBRARY_CONFIGURATION_KEYS, loadRelations, toLibraryWithRelations } from "./relations.utils";
 
 const libraryQueryMap: QueryMap<LocalLibraryFilters, LibrarySorting> = {

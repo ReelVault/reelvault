@@ -1,4 +1,5 @@
 import type { AdminFfmpegCapabilities, FfmpegDecodeTest } from "@reelvault/sdk/common";
+
 import { serverConfig } from "@/config/server/server.config";
 import {
 	getEffectiveHwaccel,

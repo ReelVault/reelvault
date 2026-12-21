@@ -1,8 +1,10 @@
 import { count, eq, sql } from "drizzle-orm";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { jobs, operations, updateOperation } from "@/repositories/workers/worker-operation.utils";
 import { clamp } from "@/utils/math/math.utils";
+
 import { buildCompletedAtCase, buildFinishedCondition, buildProgressPercentCase, buildStatusCase } from "./sql.builder";
 
 /** Adds `amount` items to an operation's total, reopening it when it had already finished. */

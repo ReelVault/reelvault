@@ -1,4 +1,5 @@
 import type { MetadataWithRelation } from "@reelvault/sdk/common";
+
 import type { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 
 export type { LocalMetadataCard, LocalMetadataWithRelation } from "@/repositories/catalog/metadata.types";

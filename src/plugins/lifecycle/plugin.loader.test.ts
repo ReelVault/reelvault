@@ -2,12 +2,15 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import type { PluginManifest } from "@reelvault/sdk/plugin";
 import { write } from "bun";
+
 import { consentFromManifest, consentFromManifestForPlugin, pluginGrantsService } from "@/services/plugins/plugin-grants.service";
 import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { workerService } from "@/workers/worker.service";
+
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { calculateDirectoryIntegrityWithSymlinkCheck } from "./installer/directory-hash.utils";
 import type { PluginConfig } from "./plugin.config";

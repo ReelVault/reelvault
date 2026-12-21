@@ -1,5 +1,7 @@
 import { ne, sql } from "drizzle-orm";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+
 import { createDerivedColumnWriter } from "./derived-column.writer";
 
 /** Correlated subquery that derives the flag from the poster rows of the join table. */

@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
+
 import { Elysia } from "elysia";
+
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { safeParseJson } from "@/utils/text/json.utils";
 import { metadataOrphanPurgeWorker } from "@/workers/definitions/metadata/metadata-orphan-purge.worker";
 import { workerService } from "@/workers/worker.service";
+
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import { insertMetadata, insertUsers, selectMetadata } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";

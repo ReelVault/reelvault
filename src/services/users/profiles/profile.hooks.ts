@@ -1,7 +1,9 @@
 import { CreateProfileSchema } from "@reelvault/sdk/common";
 import type { ProfileCreationCandidate } from "@reelvault/sdk/plugin";
 import { Value } from "@sinclair/typebox/value";
+
 import { assertHookChangesAllowed, hookCandidateInvalid, PLUGIN_HOOK_NAMES, pluginHookBus } from "@/system/extensions/plugin.hooks";
+
 import { MAX_PROFILE_NAME_LENGTH } from "./profile-writes.service";
 
 /**

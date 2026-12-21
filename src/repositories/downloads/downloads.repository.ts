@@ -1,11 +1,13 @@
 import type { Database } from "bun:sqlite";
+
 import type { AdminDownloadJobsQuery } from "@reelvault/sdk/common";
 import { and, asc, count, desc, eq, getTableColumns, gte, inArray, isNotNull, isNull, lt, lte, ne, sql } from "drizzle-orm";
+
 import type { DownloadQuality, DownloadStatus } from "@/integrations/drizzle-orm/constants/downloads.constants";
+import type { PreMigrationRepair } from "@/integrations/drizzle-orm/database-migrations.runner";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
-import type { PreMigrationRepair } from "@/integrations/drizzle-orm/database-migrations.runner";
 import { anyOf, filterEquals, filterInArray, filterLike, parseIdList } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import { buildWhereConditions, type QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { applySorting } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
@@ -14,6 +16,7 @@ import { isUniqueConflict } from "@/integrations/drizzle-orm/query/upsert-by-ide
 import { findPathsByIds } from "@/repositories/media/media-files/queries.reader";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { parseDateBound } from "@/utils/time/time.utils";
+
 import { findExistingQualityPairsByProfileAndMedia } from "./downloads-adoption.reader";
 import { type DownloadProfilePageQuery, type DownloadProfilePageRow, findDownloadsProfilePage } from "./downloads-profile-page.reader";
 

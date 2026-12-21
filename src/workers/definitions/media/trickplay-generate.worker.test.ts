@@ -1,13 +1,16 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
+
 import type { WorkerDefinition } from "@reelvault/sdk";
 import type { Logger } from "@reelvault/sdk/common";
+
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { trickplayService } from "@/modules/trickplay/trickplay.service";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
-import { getWorkerRuntime, setWorkerRuntime } from "@/workers/core/worker.runtime";
 import { WorkerQueueService } from "@/workers/core/worker-queue.service";
+import { getWorkerRuntime, setWorkerRuntime } from "@/workers/core/worker.runtime";
 import { getWorkerClaimPacing } from "@/workers/worker.types";
+
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { createMockWorkerRuntime } from "../../../../tests/helpers/worker-runtime.helper";

@@ -1,5 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
 import { Writable } from "node:stream";
+
 import { checkPropertyAsync, custom } from "../../../tests/helpers/property.helper";
 import { CoalescingStream } from "./coalescing.stream";
 

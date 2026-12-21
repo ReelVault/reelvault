@@ -1,9 +1,11 @@
 import { describe, expect, it } from "bun:test";
+
 import {
 	currentPluginRequestContext,
 	type PluginRequestContext,
 	runWithPluginRequestContext,
 } from "@/plugins/lifecycle/host/plugin-request-context.store";
+
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { PluginEventBus } from "./plugin.events";
 

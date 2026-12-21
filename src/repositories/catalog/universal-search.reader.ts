@@ -1,6 +1,7 @@
 import type { SearchResult, SearchResultType, UniversalSearchResponse } from "@reelvault/sdk/common";
 import { inArray, type SQL, sql } from "drizzle-orm";
 import { type SQLiteColumn, type SQLiteTable, sqliteTable, text } from "drizzle-orm/sqlite-core";
+
 import { MINUTE } from "@/config/server/server.constants";
 import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
@@ -11,6 +12,7 @@ import { MIB } from "@/utils/bytes/bytes.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { ftsMatchQuery } from "@/utils/media/media-match/fts-query.utils";
 import { normalizeSearchText, titlePrefixPatterns } from "@/utils/media/media-match/search-relevance.utils";
+
 import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "./metadata-filters.utils";
 
 /**

@@ -2,7 +2,9 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { Elysia } from "elysia";
+
 import { responseCacheMiddleware } from "@/api/middleware/cache/response-cache.middleware";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
@@ -11,6 +13,7 @@ import { clearCountCache } from "@/integrations/drizzle-orm/query/table-access/r
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
+
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import type { MethodStub } from "../../../../../tests/helpers/method-stub.helper";
 import { insertDefaultList } from "../../../../../tests/helpers/rows.fixture";

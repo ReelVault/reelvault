@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
+
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { exportPluginConfig, importPluginConfig } from "./plugin-config.service";
 

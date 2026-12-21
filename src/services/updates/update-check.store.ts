@@ -1,6 +1,8 @@
 // blocks: ok-file — reads the small update-check state file
 import { readFileSync } from "node:fs";
+
 import type { AdminUpdateRelease } from "@reelvault/sdk/common";
+
 import { writeFileAtomic } from "@/utils/filesystem/file.utils";
 import { safeParseJson } from "@/utils/text/json.utils";
 import { isRecord } from "@/utils/types/type.utils";

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { computeCoreProgress, computePlaybackOverview, computePlaybackProgress, computeSmartPlay } from "./playback-progress.aggregator";
 
 const animeSeries = {

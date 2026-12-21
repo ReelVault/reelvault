@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
+
 import { sleep } from "bun";
+
 import { type MetadataRefreshScope, RefreshCoordinator } from "./metadata-refresh.coordinator";
 
 function gatedExecute(runs: string[]) {

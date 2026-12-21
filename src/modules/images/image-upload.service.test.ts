@@ -2,10 +2,13 @@ import { describe, expect, it } from "bun:test";
 import { readdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import sharp from "sharp";
+
 import { serverConfig } from "@/config/server/server.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { removeTree } from "@/utils/filesystem/directory.utils";
+
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
 import { imageUploadService } from "./image-upload.service";
 

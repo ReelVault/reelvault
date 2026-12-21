@@ -1,8 +1,9 @@
 import type { ApiKeyScope } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
-import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
+
 import { extractAuthCookiesForRequest } from "@/api/middleware/auth/auth-cookies.utils";
 import { assertWebSocketRequestOrigin } from "@/api/middleware/auth/auth-origin.guard";
+import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { rateLimitMiddleware } from "@/api/middleware/http/rate-limit.middleware";
 import { commonModel } from "@/api/schemas/common/common.schema";
 import { wsProtocol } from "@/modules/realtime/ws-protocol.service";

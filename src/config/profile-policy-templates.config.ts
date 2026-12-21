@@ -1,4 +1,5 @@
 import type { ProfilePolicyTemplate } from "@reelvault/sdk/common";
+
 import { CORE_POLICY_RULE_KEYS } from "./profile-policy-rules.config";
 
 /**

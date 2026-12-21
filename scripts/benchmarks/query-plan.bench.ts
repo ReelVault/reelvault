@@ -22,14 +22,15 @@
 
 import type { MediaFileFilters } from "@reelvault/sdk/common";
 import { printTable, suiteArgs, task } from "benchkit";
+
 import type { DatabaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { buildOrderBy, buildWhereConditions, resolveSortOrder } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { applySorting, withTiebreaker } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
 import { mediaFileQueryMap } from "@/repositories/media/media-files.utils";
 import { isRecord } from "@/utils/types/type.utils";
-import { benchDb } from "./lib/db.fixture";
 
+import { benchDb } from "./lib/db.fixture";
 import { deepestAcceptedOffset } from "./lib/pagination.fixture";
 import { seedCatalog } from "./lib/seed.utils";
 

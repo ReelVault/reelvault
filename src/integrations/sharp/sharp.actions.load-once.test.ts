@@ -1,4 +1,5 @@
 import { describe, expect, it, mock } from "bun:test";
+
 import { getImageMetadata, optimizeImage } from "@/integrations/sharp/sharp.actions";
 import type { SharpImageOptions } from "@/integrations/sharp/sharp.types";
 

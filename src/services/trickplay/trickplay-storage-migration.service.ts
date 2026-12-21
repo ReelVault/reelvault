@@ -1,6 +1,8 @@
 import { copyFile, readdir, rename, rm, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
+
 import { file } from "bun";
+
 import { serverConfig } from "@/config/server/server.config";
 import { CORE_ARTIFACTS_OWNER } from "@/integrations/drizzle-orm/constants/media-artifacts.constants";
 import { collectKeysetPages } from "@/integrations/drizzle-orm/query/keyset/keyset-pages.utils";
@@ -12,9 +14,9 @@ import {
 	isSidecarStorageKey,
 	resolveArtifactPath,
 	resolveTrickplayDirectory,
+	toTrickplayManifestContentType,
 	type TrickplayManifest,
 	type TrickplayManifestArtifact,
-	toTrickplayManifestContentType,
 } from "@/modules/trickplay/trickplay-storage.utils";
 import { mediaArtifactsRepository } from "@/repositories/artifacts/media-artifacts.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";

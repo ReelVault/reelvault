@@ -6,8 +6,9 @@ import type {
 	MediaFileSorting,
 	MediaFileWithRelation,
 } from "@reelvault/sdk/common";
-import { eq, getTableColumns, inArray, type SQL, type SQLChunk, sql } from "drizzle-orm";
+import { eq, getTableColumns, inArray, type SQL, sql, type SQLChunk } from "drizzle-orm";
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
+
 import type { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { idListSubquery } from "@/integrations/drizzle-orm/query/id-list.utils";

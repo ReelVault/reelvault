@@ -1,4 +1,5 @@
 import { PLUGIN_PROVIDER_KIND_RECORDS, type PluginContributions, type PluginManifest } from "@reelvault/sdk/plugin";
+
 import { DomainError } from "@/utils/errors/domain.errors";
 
 /** What one plugin actually registered during setup; the manifest declares what it may register. */

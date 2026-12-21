@@ -1,6 +1,8 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
+
 import type { AdminCacheStats } from "@reelvault/sdk/common";
+
 import { MINUTE } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { getOptimizedImageCacheDir } from "@/modules/images/image-cache-key.utils";
@@ -8,12 +10,13 @@ import { imageMaintenanceService } from "@/modules/images/image-maintenance.serv
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { detachCatching, mapConcurrent } from "@/utils/async/promise.utils";
-import { MemoryCache } from "@/utils/cache/memory.cache";
 import { cacheRegistrySnapshot } from "@/utils/cache/memory-cache/cache-registry.registry";
+import { MemoryCache } from "@/utils/cache/memory.cache";
 import { directoryExists } from "@/utils/filesystem/directory.utils";
 import { getFileStats } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+
 import { type AdminStatsWithExtras, computeStats, measureDiskCaches } from "./dashboard/stats.service";
 
 // Full-table COUNT/SUM triple (media_files/metadata/markers) — cheap data that

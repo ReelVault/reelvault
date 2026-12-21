@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+
 import { type SQL, sql } from "drizzle-orm";
 import { SQLiteDialect } from "drizzle-orm/sqlite-core";
+
 import { applySorting } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
 
 const dialect = new SQLiteDialect();

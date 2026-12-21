@@ -1,4 +1,5 @@
 import { type ExpoPushMessage, type ExpoPushTicket, expoPushTransport } from "@/integrations/expo-push/expo-push.adapter";
+
 import { type MethodStub, stubMethod } from "./method-stub.helper";
 
 /**

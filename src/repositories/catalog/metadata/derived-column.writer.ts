@@ -1,5 +1,6 @@
 import { and, inArray, type SQL, sql } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTables, DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { forEachChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
@@ -52,7 +53,11 @@ export function createDerivedColumnWriter<TTable extends DatabaseTables>({
 
 		backfill: async (tx?: DatabaseTransaction): Promise<void> => {
 			const client = databaseFactory.getClient({ tx });
-			const [row] = await client.select({ one: sql`1` }).from(table).where(driftExpression).limit(1);
+			const [row] = await client
+				.select({ one: sql`1` })
+				.from(table)
+				.where(driftExpression)
+				.limit(1);
 			if (!row) return;
 
 			await client.update(table).set(set).where(driftExpression);

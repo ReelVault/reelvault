@@ -1,4 +1,5 @@
-import type { WorkerFailureDetails as SDKWorkerFailureDetails, WorkerBackoffType } from "@reelvault/sdk/common";
+import type { WorkerBackoffType, WorkerFailureDetails as SDKWorkerFailureDetails } from "@reelvault/sdk/common";
+
 import type { schema } from "@/integrations/drizzle-orm/database.schema";
 
 export type WorkerItem = typeof schema.workerJobs.$inferSelect;

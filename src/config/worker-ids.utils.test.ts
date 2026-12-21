@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { canonicalWorkerId, LIBRARY_SCAN_WORKER_ID } from "./worker-ids.utils";
 
 describe("worker id categories", () => {

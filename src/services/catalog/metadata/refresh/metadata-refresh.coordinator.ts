@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+
 import { detach } from "@/utils/async/promise.utils";
 
 /** One title refresh scope: `all` is the full refresh and absorbs `images`. */

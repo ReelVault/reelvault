@@ -1,4 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
+
 import { serializeFullRowDates, serializeRowDates, toIsoTimestamp, toWireImage } from "./wire-serialization.utils";
 
 describe("toIsoTimestamp", () => {

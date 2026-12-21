@@ -1,5 +1,6 @@
 import type { PluginCapabilityName } from "@reelvault/sdk/plugin";
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+
 import { timestampColumns } from "@/integrations/drizzle-orm/query/database-helper.utils";
 
 /**

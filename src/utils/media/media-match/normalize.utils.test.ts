@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
+
 import { SystemResourcesService } from "@/config/system-resources.service";
+
 import { budgetsFromMemory } from "../../../../tests/helpers/budgets.helper";
 import { type Arbitrary, checkProperty, custom } from "../../../../tests/helpers/property.helper";
 import { extractYear, normalizeForFuzzy, normalizeTitle, normalizeTitleCacheMaxSize, releaseYear } from "./normalize.utils";

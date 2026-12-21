@@ -1,9 +1,11 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { clearCountCache } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
+
 import { insertSeriesEpisode } from "../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import {

@@ -1,10 +1,12 @@
 import type { Database } from "bun:sqlite";
 import { AsyncLocalStorage } from "node:async_hooks";
+
 import { drizzle } from "drizzle-orm/bun-sqlite";
-import type { DatabaseTransaction, DatabaseTransactionOptions, DatabaseType } from "./database.types";
+
 import type { SqliteConnection } from "./database-connection.connection";
-import { createQueuedWriteClient, createWriteLock, wrapClientByScope } from "./query/write-queue.utils";
+import type { DatabaseTransaction, DatabaseTransactionOptions, DatabaseType } from "./database.types";
 import { type DatabaseQueryLogger, instrumentSqliteClient } from "./query-logger.logger";
+import { createQueuedWriteClient, createWriteLock, wrapClientByScope } from "./query/write-queue.utils";
 import { relations } from "./relations.schema";
 
 export interface WriteCoordinatorDependencies {

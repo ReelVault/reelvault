@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+
 import type {
 	PluginAuthBeginResult,
 	PluginAuthClaims,
@@ -6,12 +7,14 @@ import type {
 	PluginAuthMethod,
 	PluginAuthProvider,
 } from "@reelvault/sdk/plugin";
+
 import {
 	currentPluginRequestContext,
 	type PluginRequestContext,
 	runWithPluginRequestContext,
 } from "@/plugins/lifecycle/host/plugin-request-context.store";
 import { DomainError } from "@/utils/errors/domain.errors";
+
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { pluginAuthProviderBus } from "./plugin.auth-providers";
 

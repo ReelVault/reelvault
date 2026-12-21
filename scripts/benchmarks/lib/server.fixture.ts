@@ -1,4 +1,5 @@
 import { type BenchmarkArgs, type Fixture, fixture } from "benchkit";
+
 import { type ManagedServer, startBenchmarkServer } from "./server.launcher";
 
 export interface CreateServerFixtureOptions {

@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+
 import { seedTitle } from "../../../tests/helpers/media.fixture";
 import {
 	insertEpisodes,

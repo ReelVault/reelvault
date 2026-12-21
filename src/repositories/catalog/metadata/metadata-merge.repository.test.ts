@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
+
 import { eq } from "drizzle-orm";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+
 import { insertProfiles, insertProviders, insertUsers } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { metadataMergeRepository } from "./metadata-merge.repository";

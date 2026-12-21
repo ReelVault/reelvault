@@ -1,4 +1,5 @@
 import type { MetadataType } from "@reelvault/sdk/common";
+
 import {
 	findRecommendationCandidates,
 	findRecommendationFallbackCandidates,
@@ -9,17 +10,6 @@ import {
 	type RecommendationSeedRow,
 } from "@/repositories/users/discover/discover-recommendations.reader";
 import { findRecommendationCensus } from "@/repositories/users/discover/recommendation-census.reader";
-import {
-	RECOMMENDATION_CANDIDATE_FEATURE_DF_MAX_SHARE,
-	RECOMMENDATION_CANDIDATE_LIMIT,
-	RECOMMENDATION_COLD_START_TYPE_SHARE,
-	RECOMMENDATION_MIN_ITEMS,
-	RECOMMENDATION_MIN_SIMILARITY_SCALE,
-	RECOMMENDATION_MINORITY_TYPE_SHARE,
-	RECOMMENDATION_SLATE_SEED_BUCKETS,
-	RECOMMENDATION_TOP_FEATURES,
-	RECOMMENDATION_TOP_FEATURES_PER_KIND,
-} from "@/services/users/recommendations/recommendation.constants";
 import {
 	hasGenreFeature,
 	type RecommendationCandidate,
@@ -38,6 +28,17 @@ import type {
 	RecommendationItemVector,
 	WeightedRecommendationFeature,
 } from "@/services/users/recommendations/recommendation-vector.builder";
+import {
+	RECOMMENDATION_CANDIDATE_FEATURE_DF_MAX_SHARE,
+	RECOMMENDATION_CANDIDATE_LIMIT,
+	RECOMMENDATION_COLD_START_TYPE_SHARE,
+	RECOMMENDATION_MIN_ITEMS,
+	RECOMMENDATION_MIN_SIMILARITY_SCALE,
+	RECOMMENDATION_MINORITY_TYPE_SHARE,
+	RECOMMENDATION_SLATE_SEED_BUCKETS,
+	RECOMMENDATION_TOP_FEATURES,
+	RECOMMENDATION_TOP_FEATURES_PER_KIND,
+} from "@/services/users/recommendations/recommendation.constants";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { createLoopYielder } from "@/utils/async/event-loop.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
@@ -47,13 +48,14 @@ import type {
 	RecommendationFeatureRef,
 	RecommendationFeatureStats,
 } from "@/utils/recommendation/recommendation-feature.utils";
-import type { RecommendationStages } from "./discover-recommendations.types";
+
 import {
 	createVectorLoader,
 	creditRolesOf,
 	recommendationItemVectorCache,
 	type VectorLoadYieldOptions,
 } from "./discover-recommendations-vectors.loader";
+import type { RecommendationStages } from "./discover-recommendations.types";
 
 const logger = createLogger("DiscoverRecommendations");
 

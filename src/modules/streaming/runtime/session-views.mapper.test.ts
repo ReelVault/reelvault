@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+
 import { SOFTWARE_HWACCEL } from "@/integrations/ffmpeg/capabilities/hwaccel.utils";
+
 import { createMockPlaybackDecision } from "../../../../tests/helpers/streaming.helper";
 import { SessionStore } from "./session-state/session.store";
 import { buildSessionDiagnostics } from "./session-views.mapper";

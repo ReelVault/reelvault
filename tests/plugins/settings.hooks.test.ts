@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it } from "bun:test";
+
 import { rejectPluginHook } from "@reelvault/sdk/plugin";
+
 import { systemSettingsStore } from "@/config/system-settings.store";
+
 import { useTestDatabase } from "../helpers/test-database.helper";
 import { waitFor } from "../helpers/wait.helper";
 

@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+
 import { Elysia } from "elysia";
+
 import { openapiMiddleware } from "@/api/middleware/http/openapi.middleware";
 import { apiRouter } from "@/api/routes/api.routes";
 import { serverConfig } from "@/config/server/server.config";

@@ -13,6 +13,7 @@ import {
 	UpdateLibrarySchema,
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
+
 import { authMiddleware, isAdminFragmentCaller } from "@/api/middleware/auth/auth.middleware";
 import { cacheControlFor, cached } from "@/api/middleware/cache/response-cache.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
@@ -38,13 +39,14 @@ import { LIBRARY_ICON_MAX_BYTES } from "@/services/libraries/library-icon.utils"
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 import { resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { isRecord } from "@/utils/types/type.utils";
+
 import {
 	type FragmentOutcome,
 	LIBRARY_STAT_KEYS,
 	LibraryByIdResponseWithCountersSchema,
+	libraryFragmentMaps,
 	type LibraryHealthEntry,
 	LibraryListItemWithCountersSchema,
-	libraryFragmentMaps,
 	libraryListRow,
 	pruneLibraryDetailConfiguration,
 	pruneLibraryDetailPaths,

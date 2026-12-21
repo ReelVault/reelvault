@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { KeyedMutex } from "./concurrency.utils";
 
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (error: unknown) => void } {

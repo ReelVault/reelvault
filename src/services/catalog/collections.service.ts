@@ -9,6 +9,7 @@ import type {
 	SelectFields,
 	UpdateCollection,
 } from "@reelvault/sdk/common";
+
 import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { collectionRepository } from "@/repositories/catalog/collections/collections.repository";
 import { loadMetadataPreviews } from "@/repositories/catalog/collections/previews.reader";
@@ -20,6 +21,7 @@ import { collectionActions, type ResourceActionContext, withActions } from "@/se
 import { toMap } from "@/utils/array/array.utils";
 import { assertFound, DomainError } from "@/utils/errors/domain.errors";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+
 import { invalidateCatalogLists } from "./catalog.utils";
 import { DictionaryCrudService } from "./dictionary-crud.service";
 

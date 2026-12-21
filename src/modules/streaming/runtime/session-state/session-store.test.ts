@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
+
 import { spawn } from "bun";
+
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { createMockPlaybackDecision } from "../../../../../tests/helpers/streaming.helper";
 import { SessionStore } from "./session.store";

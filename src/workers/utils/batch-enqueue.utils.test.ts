@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+
 import { ENQUEUE_BATCH_SIZE } from "@/workers/worker.constants";
+
 import { enqueueInBatches } from "./batch-enqueue.utils";
 
 describe("enqueueInBatches", () => {

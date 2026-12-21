@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+
 import { runWithQueryScope } from "@/utils/http/query-scope.utils";
+
 import { DatabaseQueryLogger, drainQueryTrace } from "./query-logger.logger";
 
 let logger: DatabaseQueryLogger;

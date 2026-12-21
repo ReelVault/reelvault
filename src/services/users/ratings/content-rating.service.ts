@@ -1,10 +1,10 @@
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+import type { ContentRatingPolicyFilter } from "@/repositories/catalog/metadata-filters.utils";
 import {
 	findCardContentRatings,
 	findMediaFileIdentityWithRating,
 	type RatedCardKey,
 } from "@/repositories/catalog/metadata/content-rating.reader";
-import type { ContentRatingPolicyFilter } from "@/repositories/catalog/metadata-filters.utils";
 import { findIdentitiesWithLibraryByIds } from "@/repositories/media/media-files/identities.reader";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";

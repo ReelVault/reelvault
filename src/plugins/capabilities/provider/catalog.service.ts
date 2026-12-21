@@ -5,16 +5,18 @@ import type {
 	ProviderMediaType,
 	ProviderResultGenre,
 } from "@reelvault/sdk/plugin";
+
 import { serverConfig } from "@/config/server/server.config";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { withTimeout } from "@/utils/async/promise.utils";
 import { errorMessage } from "@/utils/errors/domain.errors";
 import { CATALOG_IMAGE_TYPES } from "@/utils/images/image-storage.utils";
+
 import { fetchFromEveryProvider } from "./fan-out.service";
 import { providerCaches } from "./inflight.cache";
 import { discoveryCacheKey } from "./match-ranking.utils";
-import type { CatalogProviderImage, ProviderPersonDetails, ProviderResultCache } from "./provider.types";
 import { getProviderKey, providerLog, resolveProviders } from "./provider-lookup.utils";
+import type { CatalogProviderImage, ProviderPersonDetails, ProviderResultCache } from "./provider.types";
 
 /**
  * Walks providers in priority order and returns the first result `isPositive`

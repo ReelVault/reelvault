@@ -3,8 +3,10 @@ import { utimesSync, writeFileSync } from "node:fs";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { fileExists } from "@/utils/filesystem/file.utils";
+
 import { acquireInstanceLock, releaseInstanceLock, restoreQuarantinedLock } from "./instance-lock.utils";
 
 const temporaryDirectories: string[] = [];

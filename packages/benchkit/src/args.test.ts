@@ -1,4 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
+
 import { parseBenchmarkArgs, suiteArgs } from "./args.parser";
 
 function withArgv(argv: string[], run: () => void): void {

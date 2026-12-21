@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
+
 import type { RecommendationSeedRow } from "@/repositories/users/discover/discover-recommendations.reader";
+
 import { buildRecommendationSeeds } from "./recommendation-seed.builder";
 
 const NOW = 1_767_225_600_000;

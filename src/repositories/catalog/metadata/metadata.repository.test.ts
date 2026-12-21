@@ -2,9 +2,11 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { DatabaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
+
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { insertMetadata, insertProfilePreferenceOverrides, insertProfiles, insertUsers } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";

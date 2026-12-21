@@ -1,4 +1,5 @@
 import { basename, dirname, join, relative, resolve } from "node:path";
+
 import {
 	EXPORTED_TITLE_BACKDROP_NAME,
 	EXPORTED_TITLE_POSTER_NAME,
@@ -11,8 +12,8 @@ import {
 	REELVAULT_SEASON_SUFFIX,
 	REELVAULT_SERIES_NFO,
 	REELVAULT_SNAPSHOT_SUFFIX,
-	SERIES_NFO,
 	seasonFileName,
+	SERIES_NFO,
 	UNPADDED_SEASON_NFO,
 } from "@/modules/metadata-sidecars/saver/sidecar-path.policy";
 import { readSeasonFolderNumber } from "@/modules/recognition/utils/recognition.utils";
@@ -24,6 +25,7 @@ import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { scanFilesWithStats } from "@/utils/filesystem/directory.utils";
 import { getExtension, getFileNameWithoutExt, isSubpath, normalizePath } from "@/utils/filesystem/path.utils";
+
 import type { OrphanSidecarRecord, OrphanSidecarType } from "./orphan-sidecars.types";
 
 /** Bounds for one report scan: a report is an admin view, never an unbounded disk walk. */

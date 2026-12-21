@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { useTempDir } from "../../../../tests/helpers/temp-dir.helper";
 import { invalidateLocalNfoDirectoryCache, locateLocalNfoChain } from "./local-nfo.locator";

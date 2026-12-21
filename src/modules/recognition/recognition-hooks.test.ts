@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
+
 import { pluginHookBus } from "@/system/extensions/plugin.hooks";
+
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { recognizeWithPluginHooks } from "./recognition.service";
 

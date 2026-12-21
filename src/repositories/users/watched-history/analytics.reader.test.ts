@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
+
 import { buildDistribution } from "./analytics.reader";
 
 const spies: Array<{ mockRestore(): void }> = [];

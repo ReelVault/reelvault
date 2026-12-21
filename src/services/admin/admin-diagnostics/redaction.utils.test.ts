@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+
 import { redactPath, redactText, redactValue } from "./redaction.utils";
 
 test("redacts bearer headers and secret assignments in a log line", () => {

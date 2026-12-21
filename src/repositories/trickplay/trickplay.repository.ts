@@ -1,4 +1,5 @@
 import { and, asc, count, eq, gt, inArray, isNotNull, notExists, type SQL, sql } from "drizzle-orm";
+
 import { CORE_ARTIFACTS_OWNER } from "@/integrations/drizzle-orm/constants/media-artifacts.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";

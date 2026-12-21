@@ -2,11 +2,14 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import type { LogMeta } from "@reelvault/sdk/common";
 import { eq, inArray } from "drizzle-orm";
+
 import { DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
+
 import { insertEpisodes, insertMetadata } from "../../../../tests/helpers/rows.fixture";
 import { metadataPersistenceRepository } from "./metadata-persistence.repository";
 import { logger } from "./metadata-tables.utils";

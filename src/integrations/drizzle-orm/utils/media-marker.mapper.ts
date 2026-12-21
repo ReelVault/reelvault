@@ -1,4 +1,5 @@
 import type { MediaMarker } from "@reelvault/sdk/common";
+
 import type { InferTable } from "@/integrations/drizzle-orm/database.types";
 
 type MediaMarkerRow = InferTable<"mediaMarkers">;

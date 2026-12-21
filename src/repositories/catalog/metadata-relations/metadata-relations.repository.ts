@@ -1,10 +1,12 @@
 import type { FieldsConfig } from "@reelvault/sdk/common";
+
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { calculateAverageScore } from "@/repositories/catalog/metadata/rating-aggregation.utils";
 import { toIsoTimestamp } from "@/repositories/shared/wire-serialization.utils";
+
 import { emptyRelationData } from "./payload.mapper";
 import { loadBatchedListRelations, loadExplicitRelations, loadMergedDetailRelations } from "./relations.loader";
 import type { LocalMetadataWithRelation, MetadataRelationData } from "./relations.types";

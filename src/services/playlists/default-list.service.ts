@@ -8,6 +8,7 @@ import type {
 	PlaylistItemsResponse,
 	SuccessResponse,
 } from "@reelvault/sdk/common";
+
 import { isUniqueConflict } from "@/integrations/drizzle-orm/query/upsert-by-identity.writer";
 import { playlistItemsRepository } from "@/repositories/playlists/playlist-items.repository";
 import { type PlaylistRow, playlistsRepository } from "@/repositories/playlists/playlists.repository";
@@ -18,8 +19,9 @@ import { assertTitlesAllowedForProfile } from "@/services/users/ratings/content-
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { unique } from "@/utils/array/array.utils";
 import { assertProfileId } from "@/utils/errors/domain.errors";
-import { toPlaylist, toPlaylistItem } from "./playlist.mapper";
+
 import { listDefaultPlaylistItems, requireAddableTitle } from "./playlist-items.service";
+import { toPlaylist, toPlaylistItem } from "./playlist.mapper";
 
 /** The profile's system default list, created empty when the profile has none yet: the list always exists. */
 async function requireDefaultList(profileId: string): Promise<PlaylistRow> {

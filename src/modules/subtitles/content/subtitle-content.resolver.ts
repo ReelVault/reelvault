@@ -1,4 +1,5 @@
 import { basename, dirname, resolve } from "node:path";
+
 import { serverConfig } from "@/config/server/server.config";
 import { FS_STAT_TIMEOUT_MS } from "@/config/server/server.constants";
 import { subtitleExtractorService } from "@/modules/subtitles/extract/subtitle-extractor.service";
@@ -10,6 +11,7 @@ import { assertFound, DomainError } from "@/utils/errors/domain.errors";
 import { getFileStats } from "@/utils/filesystem/file.utils";
 import { resolveConfinedRealPath } from "@/utils/filesystem/path.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
+
 import { decodeSubtitleBytes } from "./subtitle-encoding.utils";
 import { isBitmapSubtitleFormat } from "./subtitle-formats.utils";
 

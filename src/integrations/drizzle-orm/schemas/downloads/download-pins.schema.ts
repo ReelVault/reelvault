@@ -1,5 +1,7 @@
 import { sqliteTable, text } from "drizzle-orm/sqlite-core";
+
 import { timestampColumns } from "@/integrations/drizzle-orm/query/database-helper.utils";
+
 import { downloads } from "./downloads.schema";
 
 /**

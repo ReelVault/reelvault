@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { headersFromRecord, mergeVary } from "./http-response.utils";
 
 describe("headersFromRecord", () => {

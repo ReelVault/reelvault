@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
+
 import { eq } from "drizzle-orm";
+
 import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import {
@@ -17,6 +19,7 @@ import {
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
 import { getFileStats } from "@/utils/filesystem/file.utils";
 import { getStorageHealthPort, registerStorageHealthPort } from "@/utils/storage/storage-health.ports";
+
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import {

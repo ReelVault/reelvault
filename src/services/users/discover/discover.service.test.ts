@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import type { DiscoverQuery } from "@reelvault/sdk/common";
+
 import { serverConfig } from "@/config/server/server.config";
 import { DAY } from "@/config/server/server.constants";
 import { systemSettingsStore } from "@/config/system-settings.store";
@@ -10,6 +12,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { clearRecommendationFeatureStats } from "@/repositories/users/discover/recommendation-census.reader";
 import { invalidateProfileCaches } from "@/services/users/profiles/cache-invalidation.cache";
 import { refreshDiscoverSnapshots } from "@/workers/definitions/users/discover-recommendations-refresh.worker";
+
 import { insertMovieMediaFile, insertSeriesEpisode } from "../../../../tests/helpers/media.fixture";
 import {
 	insertGenres,
@@ -20,9 +23,9 @@ import {
 	updateMetadataPopularity,
 } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { discoverService } from "./discover.service";
 import { discoverRefreshMetrics } from "./discover-refresh.metrics";
 import { discoverSnapshotStore } from "./discover-snapshot.store";
+import { discoverService } from "./discover.service";
 
 const db = useTestDatabase();
 let cacheDir = "";

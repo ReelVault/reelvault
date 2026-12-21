@@ -1,5 +1,6 @@
 import { readdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+
 import type { AdminFilesystemBrowse } from "@reelvault/sdk/common";
 
 import { systemResourcesService } from "@/config/system-resources.service";

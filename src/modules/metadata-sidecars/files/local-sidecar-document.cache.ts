@@ -1,8 +1,8 @@
 import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
 import type { CanonicalSidecarDocument } from "@/modules/metadata-sidecars/sidecar.types";
 import { MIB } from "@/utils/bytes/bytes.utils";
-import { MemoryCache } from "@/utils/cache/memory.cache";
 import { estimateJsonHeapBytes } from "@/utils/cache/memory-cache/heap-weight.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
 import { fileVersionSignature } from "@/utils/filesystem/file.utils";
 
 const DOCUMENT_CACHE_TTL_MS = 60_000;

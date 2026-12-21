@@ -1,8 +1,10 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
+
 import { logger } from "@/utils/logging/logger.utils";
+
 import { type MethodStub, stubMethod } from "../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../tests/helpers/module-mock.helper";
-import { Shutdown, type ShutdownStep, shutdownDeadlineMs } from "./shutdown.service";
+import { Shutdown, shutdownDeadlineMs, type ShutdownStep } from "./shutdown.service";
 
 const activeStubs: MethodStub[] = [];
 const activeCleanups: Array<() => Promise<void>> = [];

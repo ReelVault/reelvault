@@ -1,14 +1,16 @@
 import { readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname } from "node:path";
+
 import { gc } from "bun";
+
 import { printUsage } from "./args.parser";
 import { type BaselineComparison, type BaselineEntry, type BaselineFile, compareWithBaseline, type Verdict } from "./baseline.utils";
 import {
 	type BenchUnit,
-	type CompareUnit,
 	cleanupFixtures,
 	collectUnits,
+	type CompareUnit,
 	markCollection,
 	type TaskUnit,
 	type Unit,
@@ -16,7 +18,7 @@ import {
 import { type CompareVariantResult, compareVariants, printAbResult } from "./compare.utils";
 import { type LatencyStats, summarizeLatencies } from "./latency.utils";
 import { metricsOf } from "./metrics.utils";
-import { type MicroBenchmarkResult, measure, measureAsync, printMicroResults } from "./micro.utils";
+import { measure, measureAsync, type MicroBenchmarkResult, printMicroResults } from "./micro.utils";
 import { printTable } from "./report.utils";
 
 export interface RunnerJson {

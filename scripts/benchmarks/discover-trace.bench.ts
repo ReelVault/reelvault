@@ -1,6 +1,8 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+
 import { type HttpScenarioResult, printHttpResults, printTable, runScenarioMatrix, suiteArgs, task, toScenarioEntries } from "benchkit";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { drainQueryTrace, type QueryTraceRecord } from "@/integrations/drizzle-orm/query-logger.logger";
@@ -9,6 +11,7 @@ import { discoverRefreshMetrics } from "@/services/users/discover/discover-refre
 import { buildDiscoverFullView, loadDiscoverGlobalData } from "@/services/users/discover/discover-view.builder";
 import { type QueryScope, queryTracingEnabled, runWithQueryScope } from "@/utils/http/query-scope.utils";
 import { isRecord } from "@/utils/types/type.utils";
+
 import { seedCatalog } from "./lib/seed.utils";
 import { type ManagedServer, repoRoot, startBenchmarkServer } from "./lib/server.launcher";
 

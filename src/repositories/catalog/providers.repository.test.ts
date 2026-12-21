@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
+
 import { createProviderStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
+
 import { insertProviders } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { providersRepository } from "./providers.repository";

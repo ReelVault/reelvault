@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { mediaChaptersRepository } from "@/repositories/media/media-chapters.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { toResourceActionContext } from "@/services/auth/permissions/resource-actions.service";
 import { subtitleDelayService } from "@/services/playback/preferences/subtitle-delay.service";
+
 import { insertMovieMediaFile, insertSeriesEpisode } from "../../../tests/helpers/media.fixture";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import {

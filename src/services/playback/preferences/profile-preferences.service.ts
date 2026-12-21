@@ -4,6 +4,7 @@ import type {
 	UpdateMediaFilePreferencesBody,
 	UpdateSeriesPreferencesBody,
 } from "@reelvault/sdk/common";
+
 import { profileStreamPrefsRepository } from "@/repositories/users/profiles/profile-stream-prefs.repository";
 import { titleExists } from "@/repositories/users/watched-history/title-history.reader";
 import { seriesPreferencesService } from "@/services/playback/preferences/series-preferences.service";

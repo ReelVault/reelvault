@@ -1,6 +1,8 @@
 import { index } from "drizzle-orm/sqlite-core";
+
 import { metadata } from "@/integrations/drizzle-orm/schemas/catalog/metadata.schema";
 import { createProfileMetadataLink } from "@/integrations/drizzle-orm/utils/junction.utils";
+
 import { profiles } from "./profiles.schema";
 
 export const watchlist = createProfileMetadataLink(

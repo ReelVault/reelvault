@@ -1,5 +1,6 @@
 import { isErrorCode, type Permission, type PluginAdminStatus } from "@reelvault/sdk/common";
 import type { PluginStatus } from "@reelvault/sdk/plugin";
+
 import { pluginCatalogService } from "@/plugins/catalog/plugin-catalog.service";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";

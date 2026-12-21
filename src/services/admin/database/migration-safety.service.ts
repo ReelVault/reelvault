@@ -1,14 +1,16 @@
 import { dirname, join } from "node:path";
+
 import { serverConfig } from "@/config/server/server.config";
+import { registerPreMigrationRepair } from "@/integrations/drizzle-orm/database-migrations.runner";
 import { type DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { registerPreMigrationRepair } from "@/integrations/drizzle-orm/database-migrations.runner";
 import { downloadsPreMigrationRepair } from "@/repositories/downloads/downloads.repository";
 import { playlistItemsPreMigrationRepair } from "@/repositories/playlists/playlist-items.repository";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
 import { deleteFile, restrictToOwnerSync } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
+
 import { backupManifestPath, writeBackupManifest } from "./backup-manifest.utils";
 import { databaseMaintenanceService } from "./database-maintenance.service";
 
@@ -102,10 +104,10 @@ export function registerPreMigrationRepairs(): void {
  * Applies pending migrations only after a manifest-backed backup of the current schema. A database from a newer
  * build is refused before a file is written, and a failed backup leaves the database untouched.
  */
-export async function migrateWithBackup({
-	factory = databaseFactory,
-	backupsDir,
-}: MigrateWithBackupOptions = {}): Promise<{ applied: number; backupPath: string | null }> {
+export async function migrateWithBackup({ factory = databaseFactory, backupsDir }: MigrateWithBackupOptions = {}): Promise<{
+	applied: number;
+	backupPath: string | null;
+}> {
 	registerPreMigrationRepairs();
 	factory.assertSchemaCompatible();
 

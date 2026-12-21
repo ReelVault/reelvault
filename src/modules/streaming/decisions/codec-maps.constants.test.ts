@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { AUDIO_CODEC_MAP, normalizeCodec, VIDEO_CODEC_MAP } from "./codec-maps.constants";
 
 describe("codec normalization", () => {

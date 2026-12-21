@@ -1,9 +1,9 @@
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import type { LocalMetadataCard } from "@/repositories/catalog/metadata.types";
+import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { withNewContentFields } from "@/repositories/catalog/new-content.mapper";
-import { discoverRepository } from "@/repositories/users/discover/discover.repository";
 import { findDislikedMetadataIds, findMetadataTitles } from "@/repositories/users/discover/discover-recommendations.reader";
+import { discoverRepository } from "@/repositories/users/discover/discover.repository";
 import { buildRecommendationReasons, reasonSeedIds } from "@/services/users/recommendations/recommendation-reasons.builder";
 import type { RecommendationScore } from "@/services/users/recommendations/recommendation-score.utils";
 import { scoreTrending, TRENDING_CANDIDATE_LIMIT, TRENDING_DAYS } from "@/services/users/recommendations/recommendation-trending.service";
@@ -12,6 +12,7 @@ import { createLogger } from "@/utils/logging/logger.utils";
 import { roundTo } from "@/utils/math/math.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { isNotNullish } from "@/utils/types/type.utils";
+
 import { rankRecommendations, rankTrending } from "./discover-rank.operation";
 import { buildRecommendations, buildRecommendationsAsync, type RecommendationPipelineResult } from "./discover-recommendations.service";
 import type { DiscoverGlobalData, DiscoverView } from "./discover-snapshot.types";

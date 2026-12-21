@@ -1,5 +1,6 @@
 import { CancellationError, throwIfAborted } from "@/utils/async/cancellation.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
+
 import type { PluginPackageExtractRequest, PluginPackageExtractResponse } from "./plugin-package-extract.types";
 
 /** A package extraction that never finishes must not pin the install request forever. */

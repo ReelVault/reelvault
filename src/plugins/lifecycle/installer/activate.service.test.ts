@@ -3,7 +3,9 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rename, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { removeTree } from "@/utils/filesystem/directory.utils";
+
 import { activateStagedPackage } from "./activate.service";
 
 const temporaryDirectories: string[] = [];

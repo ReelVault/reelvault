@@ -7,16 +7,16 @@ useDefault = true
 [[allowlists]]
 description = "Deterministic test fixtures that are not credentials"
 paths = [
-  '''^src/api/routes/v1/playback/events\.routes\.test\.ts$''',
-  '''^src/modules/downloads/downloads-orphan-artifacts\.test\.ts$''',
-  '''^src/modules/downloads/download-storage\.utils\.test\.ts$''',
-  '''^src/modules/downloads/downloads\.service\.test\.ts$''',
-  '''^src/modules/streaming/cast/cast-token\.utils\.test\.ts$''',
-  '''^src/modules/subtitles/files/subtitle-storage\.utils\.test\.ts$''',
-  '''^src/modules/subtitles/core/subtitles\.service\.upload-rollback\.test\.ts$''',
-  '''^src/modules/subtitles/core/subtitles\.service\.upload\.test\.ts$''',
-  '''^src/modules/trickplay/trickplay-storage\.utils\.test\.ts$''',
-  '''^src/services/admin/database/database-restore\.marker\.test\.ts$''',
-  '''^src/services/downloads/download-adoption\.service\.test\.ts$''',
-  '''^src/workers/definitions/libraries/library-errors-check\.worker\.test\.ts$''',
+	'''^src/api/routes/v1/playback/events\.routes\.test\.ts$''',
+	'''^src/modules/downloads/downloads-orphan-artifacts\.test\.ts$''',
+	'''^src/modules/downloads/download-storage\.utils\.test\.ts$''',
+	'''^src/modules/downloads/downloads\.service\.test\.ts$''',
+	'''^src/modules/streaming/cast/cast-token\.utils\.test\.ts$''',
+	'''^src/modules/subtitles/files/subtitle-storage\.utils\.test\.ts$''',
+	'''^src/modules/subtitles/core/subtitles\.service\.upload-rollback\.test\.ts$''',
+	'''^src/modules/subtitles/core/subtitles\.service\.upload\.test\.ts$''',
+	'''^src/modules/trickplay/trickplay-storage\.utils\.test\.ts$''',
+	'''^src/services/admin/database/database-restore\.marker\.test\.ts$''',
+	'''^src/services/downloads/download-adoption\.service\.test\.ts$''',
+	'''^src/workers/definitions/libraries/library-errors-check\.worker\.test\.ts$''',
 ]

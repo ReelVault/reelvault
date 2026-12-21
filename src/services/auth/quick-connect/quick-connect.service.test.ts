@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
+
 import type { User } from "@reelvault/sdk/common";
 import { rejectPluginHook } from "@reelvault/sdk/plugin";
+
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
 import { pluginHookBus } from "@/system/extensions/plugin.hooks";
 import { CLIENT_IP_HEADER } from "@/utils/http/client-ip.utils";
+
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import {
 	insertProfilePolicies,

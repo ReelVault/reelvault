@@ -1,4 +1,5 @@
 import type { ExternalIdentifiers } from "@reelvault/sdk/plugin";
+
 import type { CanonicalSidecarDocument, SidecarArtwork, SidecarFormatInput } from "@/modules/metadata-sidecars/sidecar.types";
 import { loadXmlDocumentFile, type XmlDocument } from "@/modules/metadata-sidecars/xml/xml-document.reader";
 import {
@@ -10,6 +11,7 @@ import {
 	readXmlValue,
 } from "@/modules/metadata-sidecars/xml/xml-value.reader";
 import { extractYear } from "@/utils/media/media-match/normalize.utils";
+
 import { mapJellyfinArtwork } from "./jellyfin-artwork.mapper";
 
 const IMDB_REGEX = /^tt\d+$/;

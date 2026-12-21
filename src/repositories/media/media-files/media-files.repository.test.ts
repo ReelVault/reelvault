@@ -1,8 +1,11 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+
 import { eq } from "drizzle-orm";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { clearCountCache } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
+
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import type { MediaFileVideoStreamWrite } from "../media-files.utils";
 import { mediaRepository } from "./media-files.repository";
@@ -78,16 +81,14 @@ async function defaultFlags(): Promise<Record<string, boolean>> {
 
 function storedRuntime(metadataId: string): number | null {
 	const row = db.sqlite().query("SELECT runtime_seconds AS value FROM metadata WHERE id = ?").get(metadataId) as
-		| { value: number | null }
-		| undefined;
+		{ value: number | null } | undefined;
 
 	return row?.value ?? null;
 }
 
 function storedDefaultVideoHeight(fileId: string): number | null {
 	const row = db.sqlite().query("SELECT default_video_height AS value FROM media_files WHERE id = ?").get(fileId) as
-		| { value: number }
-		| undefined;
+		{ value: number } | undefined;
 
 	return row?.value ?? null;
 }
@@ -298,8 +299,7 @@ describe("media file folder summary", () => {
 
 	function storedFolder(metadataId: string): string | null {
 		const row = db.sqlite().query("SELECT folder_path AS value FROM metadata WHERE id = ?").get(metadataId) as
-			| { value: string | null }
-			| undefined;
+			{ value: string | null } | undefined;
 
 		return row?.value ?? null;
 	}

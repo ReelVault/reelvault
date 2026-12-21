@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { buildContentRatingPolicyFilter } from "@/repositories/catalog/metadata-filters.utils";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
+
 import { clearPolicyState } from "../../../../tests/helpers/kids-policy.fixture";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";

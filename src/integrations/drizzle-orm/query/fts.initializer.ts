@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isRecord } from "@/utils/types/type.utils";
 

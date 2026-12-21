@@ -8,6 +8,7 @@ import type {
 	SelectFields,
 	UpdatePerson,
 } from "@reelvault/sdk/common";
+
 import { imageProcessingService } from "@/modules/images/image-processing.service";
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { type LocalPersonWithRelations, peopleRepository } from "@/repositories/catalog/people.repository";
@@ -15,6 +16,7 @@ import type { ResourceActionContext } from "@/services/auth/permissions/resource
 import { resolvePersonLanguage } from "@/services/catalog/metadata/providers/library-metadata-language.resolver";
 import { assertFound } from "@/utils/errors/domain.errors";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+
 import { findFirstProviderResult, invalidateCatalogLists, runBulkItems } from "./catalog.utils";
 import { DictionaryCrudService } from "./dictionary-crud.service";
 

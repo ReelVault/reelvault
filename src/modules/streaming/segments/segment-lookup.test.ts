@@ -2,8 +2,11 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { file } from "bun";
+
 import { registerStorageHealthPort } from "@/utils/storage/storage-health.ports";
+
 import { SegmentLookup, type SegmentWaitContext } from "./segment.lookup";
 
 /**

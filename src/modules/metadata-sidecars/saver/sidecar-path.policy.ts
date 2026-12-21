@@ -1,4 +1,5 @@
 import { basename, join } from "node:path";
+
 import type { SidecarFlavor, SidecarMediaKind } from "@/modules/metadata-sidecars/sidecar.types";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isSubpath } from "@/utils/filesystem/path.utils";

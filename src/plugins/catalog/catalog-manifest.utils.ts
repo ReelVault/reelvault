@@ -1,4 +1,5 @@
 import { PLUGIN_ID_PATTERN } from "@reelvault/sdk/plugin";
+
 import { isPluginChecksum } from "@/plugins/shared/plugin.constants";
 import { MIB } from "@/utils/bytes/bytes.utils";
 import { DomainError } from "@/utils/errors/domain.errors";

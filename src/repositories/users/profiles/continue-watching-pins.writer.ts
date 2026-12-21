@@ -1,7 +1,9 @@
 import { eq } from "drizzle-orm";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+
 import { CONTINUE_WATCHING_PINS_KEY, continueWatchingPinsCodec, profilePreferencesRepository } from "./profile-preferences.repository";
 
 /** One profile's pinned title, used by merge planning to move pins onto the surviving title. */

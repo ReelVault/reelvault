@@ -1,6 +1,8 @@
 // awaits: sequential-file — search reads the catalog rows and ratings written during setup
 import { afterEach, expect, spyOn, test } from "bun:test";
+
 import { pluginOperationBus } from "@/system/extensions/plugin.operations";
+
 import { clearPolicyState, insertPolicyProfiles, seedRatedTitles } from "../../../tests/helpers/kids-policy.fixture";
 import { insertMetadata } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";

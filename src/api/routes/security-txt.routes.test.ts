@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+
 import { Elysia } from "elysia";
+
 import { SECURITY_TXT_PATH, securityTxtRoutes } from "./security-txt.routes";
 
 const EXPIRES_LINE_PATTERN = /^Expires: (.+)$/m;

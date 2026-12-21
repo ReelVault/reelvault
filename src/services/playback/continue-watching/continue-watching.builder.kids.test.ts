@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
+
 import type { ContinueWatchingData } from "@/modules/streaming/streaming.types";
+
 import { buildContinueWatching } from "./continue-watching.builder";
 
 function movieData(): ContinueWatchingData {

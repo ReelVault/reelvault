@@ -3,6 +3,7 @@ import { sessionsRepository } from "@/repositories/auth/sessions.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
 import { isTwoFactorLoginAllowed } from "@/services/auth/two-factor/two-factor.policy";
 import { normalizeAccountRole } from "@/utils/auth/role.utils";
+
 import { isSessionActiveAt } from "./session-policy.service";
 
 export type RealtimeConnectionVerdict = "ok" | "reauthenticate" | "revoked";

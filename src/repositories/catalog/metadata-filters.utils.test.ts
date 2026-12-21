@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
+
 import type { MetadataResolutionFilter } from "@reelvault/sdk/common";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { buildWhereConditions } from "@/integrations/drizzle-orm/query/parsing/query.parser";
+
 import {
 	insertLibraries,
 	insertMediaFiles,
@@ -15,8 +18,8 @@ import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import {
 	buildContentRatingPolicyFilter,
 	type ContentRatingPolicyFilter,
-	type MetadataRepositoryFilters,
 	metadataQueryMap,
+	type MetadataRepositoryFilters,
 } from "./metadata-filters.utils";
 
 const db = useTestDatabase();

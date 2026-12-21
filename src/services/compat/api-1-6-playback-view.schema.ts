@@ -1,4 +1,5 @@
 import { type Static, Type } from "@sinclair/typebox";
+
 import {
 	Api16CodedResourceActionsSchema,
 	Api16EpisodeWithRelationsSchema,

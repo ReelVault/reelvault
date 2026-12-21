@@ -2,7 +2,9 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
+
 import { INSTALL_ROOT_ENV_KEY, isCompiledExecutable, resolveInstallRoot } from "./install-root.config";
 
 const roots: string[] = [];

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+
 import { resolveLocalVideoTitle } from "./local-video-title.utils";
 
 test("names a video in a library root after its file", () => {

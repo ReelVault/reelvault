@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+
 import { systemSettingsStore } from "@/config/system-settings.store";
 import {
 	betterAuthLogger,
@@ -7,6 +8,7 @@ import {
 	trustedOriginsFor,
 } from "@/integrations/better-auth/better-auth.config";
 import { isOriginAllowed } from "@/utils/http/origin-trust.utils";
+
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 
 // The settings store is process-global: never leak a LAN setting into other tests.

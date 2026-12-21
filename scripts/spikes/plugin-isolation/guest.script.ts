@@ -10,11 +10,11 @@ import {
 	isRecord,
 	isRequest,
 	isResponse,
+	readMessages,
 	RPC_ERROR,
 	type RpcMessage,
 	type RpcRequest,
 	type RpcResponse,
-	readMessages,
 	withRpcTimeout,
 	writeMessage,
 } from "./rpc.types";

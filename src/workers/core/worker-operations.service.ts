@@ -1,17 +1,18 @@
 import { systemResourcesService } from "@/config/system-resources.service";
 import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
-import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import type { WorkerItem } from "@/repositories/workers/worker-jobs.types";
-import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
+import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import type { WorkerOperationRecord, WorkerOperationStatus } from "@/repositories/workers/worker-operation.types";
+import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { mapConcurrent } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { safeParseJson } from "@/utils/text/json.utils";
 import { unprimeCancelledMetadataRefresh, unprimeCancelledMetadataRefreshes } from "@/workers/utils/metadata-refresh-cancel.utils";
-import { type TerminalPurgeRequest, terminalPurgeFilter } from "@/workers/utils/worker-purge.utils";
+import { terminalPurgeFilter, type TerminalPurgeRequest } from "@/workers/utils/worker-purge.utils";
 import { toJobContract, toOperationContract } from "@/workers/utils/worker-stats.mapper";
 import type { WorkerOperationJobsQuery } from "@/workers/worker.types";
+
 import { getWorkerRuntime } from "./worker.runtime";
 
 /** Cancelled jobs re-read per page during resume — bounded memory for huge operations. */

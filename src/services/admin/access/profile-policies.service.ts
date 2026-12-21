@@ -6,6 +6,7 @@ import type {
 	ProfilePolicyTemplate,
 	UpdateProfilePolicy,
 } from "@reelvault/sdk/common";
+
 import { DEFAULT_SEEDED_TEMPLATE_IDS, PROFILE_POLICY_TEMPLATES, RATING_SCALES } from "@/config/profile-policy-templates.config";
 import { serverConfig } from "@/config/server/server.config";
 import { realtimeService } from "@/modules/realtime/realtime.service";
@@ -13,8 +14,8 @@ import { countContentRatings } from "@/repositories/catalog/metadata/content-rat
 import { profilePoliciesRepository } from "@/repositories/users/profiles/profile-policies.repository";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
-import { listProfilePolicies, toProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { profilePolicyRuleRegistry, toPublicDefinition } from "@/services/users/profiles/profile-policy-rules.registry";
+import { listProfilePolicies, toProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
 import { assertFound, DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";

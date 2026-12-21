@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+
 import { mediaService } from "@/services/media/media-files/media-files.service";
+
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { insertMediaMarkers, selectMediaMarkers } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";

@@ -1,4 +1,5 @@
 import type { PluginAuthBeginResult } from "@reelvault/sdk/plugin";
+
 import { env } from "@/config/env.config";
 import { constantTimeEquals, createHmac } from "@/utils/crypto/crypto.utils";
 import { DomainError } from "@/utils/errors/domain.errors";

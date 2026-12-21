@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+
 import type { SubtitleStorageMode } from "@/config/definitions/streaming.definitions";
 import { serverConfig } from "@/config/server/server.config";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";

@@ -1,4 +1,5 @@
 import type { Subprocess } from "bun";
+
 import { serverConfig } from "@/config/server/server.config";
 import { detach, withTimeout } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";

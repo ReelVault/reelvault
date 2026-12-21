@@ -1,4 +1,5 @@
 import { and, eq, inArray, isNotNull, isNull, lt, type SQL, sql } from "drizzle-orm";
+
 import type { ScanFindingReason, ScanFindingSource } from "@/integrations/drizzle-orm/constants/scan-findings.constants";
 import { type DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -7,6 +8,7 @@ import { excludedColumn } from "@/integrations/drizzle-orm/query/database-helper
 import { forEachChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { isSubpath } from "@/utils/filesystem/path.utils";
+
 import { isBlockedPath, scanBlockedPathsRepository } from "./scan-blocked-paths.repository";
 
 const scanFindingsAccess = defineTableAccess("scanFindings", { primaryKeyColumn: "libraryId" });

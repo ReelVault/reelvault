@@ -1,11 +1,12 @@
 import type { FieldsQuery } from "@reelvault/sdk/common";
 import type { ProviderMetadataResult } from "@reelvault/sdk/plugin";
+
 import { imageProcessingService } from "@/modules/images/image-processing.service";
 import { sidecarSyncService } from "@/modules/metadata-sidecars/sidecar-sync.service";
 import { providerService } from "@/plugins/capabilities/provider.service";
-import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
-import { metadataPersistenceRepository } from "@/repositories/catalog/metadata/metadata-persistence.repository";
 import type { LocalMetadataCard } from "@/repositories/catalog/metadata-relations/relations.types";
+import { metadataPersistenceRepository } from "@/repositories/catalog/metadata/metadata-persistence.repository";
+import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";

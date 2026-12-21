@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { type RecommendationDocumentFrequency, RecommendationDocumentFrequencyBuilder } from "./recommendation-document-frequency.utils";
 import type { RecommendationFeatureKind } from "./recommendation-feature.utils";
 

@@ -1,9 +1,11 @@
 import { basename, join, resolve } from "node:path";
+
 import { systemResourcesService } from "@/config/system-resources.service";
 import { mapConcurrent } from "@/utils/async/promise.utils";
-import { directoryExists, type ScannedFileEntry, scanFilesWithStats } from "@/utils/filesystem/directory.utils";
+import { directoryExists, scanFilesWithStats, type ScannedFileEntry } from "@/utils/filesystem/directory.utils";
 import { boundedFileExists } from "@/utils/filesystem/file.utils";
 import { isSubpath } from "@/utils/filesystem/path.utils";
+
 import { SUBTITLE_GLOBAL_DIR, type SubtitleVttLocation, subtitleVttLocations } from "./subtitle-storage.utils";
 
 interface SubtitleVttScanRoot {

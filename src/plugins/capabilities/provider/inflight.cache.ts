@@ -1,4 +1,5 @@
 import type { ProviderDiscoveryResult, ProviderResultGenre } from "@reelvault/sdk/plugin";
+
 import { serverConfig } from "@/config/server/server.config";
 import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
 import type { AggregatedMetadata } from "@/plugins/capabilities/metadata-aggregator.service";
@@ -9,8 +10,8 @@ import type {
 	ProviderSeasonDetails,
 } from "@/plugins/capabilities/provider.service";
 import { MIB } from "@/utils/bytes/bytes.utils";
-import { MemoryCache } from "@/utils/cache/memory.cache";
 import { estimateJsonHeapBytes } from "@/utils/cache/memory-cache/heap-weight.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
 
 const PROVIDER_CACHE_COUNT = 7;
 

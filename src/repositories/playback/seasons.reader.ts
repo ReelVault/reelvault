@@ -1,7 +1,8 @@
 import { type SQL, sql } from "drizzle-orm";
+
 import type { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { type RelationJsonKeys, relationJsonArrayOver } from "@/integrations/drizzle-orm/utils/relation-json.utils";
+import { relationJsonArrayOver, type RelationJsonKeys } from "@/integrations/drizzle-orm/utils/relation-json.utils";
 
 export type PlaybackRelationClient = ReturnType<typeof databaseFactory.getClient>;
 

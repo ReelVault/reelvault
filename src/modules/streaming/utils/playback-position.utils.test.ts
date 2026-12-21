@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
+
 import { systemSettingsStore } from "@/config/system-settings.store";
+
 import { computeProgressPercent, isCompleted, normalizePlaybackPosition, playedSecondsBetween } from "./playback-position.utils";
 
 describe("playback position utils", () => {

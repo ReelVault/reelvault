@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+
 import type { FFProbeResult } from "@/integrations/ffprobe/ffprobe.types";
+
 import { mapMediaFileData, mapMediaProbe } from "./media-probe.mapper";
 
 /** A matroska file with HEVC video, an E-AC-3 commentary track, an AD track and flagged subtitles. */

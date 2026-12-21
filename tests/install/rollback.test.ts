@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { copyFile, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { swapIntoPlace } from "@/services/updates/update-swap.utils";
 
 const SCRIPT = join(process.cwd(), "install", "rollback.sh");

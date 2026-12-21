@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
-import { lazyRequestParts, moved, type RequestParts } from "./api-1-6.utils";
+
 import { withBody } from "./api-1-6-body.utils";
+import { lazyRequestParts, moved, type RequestParts } from "./api-1-6.utils";
 
 interface MovedPathCase {
 	title: string;

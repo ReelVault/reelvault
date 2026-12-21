@@ -124,7 +124,7 @@ function runEndIndex(messages: readonly PushMessageAttempt[], start: number): nu
 /** Warns once per event run in a rejected batch, with that run's message count. */
 function warnBatchFailure(messages: readonly PushMessageAttempt[], error: unknown): void {
 	const sanitized = sanitizeLogValue(error);
-	for (let index = 0; index < messages.length; ) {
+	for (let index = 0; index < messages.length;) {
 		const runEnd = runEndIndex(messages, index);
 		const message = messages[index];
 		if (message) logger.warn("Push batch was not accepted by Expo", { error: sanitized, count: runEnd - index, type: message.event.type });
@@ -151,7 +151,7 @@ async function sendChunk(messages: readonly PushMessageAttempt[]): Promise<PushA
 	}
 
 	const outcomes: PushAttemptOutcome[] = [];
-	for (let index = 0; index < messages.length; ) {
+	for (let index = 0; index < messages.length;) {
 		const runEnd = runEndIndex(messages, index);
 		const applied = await applyRunTickets(messages, index, runEnd, tickets);
 		for (let runIndex = index; runIndex < runEnd; runIndex++) {

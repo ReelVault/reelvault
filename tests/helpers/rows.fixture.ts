@@ -1,7 +1,9 @@
 import { and, count, eq } from "drizzle-orm";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { titleSortKey } from "@/integrations/drizzle-orm/utils/title-sort-key.utils";
 import { profilePoliciesRepository } from "@/repositories/users/profiles/profile-policies.repository";
+
 import type { useTestDatabase } from "./test-database.helper";
 
 /**

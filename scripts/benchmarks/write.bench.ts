@@ -10,6 +10,7 @@ import {
 	task,
 	toScenarioEntries,
 } from "benchkit";
+
 import { workerCookie } from "./lib/identity.utils";
 import { preloadUnreadNotificationIds } from "./lib/notifications.utils";
 import { suiteServerFixture } from "./lib/server.fixture";

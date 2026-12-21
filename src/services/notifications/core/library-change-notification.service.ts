@@ -1,6 +1,7 @@
 import { notificationCoalescer } from "@/services/notifications/coalescer/notification-coalescer.service";
 import type { CoalesceItem } from "@/services/notifications/coalescer/notification-coalescer.types";
 import { createLogger } from "@/utils/logging/logger.utils";
+
 import { notificationsService } from "./notifications.service";
 
 export interface LibraryChangeInput {

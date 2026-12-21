@@ -1,5 +1,6 @@
 import type { ErrorCode } from "@reelvault/sdk/common";
 import { isAPIError } from "better-auth/api";
+
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isRecord } from "@/utils/types/type.utils";
 

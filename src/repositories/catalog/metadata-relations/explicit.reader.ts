@@ -1,5 +1,6 @@
 import { type FieldsConfig, isMetadataImageKind, type MetadataImageKind } from "@reelvault/sdk/common";
 import { and, eq, inArray, type SQL } from "drizzle-orm";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { idListSubquery } from "@/integrations/drizzle-orm/query/id-list.utils";
 import { includesField } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
@@ -8,6 +9,7 @@ import { fieldsSegment } from "@/integrations/drizzle-orm/query/table-access/fie
 import { metadataImageOn } from "@/integrations/drizzle-orm/utils/join-conditions.utils";
 import { loadNamedRelation } from "@/integrations/drizzle-orm/utils/named-relation.reader";
 import { MemoryCache } from "@/utils/cache/memory.cache";
+
 import { castColumns, crewColumns, imageColumns, personColumns, ratingColumns, selectColumns } from "./columns.constants";
 import { NAMED_RELATIONS, type NamedRelationName } from "./named-relations.constants";
 import type { MetadataRelationData, RelationClient } from "./relations.types";

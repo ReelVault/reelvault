@@ -1,7 +1,9 @@
 // awaits: sequential-file — each request depends on the write or the ETag before it
 import { afterEach, beforeEach, expect, test } from "bun:test";
+
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
+
 import { stubSignedInSession } from "../../tests/helpers/better-auth-session.helper";
 import { insertMovieMediaFile } from "../../tests/helpers/media.fixture";
 import { insertProfiles, insertUsers } from "../../tests/helpers/rows.fixture";

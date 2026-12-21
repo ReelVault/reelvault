@@ -3,12 +3,13 @@ import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isRecord } from "@/utils/types/type.utils";
+
 import {
 	arrayOfDataReply,
 	bodyField,
 	type Composed,
-	type Dispatch,
 	depth1JsonValue,
+	type Dispatch,
 	enc,
 	jsonOf,
 	jsonResponse,

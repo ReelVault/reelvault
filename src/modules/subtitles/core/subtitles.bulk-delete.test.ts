@@ -1,10 +1,12 @@
 import { expect, test } from "bun:test";
 import { dirname, join } from "node:path";
+
 import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { subtitleVttPath } from "@/modules/subtitles/files/subtitle-path.utils";
 import { responseBodyEpoch } from "@/utils/cache/response-body.cache";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
+
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { subtitlesService } from "./subtitles.service";

@@ -1,4 +1,5 @@
 import type { ProfilePreferences, UpdateProfilePreferences } from "@reelvault/sdk/common";
+
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { invalidateProfileResponseBodies } from "@/utils/cache/response-body.cache";
 

@@ -1,4 +1,5 @@
 import { MAX_SESSION_SUBSCRIPTIONS_PER_CONNECTION } from "@/modules/realtime/realtime.constants";
+
 import type { ClientConnection } from "./client.connection";
 
 export class ConnectionRegistry {

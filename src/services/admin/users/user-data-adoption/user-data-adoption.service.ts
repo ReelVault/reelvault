@@ -13,6 +13,7 @@ import { invalidateProfileCaches } from "@/services/users/profiles/cache-invalid
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { isNullish } from "@/utils/types/type.utils";
+
 import { planUserDataAdoption as buildUserDataAdoptionPlan } from "./user-data-adoption.planner";
 import { ADOPTION_CODES, type AdoptionPlan, type PreparedAdoptionRow, type UserDataAdoptionManifest } from "./user-data-adoption.types";
 

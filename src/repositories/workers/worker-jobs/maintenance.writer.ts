@@ -1,4 +1,5 @@
 import { and, count, eq, inArray, isNull, min, sql } from "drizzle-orm";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import type { TerminalRowsPurgeOptions, WorkerItemStats, WorkerItemStatus } from "@/repositories/workers/worker-jobs.types";
@@ -137,10 +138,7 @@ export async function trimMany(status: WorkerItemStatus, keepCounts: ReadonlyMap
 		workerIds.map((workerId) => sql`WHEN ${workerId} THEN ${keepCounts.get(workerId) ?? 0}`),
 		sql` `,
 	);
-	const result = await databaseFactory
-		.getClient()
-		.delete(items)
-		.where(sql`
+	const result = await databaseFactory.getClient().delete(items).where(sql`
 		${items.id} IN (
 			SELECT id FROM (
 				SELECT id, worker_id, ROW_NUMBER() OVER (

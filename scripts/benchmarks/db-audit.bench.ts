@@ -1,6 +1,8 @@
 import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+
 import { bench, fmtMs, metric, printTable, suiteArgs, task } from "benchkit";
+
 import { serverConfig } from "@/config/server/server.config";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { cleanupOrphanSubtitleCaches } from "@/modules/subtitles/files/subtitle-cache-cleanup.service";
@@ -20,6 +22,7 @@ import {
 	responseBodyEpoch,
 	setEtagResponseBody,
 } from "@/utils/cache/response-body.cache";
+
 import { seedCatalog } from "./lib/seed.utils";
 
 export const meta = {

@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+
 import type { PlaybackDecision, TranscodeConfig } from "@reelvault/sdk/common";
+
 import { buildDirectStreamOutputArgs } from "./ffmpeg.direct-stream-args";
 
 const config: TranscodeConfig = {

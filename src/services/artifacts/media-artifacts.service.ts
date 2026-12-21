@@ -1,8 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { dirname } from "node:path";
-import { type PlaybackArtifact, type PlaybackArtifactKind, type PlaybackArtifactWrite, playbackArtifactKinds } from "@reelvault/sdk/common";
+
+import { type PlaybackArtifact, type PlaybackArtifactKind, playbackArtifactKinds, type PlaybackArtifactWrite } from "@reelvault/sdk/common";
 import type { ArtifactCreationCandidate } from "@reelvault/sdk/plugin";
 import { file } from "bun";
+
 import { serverConfig } from "@/config/server/server.config";
 import type { InferTable } from "@/integrations/drizzle-orm/database.types";
 import { forEachChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
@@ -50,8 +52,7 @@ function assertValidArtifactCandidate(original: ArtifactCreationCandidate, candi
  */
 export interface ArtifactWriteOptions {
 	assertWithinQuota?:
-		| ((ownerId: string, bytesAfterWrite: number, incomingBytes: number, storagePath: string) => void | Promise<void>)
-		| undefined;
+		((ownerId: string, bytesAfterWrite: number, incomingBytes: number, storagePath: string) => void | Promise<void>) | undefined;
 	/** Used by the trickplay generator to keep artifact ids and paths stable across database resets. */
 	storage?: { artifactId: string; storageKey: string } | undefined;
 }

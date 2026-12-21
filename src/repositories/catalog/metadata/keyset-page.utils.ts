@@ -1,12 +1,13 @@
 import type { CursorPaginationQuery, MetadataSorting, PaginationConfig } from "@reelvault/sdk/common";
 import { and, type SQL, type SQLWrapper } from "drizzle-orm";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import {
 	decodeCursorForMode,
 	encodeCursorForMode,
 	type KeysetCursor,
-	type KeysetMode,
 	keysetExpressionRowValueWhere,
+	type KeysetMode,
 	keysetRowValueWhere,
 	keysetWhere,
 } from "@/integrations/drizzle-orm/query/keyset/keyset-cursor.utils";
@@ -15,6 +16,7 @@ import { resolveSortOrder } from "@/integrations/drizzle-orm/query/parsing/query
 import { titleSortKey } from "@/integrations/drizzle-orm/utils/title-sort-key.utils";
 import { metadataQueryMap } from "@/repositories/catalog/metadata-filters.utils";
 import type { LocalMetadataCard } from "@/repositories/catalog/metadata-relations/relations.types";
+
 import type { CatalogGroup } from "./grouping.reader";
 import type { metadataColumns } from "./metadata-tables.utils";
 

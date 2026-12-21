@@ -2,13 +2,16 @@ import { statSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { bench, fixture, fmtMb, fmtMs, group, measure, measureAsync, printMicroResults, printTable, suiteArgs, task } from "benchkit";
 import { asc, eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/bun-sqlite";
+
 import { DatabaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { isRecord } from "@/utils/types/type.utils";
+
 import { benchDb } from "./lib/db.fixture";
 import { seedCatalog } from "./lib/seed.utils";
 

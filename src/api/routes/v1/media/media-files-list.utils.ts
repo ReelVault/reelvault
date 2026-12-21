@@ -1,4 +1,5 @@
 import type { MetadataState } from "@reelvault/sdk/common";
+
 import { withMetadataState } from "@/services/catalog/metadata/records/metadata-state.reader";
 import { mediaService } from "@/services/media/media-files/media-files.service";
 import { isRecord } from "@/utils/types/type.utils";

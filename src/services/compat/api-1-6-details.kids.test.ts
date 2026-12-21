@@ -1,6 +1,8 @@
 // awaits: sequential-file — the details reads use the catalog rows written during setup
 import { afterEach, expect, test } from "bun:test";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+
 import { clearPolicyState, seedRatedTitles } from "../../../tests/helpers/kids-policy.fixture";
 import { insertGenres, insertMetadata } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";

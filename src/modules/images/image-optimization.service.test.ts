@@ -2,12 +2,15 @@ import { describe, expect, it, spyOn } from "bun:test";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { write } from "bun";
 import sharp from "sharp";
+
 import { serverConfig } from "@/config/server/server.config";
 import { PromiseTimeoutError } from "@/utils/async/promise.utils";
 import { boundedFileExists } from "@/utils/filesystem/file.utils";
 import { getStorageHealthPort, registerStorageHealthPort } from "@/utils/storage/storage-health.ports";
+
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
 import { imageOptimizationService } from "./image-optimization.service";
 import { forgetImageVariant, getCachedImageVariant, invalidateImageVariants } from "./image-variant.cache";

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+
 import { SYSTEM_SETTINGS } from "./system-settings.definitions";
 
 test("streaming timing settings stay within bounded ranges", () => {

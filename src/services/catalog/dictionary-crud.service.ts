@@ -1,8 +1,10 @@
 import type { Logger } from "@reelvault/sdk";
 import type { FieldsQuery, Page, PaginationQuery, SelectFields } from "@reelvault/sdk/common";
+
 import { assertFound } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+
 import { invalidateCatalogLists } from "./catalog.utils";
 
 interface DictionaryReadRepository<TEntity, TFilters, TSorting> {
@@ -10,8 +12,11 @@ interface DictionaryReadRepository<TEntity, TFilters, TSorting> {
 	findByIdForRead<F extends string>(id: string, query?: FieldsQuery<F>): Promise<SelectFields<TEntity, F> | undefined>;
 }
 
-interface DictionaryCrudRepository<TEntity, TCreate extends { name: string }, TUpdate, TFilters, TSorting>
-	extends DictionaryReadRepository<TEntity, TFilters, TSorting> {
+interface DictionaryCrudRepository<TEntity, TCreate extends { name: string }, TUpdate, TFilters, TSorting> extends DictionaryReadRepository<
+	TEntity,
+	TFilters,
+	TSorting
+> {
 	createAndRead<F extends string>(body: TCreate, query?: FieldsQuery<F>): Promise<SelectFields<TEntity, F> | undefined>;
 	updateAndRead<F extends string>(id: string, body: TUpdate, query?: FieldsQuery<F>): Promise<SelectFields<TEntity, F> | undefined>;
 	delete(options: { primaryId: string }): Promise<unknown>;

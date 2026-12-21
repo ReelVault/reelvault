@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
+
 import { serverConfig } from "@/config/server/server.config";
+
 import { assertAuthRequestOrigin, assertWebSocketRequestOrigin } from "./auth-origin.guard";
 
 function upgrade(headers: Record<string, string> = {}, url = "http://localhost:3000/v1/events/ws"): Request {

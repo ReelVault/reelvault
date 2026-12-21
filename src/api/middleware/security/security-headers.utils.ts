@@ -5,6 +5,7 @@ import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { isSecureRequest } from "@/utils/http/cookie-scheme.utils";
 import { getNormalizedPathname } from "@/utils/http/http.utils";
 import { isFiniteNumber } from "@/utils/types/type.utils";
+
 import { appendCspSources } from "./csp.utils";
 
 /** The small slice of Elysia's `set` that header application needs. */

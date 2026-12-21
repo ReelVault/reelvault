@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+
 import { eq, getTableColumns } from "drizzle-orm";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
+
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { fieldsSegment, pickColumnsCached, selectManyWithFields } from "./field-projection.utils";
 import { defineTableAccess } from "./table-access.factory";

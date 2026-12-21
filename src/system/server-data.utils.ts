@@ -1,7 +1,9 @@
 import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+
 import { file as bunFile } from "bun";
+
 import { isSafeDataDirectoryPath } from "@/config/definitions/paths.definitions";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";

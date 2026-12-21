@@ -2,9 +2,12 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { write } from "bun";
+
 import { encryptSecret } from "@/utils/crypto/secret-crypto.utils";
 import { removeTree } from "@/utils/filesystem/directory.utils";
+
 import { PluginConfig } from "./plugin.config";
 
 const temporaryDirectories: string[] = [];

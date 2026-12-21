@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { episodeSnapshot, seasonSnapshot } from "./sidecar-snapshot.builder";
 
 describe("seasonSnapshot / episodeSnapshot builders", () => {

@@ -5,9 +5,10 @@ import {
 	SetupStateSchema,
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
+
 import { ACCOUNT_SECURITY_WINDOW_MS } from "@/api/api.constants";
-import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { assertAuthRequestOrigin } from "@/api/middleware/auth/auth-origin.guard";
+import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { confirmedRestorePreviewSchema, restoreConfirmBody } from "@/api/schemas/database/restore.schema";

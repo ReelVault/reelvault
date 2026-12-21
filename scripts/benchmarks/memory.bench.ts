@@ -7,16 +7,17 @@ import {
 	parseSegments,
 	printHttpResults,
 	printTable,
-	type RssSummary,
 	readProcessRssBytes,
+	type RssSummary,
 	runRequestScenario,
 	startProcessSampler,
 	suiteArgs,
-	type TaskMetrics,
 	task,
+	type TaskMetrics,
 	weightedMix,
 } from "benchkit";
 import { sleep } from "bun";
+
 import { adminHeaders, authHeaders, workerCookie } from "./lib/identity.utils";
 import { createPlaybackSession } from "./lib/playback.utils";
 import { suiteServerFixture } from "./lib/server.fixture";

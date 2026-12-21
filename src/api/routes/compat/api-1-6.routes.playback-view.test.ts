@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
+
 import { Value } from "@sinclair/typebox/value";
 import { eq } from "drizzle-orm";
 import { Elysia } from "elysia";
+
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { apiRouter } from "@/api/routes/api.routes";
 import { systemSettingsStore } from "@/config/system-settings.store";
@@ -11,6 +13,7 @@ import { profilesRepository } from "@/repositories/users/profiles/profiles.repos
 import { Api16PlaybackViewResponseSchema } from "@/services/compat/api-1-6-playback-view.schema";
 import { subtitleDelayService } from "@/services/playback/preferences/subtitle-delay.service";
 import { resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
+
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import { insertMovieMediaFile, insertSeriesEpisode } from "../../../../tests/helpers/media.fixture";
 import { PLAYBACK_VIEW_MOVIE_BODY, seedPlaybackViewMovie } from "../../../../tests/helpers/playback-view.fixture";

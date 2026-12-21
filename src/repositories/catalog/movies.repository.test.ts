@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
+
 import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
+
 import { insertLibraries, insertMediaFiles, insertMetadata, insertMovies } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { moviesRepository } from "./movies.repository";

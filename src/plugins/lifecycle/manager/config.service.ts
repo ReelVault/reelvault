@@ -1,13 +1,15 @@
 import type { PluginConfigDetails } from "@reelvault/sdk/common";
 import type { PluginConfigField } from "@reelvault/sdk/plugin";
+
 import { loadPluginManifest } from "@/plugins/lifecycle/plugin.manifest";
 import type { PluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { pluginNotFoundError } from "@/plugins/shared/plugin.errors";
 import { DomainError, errorMessage } from "@/utils/errors/domain.errors";
 import { directoryExists } from "@/utils/filesystem/directory.utils";
+
 import { inferFieldsFromConfig, isBlankConfigValue, markSecretPresence, redactSecretValues, withoutKeys } from "./config-fields.utils";
 import { reloadPlugin } from "./lifecycle.service";
-import { directoryNameOf, type PluginManagerState, pluginDirectoryOf } from "./state.utils";
+import { directoryNameOf, pluginDirectoryOf, type PluginManagerState } from "./state.utils";
 
 type ConfigDefinition = NonNullable<ReturnType<PluginRegistry["getConfigDefinition"]>>;
 

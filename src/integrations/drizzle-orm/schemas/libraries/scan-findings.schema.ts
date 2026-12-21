@@ -1,8 +1,10 @@
 import { sql } from "drizzle-orm";
 import { check, index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
+
 import { SCAN_FINDING_REASONS, SCAN_FINDING_SOURCES } from "@/integrations/drizzle-orm/constants/scan-findings.constants";
 import { nullableTableRef, tableRef, timestampColumns } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { mediaFiles } from "@/integrations/drizzle-orm/schemas/media/media-files.schema";
+
 import { libraries } from "./libraries.schema";
 
 /**

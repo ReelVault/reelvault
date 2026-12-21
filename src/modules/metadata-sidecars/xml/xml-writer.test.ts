@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { writeXmlDocument } from "./xml.writer";
+
 import { readXmlDocument } from "./xml-document.reader";
 import { readXmlChildObject, readXmlObject, readXmlText, readXmlTexts } from "./xml-value.reader";
+import { writeXmlDocument } from "./xml.writer";
 
 describe("writeXmlDocument", () => {
 	test("escapes values and produces a readable document", async () => {

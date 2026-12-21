@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+
 import { toLifecycleError } from "./plugin-loader.utils";
 
 test("gives an exotic lifecycle throw a stable failure code and keeps its cause", () => {

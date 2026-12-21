@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
+
 import { systemSettingsStore } from "@/config/system-settings.store";
+
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import {
 	assertPluginHttpQuota,

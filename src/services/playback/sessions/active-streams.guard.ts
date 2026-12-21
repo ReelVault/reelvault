@@ -1,4 +1,5 @@
 import type { ErrorCode } from "@reelvault/sdk/common";
+
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { DomainError } from "@/utils/errors/domain.errors";
 

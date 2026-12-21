@@ -1,5 +1,6 @@
 import type { User } from "@reelvault/sdk/common";
 import { Elysia } from "elysia";
+
 import { isPublicGetRequest } from "@/api/utils/route-classification.utils";
 import { recordSecurityEvent } from "@/services/admin/audit/security-audit.utils";
 import { type ResolvedSession, sessionResolver } from "@/services/auth/sessions/session-resolver.service";
@@ -8,6 +9,7 @@ import { assertViewerProfileKnown } from "@/services/users/ratings/content-ratin
 import { assertProfileId, DomainError } from "@/utils/errors/domain.errors";
 import { updateLogContextIdentity } from "@/utils/logging/log-context.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
+
 import { extractAuthCookiesForRequest } from "./auth-cookies.utils";
 import { assertAuthRequestOrigin, assertPresentOriginAllowed } from "./auth-origin.guard";
 

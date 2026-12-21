@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+
 import { pluginGrantsRepository } from "@/repositories/plugins/plugin-grants.repository";
 import {
 	type PluginConsent,
@@ -6,6 +7,7 @@ import {
 	pluginGrantsService,
 	pluginPermissionsHash,
 } from "@/services/plugins/plugin-grants.service";
+
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 
 useTestDatabase();

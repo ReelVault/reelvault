@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { SubtitleFileCleaner } from "./subtitle-file.cleaner";
 
 function createCleaner({

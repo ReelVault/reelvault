@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+
 import { type PluginHttpRequest, type PluginHttpRoute, sse } from "@reelvault/sdk/plugin";
 import { Type } from "@sinclair/typebox";
+
 import { PluginRouteRegistry, type ResolvedPluginRoute } from "./plugin.routes";
 
 const objectSchema = Type.Record(Type.String(), Type.Unknown());

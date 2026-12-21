@@ -1,4 +1,5 @@
 import { isAbsolute } from "node:path";
+
 import { systemResourcesService } from "@/config/system-resources.service";
 import { type ImageOwnerTarget, imageRepository, type PersistedImageInput } from "@/repositories/images/images.repository";
 import type { ImageOwnerRef } from "@/repositories/images/images.types";
@@ -14,6 +15,7 @@ import type { CatalogImageType } from "@/utils/images/image-storage.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { BatchGarbageCollector } from "@/utils/memory/mem.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+
 import type { UploadedImage } from "./image-upload.service";
 import { type ImageDownloadPipeline, imageDownloadPipeline } from "./processing/image-download.pipeline";
 

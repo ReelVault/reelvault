@@ -1,5 +1,7 @@
 import { join } from "node:path";
+
 import type { PlaybackDecision, TranscodeConfig } from "@reelvault/sdk/common";
+
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { normalizePath } from "@/utils/filesystem/path.utils";
 

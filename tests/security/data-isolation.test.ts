@@ -1,5 +1,7 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+
 import { eq } from "drizzle-orm";
+
 import { env } from "@/config/env.config";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { twoFactors, users } from "@/integrations/drizzle-orm/schemas/auth/auth.schema";
@@ -16,6 +18,7 @@ import { twoFactorRepository } from "@/repositories/auth/two-factor.repository";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { notificationsService } from "@/services/notifications/core/notifications.service";
 import { PROFILE_UNLOCK_COOKIE, profilePinFingerprint, signProfileUnlock } from "@/utils/profiles/profile-unlock.utils";
+
 import { installSessionStub, prepareSecuritySuite, send } from "./security.helper";
 
 /**

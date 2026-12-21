@@ -1,12 +1,14 @@
 import type { MetadataType } from "@reelvault/sdk/common";
+
 import { cosineSimilarity } from "@/utils/recommendation/recommendation-feature.utils";
+
+import type { RecommendationScore } from "./recommendation-score.utils";
 import {
 	RECOMMENDATION_MAX_ITEMS_PER_COLLECTION,
 	RECOMMENDATION_MAX_ITEMS_PER_CREATOR,
 	RECOMMENDATION_MIN_ITEMS_PER_GENRE,
 	RECOMMENDATION_MMR_LAMBDA,
 } from "./recommendation.constants";
-import type { RecommendationScore } from "./recommendation-score.utils";
 
 interface SlateCounts {
 	totalByType: Record<MetadataType, number>;

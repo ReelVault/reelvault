@@ -1,8 +1,10 @@
 import { sql } from "drizzle-orm";
 import { check, index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+
 import { idColumn, nullableTableRef, tableRef, timestampColumns } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { images } from "@/integrations/drizzle-orm/schemas/images/images.schema";
 import { createProviderJunction, createRatingsJunction } from "@/integrations/drizzle-orm/utils/junction.utils";
+
 import { seasons } from "./seasons.schema";
 
 export const episodes = sqliteTable(

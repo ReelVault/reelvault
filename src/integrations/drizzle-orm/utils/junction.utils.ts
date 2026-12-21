@@ -6,13 +6,14 @@ import {
 	integer,
 	primaryKey,
 	real,
+	sqliteTable,
 	type SQLiteTableExtraConfigValue,
 	type SQLiteTableWithColumns,
 	type SQLiteTextBuilder,
-	sqliteTable,
 	text,
 	uniqueIndex,
 } from "drizzle-orm/sqlite-core";
+
 import { idColumn, tableRef, timestampColumns } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { providers } from "@/integrations/drizzle-orm/schemas/catalog/providers.schema";
 import { DomainError } from "@/utils/errors/domain.errors";

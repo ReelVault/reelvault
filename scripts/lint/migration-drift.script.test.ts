@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { registryFindings } from "./migration-drift.script";
 
 const released = "20261211010220_1.6.1_release";

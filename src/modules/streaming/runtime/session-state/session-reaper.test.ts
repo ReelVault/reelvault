@@ -1,14 +1,17 @@
 import { describe, expect, test } from "bun:test";
+
 import { spawn } from "bun";
+
 import { MINUTE } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { SessionSeeker } from "@/modules/streaming/seeking/session.seeker";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
+
 import { stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { createMockPlaybackDecision } from "../../../../../tests/helpers/streaming.helper";
+import { SessionReservationTracker } from "./session-reservation.tracker";
 import { type AuthSessionSweepResult, SessionReaper } from "./session.reaper";
 import { SessionStore } from "./session.store";
-import { SessionReservationTracker } from "./session-reservation.tracker";
 
 /** Lets the reaper's detached sweep tasks (synchronous SQLite under the hood) run to completion. */
 async function flushDetachedTasks(): Promise<void> {

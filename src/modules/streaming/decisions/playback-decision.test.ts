@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
+
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { parseCapabilities } from "@/modules/streaming/sessions/session-request.mapper";
+
 import { decidePlaybackMode } from "./playback-decision.resolver";
 
 afterEach(() => systemSettingsStore.clearRuntimeValues());

@@ -1,6 +1,8 @@
 import { basename } from "node:path";
+
 import type { SidecarFormatAdapter } from "@/modules/metadata-sidecars/formats/sidecar-format.adapter";
 import { getSidecarMediaKind, REELVAULT_SNAPSHOT_SUFFIX } from "@/modules/metadata-sidecars/saver/sidecar-path.policy";
+import { SIDECAR_SNAPSHOT_SCHEMA_VERSION } from "@/modules/metadata-sidecars/sidecar-snapshot.builder";
 import type {
 	CanonicalSidecarDocument,
 	SidecarFormatInput,
@@ -8,10 +10,9 @@ import type {
 	SidecarSnapshotDocument,
 	SidecarWriteResult,
 } from "@/modules/metadata-sidecars/sidecar.types";
-import { SIDECAR_SNAPSHOT_SCHEMA_VERSION } from "@/modules/metadata-sidecars/sidecar-snapshot.builder";
-import { writeXmlDocument, writeXmlIfChanged } from "@/modules/metadata-sidecars/xml/xml.writer";
 import { loadXmlDocumentFile } from "@/modules/metadata-sidecars/xml/xml-document.reader";
 import { readXmlObject, readXmlText } from "@/modules/metadata-sidecars/xml/xml-value.reader";
+import { writeXmlDocument, writeXmlIfChanged } from "@/modules/metadata-sidecars/xml/xml.writer";
 import { safeParseJson } from "@/utils/text/json.utils";
 import { isRecord } from "@/utils/types/type.utils";
 

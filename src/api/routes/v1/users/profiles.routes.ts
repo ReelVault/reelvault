@@ -16,6 +16,7 @@ import {
 	UpdateProfileSchema,
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
+
 import { ACCOUNT_SECURITY_WINDOW_MS } from "@/api/api.constants";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";

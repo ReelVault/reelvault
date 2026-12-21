@@ -1,13 +1,15 @@
 import type { CompanyFilters, CompanySorting, Metadata } from "@reelvault/sdk/common";
 import { and, desc, eq } from "drizzle-orm";
+
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { filterLike } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import type { QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
-import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "@/repositories/catalog/metadata-filters.utils";
+import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
+
 import { defineNamedEntityRepository } from "./named-entity-repository.factory";
 import { type MetadataNewContentFields, withNewContentFields } from "./new-content.mapper";
 

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { explainQueryPlan } from "../../../tests/helpers/query-plan.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";

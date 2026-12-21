@@ -1,11 +1,14 @@
 import { expect, test } from "bun:test";
+
 import { eq } from "drizzle-orm";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import {
 	type MetadataRefreshDependencies,
 	MetadataRefreshService,
 	type MetadataRefreshTrigger,
 } from "@/services/catalog/metadata/refresh/metadata-refresh.service";
+
 import { insertMovieMediaFile } from "../../../../../tests/helpers/media.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 

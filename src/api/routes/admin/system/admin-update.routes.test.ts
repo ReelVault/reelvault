@@ -1,6 +1,8 @@
 import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
+
 import type { AdminUpdateInstallAllPlan } from "@reelvault/sdk/common";
 import { Elysia } from "elysia";
+
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { auth } from "@/integrations/better-auth/better-auth.config";
 import type { AdminAuditRecord } from "@/services/admin/audit/audit-context.types";
@@ -9,6 +11,7 @@ import type { UpdateActionPlan } from "@/services/updates/install/update-preview
 import { updateHistoryService } from "@/services/updates/update-history.service";
 import { updateInstallService } from "@/services/updates/update-install.service";
 import { DomainError } from "@/utils/errors/domain.errors";
+
 import { stubNoProfileSessionLocks } from "../../../../../tests/helpers/better-auth-session.helper";
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../../tests/helpers/module-mock.helper";

@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+
 import { Elysia } from "elysia";
+
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { auth } from "@/integrations/better-auth/better-auth.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
+
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { adminLiveSessionsRoutes } from "./admin-live-sessions.routes";

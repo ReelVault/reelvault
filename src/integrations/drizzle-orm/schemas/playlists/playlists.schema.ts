@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+
 import { idColumn, tableRef, timestampColumns } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { profiles } from "@/integrations/drizzle-orm/schemas/users/profiles.schema";
 
@@ -28,6 +29,8 @@ export const playlists = sqliteTable(
 	},
 	(t) => [
 		index("playlists_profile_created_idx").on(t.profileId, t.createdAt, t.id),
-		uniqueIndex("playlists_profile_default_unique").on(t.profileId).where(sql`${t.kind} = 'watchlist'`),
+		uniqueIndex("playlists_profile_default_unique")
+			.on(t.profileId)
+			.where(sql`${t.kind} = 'watchlist'`),
 	],
 );

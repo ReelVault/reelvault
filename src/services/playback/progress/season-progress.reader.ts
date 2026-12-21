@@ -1,10 +1,12 @@
 import type { PlaybackProgressItem, SeasonProgress } from "@reelvault/sdk/common";
+
 import { findCardContentRatings } from "@/repositories/catalog/metadata/content-rating.reader";
 import { playbackRepository } from "@/repositories/playback/playback.repository";
 import type { SeasonProgressRow } from "@/repositories/playback/progress.repository";
 import { resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { isRatingAllowed } from "@/services/users/ratings/content-rating.service";
 import { groupBy, unique } from "@/utils/array/array.utils";
+
 import { getPlaybackItemStatus } from "./playback-status.utils";
 
 const EMPTY_PROGRESS: SeasonProgress = { watchedCount: 0, totalCount: 0, percent: null };

@@ -1,5 +1,6 @@
 import type { ProfilePreferences, UpdateProfilePreferences } from "@reelvault/sdk/common";
 import { and, eq, inArray } from "drizzle-orm";
+
 import {
 	DEFAULT_EPISODE_ORDER_MODE,
 	DEFAULT_NEXT_UP_RULES,
@@ -16,8 +17,8 @@ import { profileDefaultPreferences } from "@/config/profile-default-preferences.
 import {
 	isProfilePreferenceKey,
 	NULLABLE_PREFERENCE_KEYS,
-	type ProfilePreferenceKey,
 	parseProfilePreference,
+	type ProfilePreferenceKey,
 	serializeProfilePreference,
 } from "@/config/profile-preferences.definitions";
 import { MINUTE } from "@/config/server/server.constants";

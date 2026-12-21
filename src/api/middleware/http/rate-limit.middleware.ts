@@ -1,4 +1,5 @@
 import { Elysia } from "elysia";
+
 import { isHealthPath, isImageAssetPath, isPlaybackSegmentPath, isPluginUiPath, isV1Path } from "@/api/utils/route-classification.utils";
 import { effectiveRouteMax } from "@/config/rate-limit-overrides.utils";
 import { serverConfig } from "@/config/server/server.config";

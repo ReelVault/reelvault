@@ -1,6 +1,8 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { join } from "node:path";
+
 import type { Logger } from "@reelvault/sdk/common";
+
 import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import {
@@ -8,6 +10,7 @@ import {
 	scanFilesWithStats as actualScanFilesWithStats,
 } from "@/utils/filesystem/directory.utils";
 import { deleteFile as actualDeleteFile } from "@/utils/filesystem/file.utils";
+
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";

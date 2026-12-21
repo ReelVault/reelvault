@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
+
 import { systemSettingsStore } from "@/config/system-settings.store";
+
 import { createNotificationCoalescer } from "./notification-coalescer.service";
 import type { CoalesceItem } from "./notification-coalescer.types";
 

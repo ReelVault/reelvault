@@ -1,11 +1,13 @@
 import type { Permission } from "@reelvault/sdk/common";
+
 import type { DownloadStatus } from "@/integrations/drizzle-orm/constants/downloads.constants";
 import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { applyFields, includesField, type ParsedFieldsConfig, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { downloadsRepository } from "@/repositories/downloads/downloads.repository";
 import { contentRatingPolicyForProfile } from "@/services/users/ratings/content-rating.service";
+
+import { displayOf, type DownloadDisplayFields, type DownloadJobView, toDownloadView } from "./download-view.mapper";
 import { getStorageQuota, type StorageQuota } from "./download.runner";
-import { type DownloadDisplayFields, type DownloadJobView, displayOf, toDownloadView } from "./download-view.mapper";
 
 /** A profile's download page is bounded independently of the system-wide pagination default. */
 const DOWNLOADS_PAGE_DEFAULT_LIMIT = 20;

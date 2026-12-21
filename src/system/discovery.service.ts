@@ -1,7 +1,9 @@
 import { type NetworkInterfaceInfo, networkInterfaces } from "node:os";
 import { join } from "node:path";
+
 import { SERVER_DISCOVERY_PROBE, type ServerDiscoveryReply } from "@reelvault/sdk/common";
 import type { udp } from "bun";
+
 import { env } from "@/config/env.config";
 import { bootConfig } from "@/config/server/boot.config";
 import { serverConfig } from "@/config/server/server.config";

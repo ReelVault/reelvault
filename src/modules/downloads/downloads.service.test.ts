@@ -2,9 +2,11 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+
 import { rejectPluginHook } from "@reelvault/sdk/plugin";
 import { sleep, spawn } from "bun";
 import { eq } from "drizzle-orm";
+
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { systemSettingsStore } from "@/config/system-settings.store";
@@ -24,12 +26,13 @@ import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { fileExists } from "@/utils/filesystem/file.utils";
 import { downloadsProcessWorker } from "@/workers/definitions/downloads/downloads-process.worker";
 import { workerService } from "@/workers/worker.service";
+
 import { insertProfilePolicies, selectNotifications } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { waitFor } from "../../../tests/helpers/wait.helper";
-import { type DownloadRunContext, loadPendingDownload, runClaimedDownload } from "./download.runner";
 import { downloadPartialFileName } from "./download-files.utils";
 import { downloadDirectoryForPath } from "./download-storage.utils";
+import { type DownloadRunContext, loadPendingDownload, runClaimedDownload } from "./download.runner";
 import { downloadsService } from "./downloads.service";
 
 type DownloadInsert = typeof schema.downloads.$inferInsert;

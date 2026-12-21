@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
+
 import { spawn } from "bun";
+
 import { SessionStore } from "@/modules/streaming/runtime/session-state/session.store";
+
 import { createMockPlaybackDecision } from "../../../../tests/helpers/streaming.helper";
 import { SessionSeeker } from "./session.seeker";
 

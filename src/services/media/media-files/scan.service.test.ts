@@ -2,10 +2,13 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { sleep } from "bun";
+
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import type { FFProbeResult } from "@/integrations/ffprobe/ffprobe.types";
 import { videoParser } from "@/modules/scanner/probe/video-parser.service";
+
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { selectMediaFiles } from "../../../../tests/helpers/rows.fixture";

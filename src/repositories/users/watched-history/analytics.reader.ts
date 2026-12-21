@@ -1,11 +1,13 @@
-import { and, desc, eq, gte, inArray, lt, type SQL, type Subquery, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lt, type SQL, sql, type Subquery } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { metadataImageOn, metadataOn, posterImagesOn } from "@/integrations/drizzle-orm/utils/join-conditions.utils";
 import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "@/repositories/catalog/metadata-filters.utils";
 import { topBy } from "@/utils/array/array.utils";
 import { formatDateOnly } from "@/utils/time/time.utils";
+
 import type { TopWatchedRow } from "./top-media.mapper";
 
 /** The per-title totals a most-watched list ranks, computed by {@link findTopWatchedMedia} or {@link findTopPlayedMedia}. */

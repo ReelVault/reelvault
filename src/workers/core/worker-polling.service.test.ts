@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
+
 import type { WorkerDefinition } from "@reelvault/sdk/common";
 import { eq } from "drizzle-orm";
+
 import { systemResourcesService } from "@/config/system-resources.service";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -8,12 +10,13 @@ import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-j
 import { metadataRefreshCoordinator } from "@/services/catalog/metadata/refresh/metadata-refresh.coordinator";
 // The service singleton installs the production runtime at import; the test restores it afterwards.
 import { workerService } from "@/workers/worker.service";
-import { type WorkerClaimPacing, withClaimPacing } from "@/workers/worker.types";
+import { withClaimPacing, type WorkerClaimPacing } from "@/workers/worker.types";
+
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { createMockWorkerRuntime } from "../../../tests/helpers/worker-runtime.helper";
-import { setWorkerRuntime } from "./worker.runtime";
 import { WorkerPollingService } from "./worker-polling.service";
+import { setWorkerRuntime } from "./worker.runtime";
 
 // Pending, claimed and running jobs run against the migrated test database through the real claim.
 // The worker pool is the one fake: it starts threads, so the fake records what would start and keeps the slot count.

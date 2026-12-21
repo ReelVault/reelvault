@@ -1,11 +1,14 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
+
 import { sleep } from "bun";
+
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { MIB } from "@/utils/bytes/bytes.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
+
 import { extractArchiveInWorker } from "./plugin-package-extract.runner";
 import { pluginPackageTempDirectory } from "./plugin-package-temp.utils";
 import { createTarStreamExtractor } from "./tar.extractor";

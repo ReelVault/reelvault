@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
+
 import type { Logger } from "@reelvault/sdk/common";
+
 import { serverConfig } from "@/config/server/server.config";
 import { LIBRARY_SCAN_PRIORITY, MINUTE } from "@/config/server/server.constants";
 import { systemSettingsStore } from "@/config/system-settings.store";
@@ -9,6 +11,7 @@ import type { ScanCheckpoint } from "@/repositories/libraries/scan-state.reposit
 import type { ScanProgress } from "@/repositories/workers/worker-operation/scan-progress.types";
 import type { LocalLibraryWithRelations } from "@/utils/media/library.types";
 import { setWorkerRuntime } from "@/workers/core/worker.runtime";
+
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { createMockWorkerRuntime, restoreWorkerRuntime } from "../../../../tests/helpers/worker-runtime.helper";
 import { enqueueLibraryScan, type LibraryScanTaskDependencies, libraryScanWorker, scanLibraryTask } from "./library-scan.worker";

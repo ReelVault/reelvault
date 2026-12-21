@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { clamp, roundTo } from "./math.utils";
 
 describe("clamp", () => {

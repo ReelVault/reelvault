@@ -1,6 +1,8 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
+
 import type { CreatePlaybackSession } from "@reelvault/sdk/common";
 import { eq } from "drizzle-orm";
+
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { SOFTWARE_HWACCEL } from "@/integrations/ffmpeg/capabilities/hwaccel.utils";
@@ -8,6 +10,7 @@ import { profilePreferencesRepository } from "@/repositories/users/profiles/prof
 import { SeriesPreferencesService } from "@/services/playback/preferences/series-preferences.service";
 import { unrestrictedPolicy } from "@/services/users/profiles/profile-policy.service";
 import { pluginPlaybackBus } from "@/system/extensions/plugin.playback";
+
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { insertEpisodes, insertLibraries, insertMediaFiles, insertMetadata, insertSeasons } from "../../../../tests/helpers/rows.fixture";

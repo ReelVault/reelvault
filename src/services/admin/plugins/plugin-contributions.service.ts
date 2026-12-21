@@ -1,5 +1,6 @@
 import type { PluginContributionsView } from "@reelvault/sdk/common";
 import type { PluginManifest } from "@reelvault/sdk/plugin";
+
 import { getPluginHttpQuotaUsage } from "@/plugins/capabilities/plugin.http";
 import type { PluginScopeRuntimeContributions } from "@/plugins/lifecycle/host/plugin.scope";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";

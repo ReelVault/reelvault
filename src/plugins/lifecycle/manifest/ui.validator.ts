@@ -6,7 +6,9 @@ import {
 	PLUGIN_UI_PAGE_PATH_PATTERN,
 	type PluginUiManifest,
 } from "@reelvault/sdk/plugin";
+
 import { isNonEmptyString, isRecord } from "@/utils/types/type.utils";
+
 import {
 	assertConfinedRelativeString,
 	assertKnownDialog,

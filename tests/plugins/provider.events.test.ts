@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
+
 import type { MetadataProvider, PluginManifest, PluginRuntime, ReelVaultPlugin } from "@reelvault/sdk/plugin";
+
 import { useTestDatabase } from "../helpers/test-database.helper";
 
 const { pluginEventBus } = await import("@/system/extensions/plugin.events");

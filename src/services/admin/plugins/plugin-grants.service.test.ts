@@ -1,9 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
+
 import { PluginGrantViewSchema } from "@reelvault/sdk/common";
 import type { PluginManifest } from "@reelvault/sdk/plugin";
 import { Value } from "@sinclair/typebox/value";
+
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
 import { consentFromManifest, pluginGrantsService } from "@/services/plugins/plugin-grants.service";
+
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { approvePluginGrant, getPluginGrant, revokePluginGrant } from "./plugin-grants.service";

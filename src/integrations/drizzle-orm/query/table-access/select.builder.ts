@@ -1,6 +1,8 @@
 import type { SQL } from "drizzle-orm";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTables, DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+
 import type { SelectManyParams, TableAccessBase, TableSelect } from "./table-access.types";
 
 export function tableQuery<TTable extends DatabaseTables>(repository: TableAccessBase<TTable>, tx?: DatabaseTransaction) {

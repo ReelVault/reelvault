@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
+
 import { insertMetadata, insertPeople, selectPeople } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { peopleRepository } from "./people.repository";

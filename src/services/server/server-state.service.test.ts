@@ -1,7 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
+
 import type { User } from "@reelvault/sdk/common";
+
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
+
 import type { MethodStub } from "../../../tests/helpers/method-stub.helper";
 import { insertProfilePolicies, insertProfiles, insertUsers } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";

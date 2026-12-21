@@ -3,11 +3,14 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import type { PlaybackDecision, TranscodeConfig } from "@reelvault/sdk/common";
-import { type Subprocess, spawn } from "bun";
-import { SessionStore } from "@/modules/streaming/runtime/session-state/session.store";
+import { spawn, type Subprocess } from "bun";
+
 import { SessionReservationTracker } from "@/modules/streaming/runtime/session-state/session-reservation.tracker";
+import { SessionStore } from "@/modules/streaming/runtime/session-state/session.store";
 import type { StreamingSession } from "@/modules/streaming/streaming.types";
+
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { createMockPlaybackDecision } from "../../../../tests/helpers/streaming.helper";

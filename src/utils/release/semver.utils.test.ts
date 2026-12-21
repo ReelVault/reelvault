@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+
 import { SERVER_VERSION } from "@/config/version.constants";
+
 import { seededRandom } from "../../../tests/helpers/random.helper";
 import { isNewerVersion, minServerVersionError, requiresNewerServer } from "./semver.utils";
 

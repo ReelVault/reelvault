@@ -1,7 +1,9 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+
 import type { LibraryPathPolicies } from "@/repositories/libraries/reads.reader";
+
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { useTempDir } from "../../../../tests/helpers/temp-dir.helper";
 import { FileScannerService } from "./file.scanner";

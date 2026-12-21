@@ -1,5 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test";
+
 import { systemSettingsStore } from "@/config/system-settings.store";
+
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { type DetectedHwaccel, getCandidateHwaccels, hardwareDecodeArgs, withDevice } from "./hwaccel.utils";
 

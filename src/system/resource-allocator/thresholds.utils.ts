@@ -1,5 +1,6 @@
 import { serverConfig } from "@/config/server/server.config";
 import type { SystemPressure } from "@/system/server-rescue.service";
+
 import type { AlertDraft, ResourceSnapshot } from "./resource-allocator.types";
 
 /**

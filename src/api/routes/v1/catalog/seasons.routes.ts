@@ -7,6 +7,7 @@ import {
 	SeasonSchema,
 	SeasonSortingSchema,
 } from "@reelvault/sdk/common";
+
 import { createCatalogResourceRoutes, type DetailIncludeContext } from "@/api/routes/v1/shared/create-catalog-resource.routes";
 import { SeasonIdParams } from "@/api/schemas/common/route-params.schema";
 import { episodesService } from "@/services/catalog/episodes.service";

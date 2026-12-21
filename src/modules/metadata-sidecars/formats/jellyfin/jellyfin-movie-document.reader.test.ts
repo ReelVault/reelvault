@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { JellyfinFormatAdapter } from "./jellyfin-format.adapter";
 
 const adapter = new JellyfinFormatAdapter();

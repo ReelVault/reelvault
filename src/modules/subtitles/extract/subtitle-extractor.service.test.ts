@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { sleep } from "bun";
+
 import type { SubtitleStorageMode } from "@/config/definitions/streaming.definitions";
 import { systemResourcesService } from "@/config/system-resources.service";
 import {
@@ -13,6 +15,7 @@ import {
 } from "@/modules/subtitles/files/subtitle-storage.utils";
 import { CancellationError } from "@/utils/async/cancellation.utils";
 import { removeTree } from "@/utils/filesystem/directory.utils";
+
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { waitFor } from "../../../../tests/helpers/wait.helper";
 import { SubtitleExtractorService } from "./subtitle-extractor.service";

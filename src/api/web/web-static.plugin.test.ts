@@ -13,7 +13,7 @@ import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { getFileStats } from "@/utils/filesystem/file.utils";
 
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
-import { buildWebStaticRoutes, type WebStaticRouteHandler, webStaticPlugin } from "./web-static.plugin";
+import { buildWebStaticRoutes, webStaticPlugin, type WebStaticRouteHandler } from "./web-static.plugin";
 
 let statCalls = 0;
 let statFailureSuffix: string | undefined;

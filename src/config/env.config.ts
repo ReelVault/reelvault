@@ -16,8 +16,10 @@ import {
 	writeSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+
 import { type SchemaOptions, type TSchema, Type } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
+
 import { constantTimeEquals } from "@/utils/crypto/crypto.utils";
 import { DomainError, errorMessage } from "@/utils/errors/domain.errors";
 import { cookieDomainIssue } from "@/utils/http/cookie-domain.validator";

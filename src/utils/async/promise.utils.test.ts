@@ -3,7 +3,9 @@ import { getEventListeners } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { type BunFile, file, write } from "bun";
+
 import { checkPropertyAsync, custom } from "../../../tests/helpers/property.helper";
 import { CancellationError } from "./cancellation.utils";
 import { createSemaphore, mapConcurrent, PromiseTimeoutError, raceWithAbort, waitForFile, withTimeoutIfThenable } from "./promise.utils";

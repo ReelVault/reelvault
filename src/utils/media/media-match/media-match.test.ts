@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+
 import { SystemResourcesService } from "@/config/system-resources.service";
+
 import { budgetsFromMemory } from "../../../../tests/helpers/budgets.helper";
 import { checkProperty, custom, stringOf } from "../../../../tests/helpers/property.helper";
 import { seededRandom } from "../../../../tests/helpers/random.helper";

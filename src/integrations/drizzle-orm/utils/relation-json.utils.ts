@@ -1,5 +1,6 @@
-import { type SQL, type SQLChunk, sql } from "drizzle-orm";
+import { type SQL, sql, type SQLChunk } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
+
 import { safeParseJson } from "@/utils/text/json.utils";
 import { isRecord } from "@/utils/types/type.utils";
 

@@ -1,7 +1,9 @@
 import { mediaMarkerSources, mediaMarkerTypes } from "@reelvault/sdk/common";
 import { sql } from "drizzle-orm";
 import { check, index, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
+
 import { idColumn, tableRef, timestampColumns } from "@/integrations/drizzle-orm/query/database-helper.utils";
+
 import { mediaFiles } from "./media-files.schema";
 
 export const mediaMarkers = sqliteTable(

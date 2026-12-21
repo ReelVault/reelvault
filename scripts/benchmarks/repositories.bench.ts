@@ -1,14 +1,16 @@
 import { bench, fmtMs, printTable, suiteArgs, summarizeLatencies, task } from "benchkit";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { episodesRepository } from "@/repositories/catalog/episodes.repository";
-import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { clearSimilarIdsCache } from "@/repositories/catalog/metadata/metadata-recommendations.reader";
+import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { moviesRepository } from "@/repositories/catalog/movies.repository";
 import { peopleRepository } from "@/repositories/catalog/people.repository";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { playbackRepository } from "@/repositories/playback/playback.repository";
 import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
+
 import { seedCatalog } from "./lib/seed.utils";
 
 export const meta = {

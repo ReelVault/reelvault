@@ -9,6 +9,7 @@ import {
 	type WatchedHistorySorting,
 	type WatchedHistoryWithRelations,
 } from "@reelvault/sdk/common";
+
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
 import {
@@ -21,6 +22,7 @@ import { contentRatingPolicyForProfile } from "@/services/users/ratings/content-
 import { assertProfileId } from "@/utils/errors/domain.errors";
 import { assertPaginationMode } from "@/utils/http/pagination.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+
 import { watchedHistoryLog } from "./watched-history.logger";
 
 export function clearCache(profileId?: string): void {

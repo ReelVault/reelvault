@@ -2,11 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { cpSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { desc, eq, gt } from "drizzle-orm";
+
 import { MIGRATIONS_DIR } from "@/integrations/drizzle-orm/constants/migrations.constants";
 import { DatabaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
+
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { backfillRatingValue, findRatingValueDrift, refreshRatingValue } from "./rating-value.writer";

@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+
 import type { EpisodeOrdering } from "@/config/playback-rules.config";
+
 import { effectiveEpisodeOrder, orderEpisodes, resolveEpisodeOrdering } from "./episode-order.resolver";
 
 // Deliberately out of order: airing is c (1,2), a (2,1), b (1,1); absolute is a (1), b (2), c (3).

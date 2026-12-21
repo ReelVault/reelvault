@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+
 import { NULLABLE_PREFERENCE_KEYS } from "./profile-preferences.definitions";
 
 // A cleared language is stored as "" by the settings API, pruned from the

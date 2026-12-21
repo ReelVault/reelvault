@@ -1,4 +1,5 @@
 import { DEFAULT_BROWSER_CAPABILITIES } from "@reelvault/sdk/common";
+
 import {
 	AUDIO_CODEC_MAP,
 	HDR_TRANSFER_ALLOWLIST,

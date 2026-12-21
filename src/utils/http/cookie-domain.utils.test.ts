@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+
 import { env } from "@/config/env.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
+
 import { getCookieDomainFromOrigin, rewriteCookieDomain } from "./cookie-domain.utils";
 
 const originalCookieDomain = env.APP_COOKIE_DOMAIN;

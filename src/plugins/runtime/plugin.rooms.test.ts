@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+
 import {
 	PLUGIN_ROOM_MAX_MEMBERS,
 	PLUGIN_ROOM_MAX_MESSAGE_BYTES,
@@ -6,7 +7,9 @@ import {
 	PLUGIN_ROOM_TTL_MS,
 } from "@reelvault/sdk/common/plugin-runtime-limits";
 import type { PluginRoomMessage } from "@reelvault/sdk/plugin";
+
 import { DomainError } from "@/utils/errors/domain.errors";
+
 import { closePluginRooms, createPluginRooms } from "./plugin.rooms";
 
 const PLUGIN_ID = "org.reelvault.test-rooms";

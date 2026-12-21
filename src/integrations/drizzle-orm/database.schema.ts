@@ -10,10 +10,10 @@ import * as companies from "@/integrations/drizzle-orm/schemas/catalog/companies
 import * as episodes from "@/integrations/drizzle-orm/schemas/catalog/episodes.schema";
 import * as genres from "@/integrations/drizzle-orm/schemas/catalog/genres.schema";
 import * as keywords from "@/integrations/drizzle-orm/schemas/catalog/keywords.schema";
-import * as metadata from "@/integrations/drizzle-orm/schemas/catalog/metadata.schema";
 import * as metadataExternalIds from "@/integrations/drizzle-orm/schemas/catalog/metadata-external-ids.schema";
 import * as metadataProviderSettings from "@/integrations/drizzle-orm/schemas/catalog/metadata-provider-settings.schema";
 import * as metadataStats from "@/integrations/drizzle-orm/schemas/catalog/metadata-stats.schema";
+import * as metadata from "@/integrations/drizzle-orm/schemas/catalog/metadata.schema";
 import * as movies from "@/integrations/drizzle-orm/schemas/catalog/movies.schema";
 import * as people from "@/integrations/drizzle-orm/schemas/catalog/people.schema";
 import * as providers from "@/integrations/drizzle-orm/schemas/catalog/providers.schema";
@@ -55,9 +55,9 @@ import * as profiles from "@/integrations/drizzle-orm/schemas/users/profiles.sch
 import * as userRatings from "@/integrations/drizzle-orm/schemas/users/user-ratings.schema";
 import * as watchedHistory from "@/integrations/drizzle-orm/schemas/users/watched-history.schema";
 import * as watchlist from "@/integrations/drizzle-orm/schemas/users/watchlist.schema";
-import * as worker from "@/integrations/drizzle-orm/schemas/workers/worker.schema";
 import * as workerOperations from "@/integrations/drizzle-orm/schemas/workers/worker-operations.schema";
 import * as workerSchedules from "@/integrations/drizzle-orm/schemas/workers/worker-schedules.schema";
+import * as worker from "@/integrations/drizzle-orm/schemas/workers/worker.schema";
 
 export const schema = {
 	...adminAudit,

@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
+
 import { which } from "bun";
+
 import { serverConfig } from "@/config/server/server.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
+
 import { assertFFProbeAvailable } from "./ffprobe.environment";
 
 describe("FFprobe integration", () => {

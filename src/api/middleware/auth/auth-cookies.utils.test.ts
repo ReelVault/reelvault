@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
+
 import { adaptRequestCookiesDetailed } from "@/utils/http/cookie-scheme.utils";
+
 import {
 	extractAuthCookies,
 	extractAuthCookiesForRequest,

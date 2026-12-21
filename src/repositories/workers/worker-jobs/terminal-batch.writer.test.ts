@@ -1,5 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
+
 import { workerSchedulesRepository } from "@/repositories/workers/worker-schedules.repository";
+
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { withTopLevelTransactionCount } from "../../../../tests/helpers/transaction-count.helper";
 import type { ScheduleFold } from "./claims.writer";
@@ -54,19 +56,16 @@ function seedFixtures(count: number): void {
 }
 
 function completions(count: number): TerminalBatchEntry[] {
-	return Array.from(
-		{ length: count },
-		(_, index): TerminalBatchEntry => ({
-			kind: "completed",
-			id: `job-${index}`,
-			operationId: "op-1",
-			runnerId: "runner-1",
-			claimToken: `token-${index}`,
-			result: JSON.stringify({ index }),
-			now: new Date("2026-01-01T00:00:01Z"),
-			schedule: COMPLETION,
-		}),
-	);
+	return Array.from({ length: count }, (_, index): TerminalBatchEntry => ({
+		kind: "completed",
+		id: `job-${index}`,
+		operationId: "op-1",
+		runnerId: "runner-1",
+		claimToken: `token-${index}`,
+		result: JSON.stringify({ index }),
+		now: new Date("2026-01-01T00:00:01Z"),
+		schedule: COMPLETION,
+	}));
 }
 
 function jobRow(id: string): JobRow {

@@ -6,7 +6,9 @@
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+
 import { fmtMs, metric, printTable, summarizeLatencies, task } from "benchkit";
+
 import { serverConfig } from "@/config/server/server.config";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { imageMaintenanceService } from "@/modules/images/image-maintenance.service";

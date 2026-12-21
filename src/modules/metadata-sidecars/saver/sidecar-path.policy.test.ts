@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { getSidecarMediaKind, getSidecarPathPolicy, KodiPathPolicy, ReelVaultPathPolicy } from "./sidecar-path.policy";
 
 describe("ReelVaultPathPolicy", () => {

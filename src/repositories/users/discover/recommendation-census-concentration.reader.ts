@@ -1,9 +1,11 @@
 import { sql } from "drizzle-orm";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { createLoopYielder } from "@/utils/async/event-loop.utils";
 import type { RecommendationDocumentFrequency } from "@/utils/recommendation/recommendation-document-frequency.utils";
 import { keywordGenreConcentration, type RecommendationFeatureStats } from "@/utils/recommendation/recommendation-feature.utils";
 import { RecommendationKeywordConcentrationBuilder } from "@/utils/recommendation/recommendation-keyword-concentration.utils";
+
 import { CENSUS_SLICE_MS, forEachRowYielding, iterateRows, type RecommendationClient } from "./recommendation-census-rows.reader";
 
 function readGlobalMeanRating(client: RecommendationClient): number {

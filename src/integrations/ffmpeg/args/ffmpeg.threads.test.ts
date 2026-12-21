@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
+
 import { systemResourcesService } from "@/config/system-resources.service";
+
 import { resolveDownloadThreads, resolveStreamingThreads } from "./ffmpeg.threads";
 
 const spies: Array<{ mockRestore(): void }> = [];

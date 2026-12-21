@@ -1,9 +1,12 @@
 import { describe, expect, test } from "bun:test";
+
 import { asc, eq } from "drizzle-orm";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { assertPresent } from "@/utils/errors/domain.errors";
+
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 
 const { client } = useTestDatabase();

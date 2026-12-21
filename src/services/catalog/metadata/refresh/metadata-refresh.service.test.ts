@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+
 import type { MetadataCandidate } from "@reelvault/sdk/common";
 import { sleep } from "bun";
+
 import { type MetadataRefreshDependencies, MetadataRefreshService } from "@/services/catalog/metadata/refresh/metadata-refresh.service";
 import type { SeasonImageTask } from "@/services/catalog/metadata/refresh/season-sync.utils";
 import type { ImageProcessingData } from "@/workers/definitions/images/image-processing.worker";

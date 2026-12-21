@@ -1,11 +1,14 @@
 import { join } from "node:path";
+
 import type { Logger } from "@reelvault/sdk/common";
 import type { PluginManifest } from "@reelvault/sdk/plugin";
+
 import { serverConfig } from "@/config/server/server.config";
 import { mapConcurrent, withTimeout } from "@/utils/async/promise.utils";
+
+import { type BlockedPlugin, dependencyFailedError } from "./plugin-loader.graph";
 import { loadPluginManifest } from "./plugin.manifest";
 import type { PluginRegistry } from "./plugin.registry";
-import { type BlockedPlugin, dependencyFailedError } from "./plugin-loader.graph";
 
 /** The loader slice needed to run one dependency batch; avoids a circular import. */
 export interface PluginBatchHost {

@@ -3,7 +3,9 @@ import { afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { Elysia } from "elysia";
+
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
 import { apiRouter } from "@/api/routes/api.routes";
@@ -16,6 +18,7 @@ import { clearConfirmations } from "@/services/admin/database/maintenance-confir
 import type { UpdateActionPlan } from "@/services/updates/install/update-preview.service";
 import { updateInstallService } from "@/services/updates/update-install.service";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
+
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";

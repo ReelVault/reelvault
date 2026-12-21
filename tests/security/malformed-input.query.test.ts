@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+
 import { prepareMalformedInputSuite, QUERY_STRINGS, sweep } from "./malformed-input.helper";
 import { listApiRoutes } from "./security.helper";
 

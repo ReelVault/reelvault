@@ -1,7 +1,10 @@
 import { resolve } from "node:path";
+
 import type { ErrorCode } from "@reelvault/sdk/common";
+
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isNonEmptyString, isRecord } from "@/utils/types/type.utils";
+
 import {
 	USER_DATA_ADOPTION_FORMAT,
 	USER_DATA_ADOPTION_FORMAT_VERSION,

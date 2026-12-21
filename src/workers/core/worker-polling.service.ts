@@ -1,14 +1,16 @@
 import type { WorkerDefinition } from "@reelvault/sdk/common";
+
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { PROTECTED_WORKER_IDS } from "@/config/worker-ids.utils";
+import type { ClaimNextInput, WorkerItem } from "@/repositories/workers/worker-jobs.types";
 import { terminalizePendingForUnregisteredWorker } from "@/repositories/workers/worker-jobs/maintenance.writer";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
-import type { ClaimNextInput, WorkerItem } from "@/repositories/workers/worker-jobs.types";
 import { detach } from "@/utils/async/promise.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { unprimeCancelledMetadataRefresh } from "@/workers/utils/metadata-refresh-cancel.utils";
 import { getWorkerClaimPacing } from "@/workers/worker.types";
+
 import { getWorkerRuntime } from "./worker.runtime";
 
 /**

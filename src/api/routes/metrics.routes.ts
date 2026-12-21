@@ -1,4 +1,5 @@
 import { Elysia } from "elysia";
+
 import { authMiddleware, requireUnlockedAdminProfile } from "@/api/middleware/auth/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { env } from "@/config/env.config";

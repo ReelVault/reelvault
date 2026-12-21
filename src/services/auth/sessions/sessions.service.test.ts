@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+
 import { eq } from "drizzle-orm";
+
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
+
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { pushDeviceSeedForSession } from "../../../../tests/helpers/push-devices.fixture";
 import {

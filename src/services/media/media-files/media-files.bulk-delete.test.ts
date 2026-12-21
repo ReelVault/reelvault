@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
+
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
+
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { selectMediaFiles } from "../../../../tests/helpers/rows.fixture";

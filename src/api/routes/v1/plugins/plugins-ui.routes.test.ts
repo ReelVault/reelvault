@@ -2,14 +2,17 @@ import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+
 import { Elysia } from "elysia";
+
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { serverConfig } from "@/config/server/server.config";
+import { pluginUiSettingsService } from "@/plugins/lifecycle/plugin-ui-settings.service";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
-import { pluginUiSettingsService } from "@/plugins/lifecycle/plugin-ui-settings.service";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { getFileStats } from "@/utils/filesystem/file.utils";
+
 import { stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../../tests/helpers/module-mock.helper";
 import { checkPropertyAsync, custom } from "../../../../../tests/helpers/property.helper";

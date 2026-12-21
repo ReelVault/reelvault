@@ -7,7 +7,8 @@ import type {
 	WatchedHistorySorting,
 	WatchedHistoryWithRelations,
 } from "@reelvault/sdk/common";
-import { and, asc, desc, eq, gte, inArray, lte, type SQL, type SQLWrapper, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lte, type SQL, sql, type SQLWrapper } from "drizzle-orm";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import {
@@ -31,6 +32,7 @@ import { unique } from "@/utils/array/array.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { parseDateRangeBound } from "@/utils/time/time.utils";
 import { coerceBoolean } from "@/utils/types/type.utils";
+
 import { watchedHistory } from "./watched-history-access.utils";
 
 /** Every media file of a title, used to keep catalog filters independent of the joined page row. */

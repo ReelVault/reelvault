@@ -1,8 +1,10 @@
 import type { ScheduledTaskCategory, TaskTrigger } from "@reelvault/sdk/common";
 import type { PluginJobDefinition, PluginJobRegistration } from "@reelvault/sdk/plugin";
+
 import { pluginJobsService } from "@/plugins/capabilities/plugin.jobs";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { normalizeTaskTriggers } from "@/workers/utils/worker-policy.utils";
+
 import { workerService } from "./worker.service";
 
 interface LegacyScheduledTaskRegistration {

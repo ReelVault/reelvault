@@ -1,5 +1,7 @@
 import type { ActionDecision, ApiKeyScope, ErrorCode, Permission, ResourceActions, ServerCapabilities, User } from "@reelvault/sdk/common";
+
 import type { ResolvedProfilePolicy } from "@/services/users/profiles/profile-policy.service";
+
 import { getPermissions, getProfilePermissions } from "./permission.service";
 
 /** The resolved profile-policy flags an action map may depend on. */

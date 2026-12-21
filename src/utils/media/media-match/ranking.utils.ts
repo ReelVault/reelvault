@@ -3,8 +3,8 @@ import {
 	type MatchCandidate,
 	MIN_SCORE_MARGIN,
 	prepareTitleCached,
-	type ScoredCandidate,
 	scoreCandidate,
+	type ScoredCandidate,
 } from "./score.matcher";
 
 /** Ranks candidates against the title/year we're looking for, best first. */

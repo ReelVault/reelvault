@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { normalizeStringList } from "./string-list.utils";
 
 describe("string list normalization", () => {

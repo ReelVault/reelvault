@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import { metadataRefreshService } from "@/services/catalog/metadata/refresh/metadata-refresh.runtime";
@@ -8,6 +9,7 @@ import {
 	responseCacheKey,
 	setCachedResponseBody,
 } from "@/utils/cache/response-body.cache";
+
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { refreshMetadataTask } from "./metadata-refresh.worker";
 

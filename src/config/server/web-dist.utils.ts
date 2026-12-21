@@ -1,6 +1,7 @@
 // blocks: ok-file — reads the web build's version.json (a few hundred bytes)
 import { readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
+
 import { env } from "@/config/env.config";
 import { contractVersionOf } from "@/config/version.constants";
 import { fileCacheKey } from "@/utils/filesystem/file.utils";

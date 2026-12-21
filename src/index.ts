@@ -1,4 +1,5 @@
 import { join } from "node:path";
+
 import {
 	type FfmpegCapabilities,
 	initializeFfmpegCapabilities,
@@ -22,10 +23,10 @@ import { profilePoliciesService } from "@/services/admin/access/profile-policies
 import { adminFailureNotificationService } from "@/services/admin/dashboard/admin-failure-notification.service";
 import { runDataMigrations } from "@/services/admin/database/data-migration.runner";
 import {
-	type RestoreMarkerNotice,
 	readRestoreMarker,
 	recordRestoreMarkerAudit,
 	reportRestoreBootFailure,
+	type RestoreMarkerNotice,
 	sweepAbandonedRestoreFiles,
 } from "@/services/admin/database/database-restore.marker.utils";
 import { migrateWithBackup } from "@/services/admin/database/migration-safety.service";
@@ -43,6 +44,7 @@ import { isLoopbackHost } from "@/utils/http/origin-trust.utils";
 import { closeBulkDownloadFetchSession } from "@/utils/http/url-guard.utils";
 import { flushLogs, logger, logLevelOverrideMessage, setLogLevel } from "@/utils/logging/logger.utils";
 import { acquireInstanceLock, INSTANCE_LOCK_FILE_NAME, releaseInstanceLock } from "@/utils/process/instance-lock.utils";
+
 import { createHttpApp } from "./api/http-app.factory";
 import { env, explicitLogLevel } from "./config/env.config";
 import { freezeBootConfig } from "./config/server/boot.config";
@@ -80,7 +82,7 @@ import { registerCatalogWriteInvalidation } from "./system/extensions/catalog-wr
 import { resourceAllocator } from "./system/resource-allocator.service";
 import { ensureDatabaseDirectory, prepareRuntimeDirectories } from "./system/server-data.utils";
 import { serverRescueService } from "./system/server-rescue.service";
-import { Shutdown, type ShutdownStep, setActiveShutdown } from "./system/shutdown.service";
+import { setActiveShutdown, Shutdown, type ShutdownStep } from "./system/shutdown.service";
 import { systemdWatchdogService } from "./system/systemd-watchdog.service";
 import { loadBuiltInWorkers } from "./workers/built-in.loader";
 import { workerService } from "./workers/worker.service";

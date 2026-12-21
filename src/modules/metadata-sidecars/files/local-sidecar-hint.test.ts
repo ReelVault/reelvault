@@ -1,13 +1,15 @@
 import { beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+
 import { SystemResourcesService } from "@/config/system-resources.service";
 import { metadataSidecarsService } from "@/modules/metadata-sidecars/metadata-sidecars.service";
 import { MIB } from "@/utils/bytes/bytes.utils";
+
 import { budgetsFromMemory } from "../../../../tests/helpers/budgets.helper";
 import { useTempDir } from "../../../../tests/helpers/temp-dir.helper";
-import { invalidateSidecarDocumentCache, readSidecarMetadataHint } from "./local-sidecar.reader";
 import { sidecarDocumentCacheBudget } from "./local-sidecar-document.cache";
+import { invalidateSidecarDocumentCache, readSidecarMetadataHint } from "./local-sidecar.reader";
 
 const tempDir = useTempDir("reelvault-nfo-hint-");
 let root: string;

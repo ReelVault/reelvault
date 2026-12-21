@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+
 import type { FFProbeChapter } from "@/integrations/ffprobe/ffprobe.types";
-import { type MarkerKeywords, mapChaptersToMarkers } from "./chapters-to-markers.utils";
+
+import { mapChaptersToMarkers, type MarkerKeywords } from "./chapters-to-markers.utils";
 
 const chapter = (startTime: string, endTime: string, title?: string): FFProbeChapter => ({
 	start_time: startTime,

@@ -1,8 +1,10 @@
 import { basename } from "node:path";
+
 import type { SidecarFormatAdapter } from "@/modules/metadata-sidecars/formats/sidecar-format.adapter";
 import { REELVAULT_SNAPSHOT_SUFFIX } from "@/modules/metadata-sidecars/saver/sidecar-path.policy";
 import type { SidecarFormatInput } from "@/modules/metadata-sidecars/sidecar.types";
 import { loadXmlDocumentFile, readSidecarText } from "@/modules/metadata-sidecars/xml/xml-document.reader";
+
 import { readTitleDocument } from "./jellyfin-common.utils";
 
 export class JellyfinFormatAdapter implements SidecarFormatAdapter {

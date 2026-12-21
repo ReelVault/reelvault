@@ -1,4 +1,5 @@
 import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+
 import { timestampColumns } from "@/integrations/drizzle-orm/query/database-helper.utils";
 
 /** Runtime preferences for registered metadata providers, separate from persisted provider entities. */

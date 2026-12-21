@@ -10,6 +10,7 @@ import {
 	type UserRatingFilters,
 	type UserRatingSorting,
 } from "@reelvault/sdk/common";
+
 import type { DefinedPage } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
@@ -23,6 +24,7 @@ import { unique } from "@/utils/array/array.utils";
 import { assertFound, assertProfileId } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+
 import { assertTitleAllowedForProfile } from "./content-rating.service";
 
 const RATING_INCLUDE_NAMES: ReadonlySet<string> = new Set(USER_RATING_INCLUDES);

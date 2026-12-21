@@ -1,8 +1,10 @@
 import { eq } from "drizzle-orm";
+
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { profilePoliciesRepository } from "@/repositories/users/profiles/profile-policies.repository";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
+
 import { insertMovieMediaFile } from "./media.fixture";
 import { insertProfilePolicies, insertProfiles, insertUsers, type TestClient } from "./rows.fixture";
 

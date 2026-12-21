@@ -1,9 +1,11 @@
 import type { PluginCapabilityName, PluginManifest, PluginPermission } from "@reelvault/sdk/plugin";
+
 import { createHash } from "@/utils/crypto/crypto.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { getFileStats } from "@/utils/filesystem/file.utils";
 import { resolveWithin } from "@/utils/filesystem/path.utils";
-import { type PluginGrantRow, type PluginGrantValues, pluginGrantData } from "./plugin-data.service";
+
+import { pluginGrantData, type PluginGrantRow, type PluginGrantValues } from "./plugin-data.service";
 
 /** Actor recorded on the legacy grants v1 plugins receive without an admin decision. */
 export const LEGACY_APPROVER = "legacy";

@@ -1,4 +1,5 @@
 import { fmtMs, metric, printTable, summarizeLatencies, task } from "benchkit";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { notificationDeliveriesRepository } from "@/repositories/notifications/notification-deliveries.repository";
 

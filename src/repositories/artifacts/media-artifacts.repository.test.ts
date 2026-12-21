@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { mediaArtifactsRepository } from "./media-artifacts.repository";
 

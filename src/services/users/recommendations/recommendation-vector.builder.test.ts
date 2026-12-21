@@ -1,12 +1,14 @@
 import { describe, expect, test } from "bun:test";
+
 import {
 	keywordGenreConcentration,
 	RecommendationFeatureInterner,
-	type RecommendationFeatureRow,
-	type RecommendationFeatureStats,
 	recommendationFeatureKey,
+	type RecommendationFeatureRow,
 	recommendationFeatureSpecificity,
+	type RecommendationFeatureStats,
 } from "@/utils/recommendation/recommendation-feature.utils";
+
 import {
 	buildRecommendationItemVector,
 	type RecommendationItemVector,

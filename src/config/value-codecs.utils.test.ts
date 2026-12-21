@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { createValueCodecs } from "./value-codecs.utils";
 
 describe("boolean value codec", () => {

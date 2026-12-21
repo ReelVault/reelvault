@@ -1,4 +1,5 @@
 import type { ProfilePreferenceDefaults } from "@reelvault/sdk/common";
+
 import { type AdminPreferenceKey, type NullablePreferenceKey, PROFILE_PREFERENCE_DEFINITIONS } from "./profile-preferences.definitions";
 import type { SystemSettingValue } from "./system-settings.definitions";
 import { systemSettingsStore } from "./system-settings.store";

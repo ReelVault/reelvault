@@ -1,5 +1,6 @@
 import type { MetadataCandidate } from "@reelvault/sdk/common";
 import type { ProviderMetadataResult } from "@reelvault/sdk/plugin";
+
 import { toMap } from "@/utils/array/array.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 

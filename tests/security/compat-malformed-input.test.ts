@@ -1,11 +1,14 @@
 import { afterAll, beforeEach, expect, test } from "bun:test";
+
 import { Elysia } from "elysia";
+
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
 import { apiRouter } from "@/api/routes/api.routes";
-import { createLegacyApiRoutes } from "@/api/routes/compat/api-1-6.routes";
 import { API_1_6_ROUTES } from "@/api/routes/compat/api-1-6-routes.definitions";
+import { createLegacyApiRoutes } from "@/api/routes/compat/api-1-6.routes";
 import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
+
 import { hasBody, snippet } from "./route-authorization.helper";
 import { installSessionStub, prepareSecuritySuite } from "./security.helper";
 

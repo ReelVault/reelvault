@@ -1,12 +1,13 @@
 import { spawn } from "node:child_process";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
+
 import { withoutSecretEnv } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
 import { hashBackupFile } from "@/services/admin/database/backup-file-hash.utils";
 import {
-	type BackupManifest,
 	backupInstanceId,
+	type BackupManifest,
 	backupManifestPath,
 	inspectBackupManifest,
 	isBackupManifest,
@@ -15,6 +16,7 @@ import { timeoutSignal } from "@/utils/async/cancellation.utils";
 import { constantTimeEquals } from "@/utils/crypto/crypto.utils";
 import { withTempPath } from "@/utils/filesystem/file.utils";
 import { safeParseJson } from "@/utils/text/json.utils";
+
 import type { BackupReplication, SftpBackupTarget } from "./backup-targets.types";
 import {
 	BACKUP_FILE_PATTERN,

@@ -1,5 +1,6 @@
 import type { SidecarFormatInput } from "@/modules/metadata-sidecars/sidecar.types";
 import { DomainError } from "@/utils/errors/domain.errors";
+
 import type { SidecarFormatAdapter } from "./sidecar-format.adapter";
 
 export interface SidecarFormatRegistry {

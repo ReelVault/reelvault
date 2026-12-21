@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+
 import { rejectPluginHook } from "@reelvault/sdk/plugin";
 import { eq } from "drizzle-orm";
+
 import { serverConfig } from "@/config/server/server.config";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { getOrSetSession, invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
@@ -15,6 +17,7 @@ import { profilesRepository } from "@/repositories/users/profiles/profiles.repos
 import { apiKeysService } from "@/services/admin/access/api-keys.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { PLUGIN_HOOK_NAMES, pluginHookBus } from "@/system/extensions/plugin.hooks";
+
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { connectSocketDouble, unregisterSocketDoubles } from "../../../../tests/helpers/realtime-socket.helper";
 import {

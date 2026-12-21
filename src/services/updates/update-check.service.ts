@@ -1,4 +1,5 @@
 import type { AdminUpdateRelease } from "@reelvault/sdk/common";
+
 import { env } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
 import { resolveWebVersion } from "@/config/server/web-dist.utils";
@@ -9,6 +10,7 @@ import { guardedFetch } from "@/utils/http/url-guard.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { isNewerVersion, isValidSemver } from "@/utils/release/semver.utils";
 import { isRecord } from "@/utils/types/type.utils";
+
 import { createUpdateStateStore, type PersistedUpdateCheckState, type UpdateCheckStateStore } from "./update-check.store";
 import type { UpdateComponent } from "./update-environment.utils";
 import { findReleaseAsset } from "./update-release.utils";

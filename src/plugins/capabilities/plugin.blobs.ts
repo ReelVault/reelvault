@@ -1,8 +1,9 @@
 import type { PluginBlob, PluginBlobMetadata, PluginBlobWriteOptions } from "@reelvault/sdk/plugin";
 import { file } from "bun";
+
 import { serverConfig } from "@/config/server/server.config";
 import { contentByteSize, createDirectoryOnce, writeFileWithRollback } from "@/plugins/shared/plugin.file-record.utils";
-import { type DatabaseTransaction, type PluginBlobRow, pluginBlobData } from "@/services/plugins/plugin-data.service";
+import { type DatabaseTransaction, pluginBlobData, type PluginBlobRow } from "@/services/plugins/plugin-data.service";
 import {
 	assertPluginStorageQuota,
 	invalidatePluginStorageBytes,
@@ -18,6 +19,7 @@ import { deleteFile, statWithTimeout } from "@/utils/filesystem/file.utils";
 import { resolveWithin } from "@/utils/filesystem/path.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { isExpired } from "@/utils/time/time.utils";
+
 import { assertPluginBlobWrite } from "./plugin.blobs.validator";
 import { assertStorageKey } from "./plugin.storage.validator";
 

@@ -1,5 +1,6 @@
 import { copyFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
+
 import {
 	fixture,
 	fmtMb,
@@ -13,10 +14,11 @@ import {
 	startRssSampler,
 	stringField,
 	suiteArgs,
-	type TaskMetrics,
 	task,
+	type TaskMetrics,
 } from "benchkit";
 import { sleep } from "bun";
+
 import { assertColdCacheStats } from "./lib/cache-integrity.utils";
 import { authHeaders } from "./lib/identity.utils";
 import { suiteServerFixture } from "./lib/server.fixture";

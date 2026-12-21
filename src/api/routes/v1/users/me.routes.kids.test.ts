@@ -1,12 +1,15 @@
 // awaits: sequential-file — the session, profiles and progress are written before each request
 import { afterEach, beforeEach, expect, test } from "bun:test";
+
 import { eq } from "drizzle-orm";
 import { Elysia } from "elysia";
+
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
+
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import { insertMovieMediaFile } from "../../../../../tests/helpers/media.fixture";
 import { insertPlaybackProgress, insertProfilePolicies, insertProfiles, insertUsers } from "../../../../../tests/helpers/rows.fixture";

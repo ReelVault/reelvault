@@ -1,18 +1,21 @@
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { fmtMs, latencyCells, measureAsync, metric, printTable, suiteArgs, summarizeLatencies, task } from "benchkit";
+
 import { serverConfig } from "@/config/server/server.config";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { clearRecommendationFeatureStats } from "@/repositories/users/discover/recommendation-census.reader";
 import { RecommendationCensusStore, recommendationCensusStore } from "@/repositories/users/discover/recommendation-census.store";
-import { discoverService } from "@/services/users/discover/discover.service";
 import { discoverRefreshMetrics } from "@/services/users/discover/discover-refresh.metrics";
 import { discoverSnapshotStore } from "@/services/users/discover/discover-snapshot.store";
 import { buildDiscoverFullView, loadDiscoverGlobalData } from "@/services/users/discover/discover-view.builder";
+import { discoverService } from "@/services/users/discover/discover.service";
 import type { RecommendationFeatureStats } from "@/utils/recommendation/recommendation-feature.utils";
 import { refreshDiscoverSnapshots } from "@/workers/definitions/users/discover-recommendations-refresh.worker";
+
 import { seedCatalog } from "./lib/seed.utils";
 
 export const meta = {

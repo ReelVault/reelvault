@@ -1,5 +1,6 @@
 import { rename } from "node:fs/promises";
 import { dirname } from "node:path";
+
 import { serverConfig } from "@/config/server/server.config";
 import { getImageMetadata, type OptimizedImageResult, optimizeImageWithInfo } from "@/integrations/sharp/sharp.actions";
 import type { SharpImageOptions } from "@/integrations/sharp/sharp.types";
@@ -14,6 +15,7 @@ import { createDirectory } from "@/utils/filesystem/directory.utils";
 import { createTempPath, deleteFile, downloadFile, fileExists, getFileStats, writeFileAtomic } from "@/utils/filesystem/file.utils";
 import { type CatalogImageType, createImageStableKey, createImageStoragePath } from "@/utils/images/image-storage.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
+
 import { getContentType } from "./content-types.utils";
 
 interface ServiceDependencies {

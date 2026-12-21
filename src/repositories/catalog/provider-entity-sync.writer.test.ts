@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+
 import { insertGenres } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { upsertNamedEntities } from "./provider-entity-sync.writer";

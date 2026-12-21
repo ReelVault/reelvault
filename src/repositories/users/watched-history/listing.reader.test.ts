@@ -1,8 +1,11 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+
 import { and, eq } from "drizzle-orm";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { buildWhereConditions } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { clearCountCache } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
+
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { explainQueryPlan } from "../../../../tests/helpers/query-plan.helper";
 import {
@@ -18,7 +21,7 @@ import {
 } from "../../../../tests/helpers/rows.fixture";
 import { SEARCH_TITLE_ROWS } from "../../../../tests/helpers/search-titles.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { findWatchedPage, findWatchedWithMedia, type WatchedHistoryRepositoryFilters, watchedHistoryQueryMap } from "./listing.reader";
+import { findWatchedPage, findWatchedWithMedia, watchedHistoryQueryMap, type WatchedHistoryRepositoryFilters } from "./listing.reader";
 
 const db = useTestDatabase();
 const WATCHED_AT = new Date("2026-11-01T20:00:00.000Z");

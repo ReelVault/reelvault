@@ -1,5 +1,6 @@
 import type { MediaIdentity, MetadataProviderSearchResponse } from "@reelvault/sdk/common";
 import type { ExternalIdentifiers, MetadataProvider, ProviderMediaType, ProviderMetadataResult } from "@reelvault/sdk/plugin";
+
 import { serverConfig } from "@/config/server/server.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import {
@@ -14,11 +15,12 @@ import { withTimeout } from "@/utils/async/promise.utils";
 import { DomainError, errorMessage } from "@/utils/errors/domain.errors";
 import { isAcceptableMatch } from "@/utils/media/media-match/ranking.utils";
 import { isNullish, normalizeLower } from "@/utils/types/type.utils";
+
 import { mapProvidersSafely } from "./fan-out.service";
 import { providerCaches } from "./inflight.cache";
 import { isExternalIdentifierAwareProvider, matchesExternalIdentifiers, normalizeMetadataDetails } from "./match-ranking.utils";
-import { type AcceptedMatch, NoMatchError, type ProviderDetails } from "./provider.types";
 import { getProviderKey, providerLog, publishSearchRequested, rankProviderResults } from "./provider-lookup.utils";
+import { type AcceptedMatch, NoMatchError, type ProviderDetails } from "./provider.types";
 
 /**
  * Exact lookup of an id in one provider's own namespace — works with every

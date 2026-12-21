@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { type PluginCatalogEntry, parsePluginCatalogManifest, resolveCatalogCandidate } from "./catalog-manifest.utils";
+
+import { parsePluginCatalogManifest, type PluginCatalogEntry, resolveCatalogCandidate } from "./catalog-manifest.utils";
 
 const VALID_ENTRY = {
 	id: "org.reelvault.tmdb",

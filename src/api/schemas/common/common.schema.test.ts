@@ -1,6 +1,9 @@
 import { describe, expect, it } from "bun:test";
+
 import { Elysia, t } from "elysia";
+
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
+
 import { BoundedNumeric, ClampedNumeric, PaginationSchema } from "./common.schema";
 
 describe("ClampedNumeric", () => {

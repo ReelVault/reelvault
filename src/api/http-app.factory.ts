@@ -1,5 +1,6 @@
 import cors from "@elysiajs/cors";
 import Elysia from "elysia";
+
 import { responseCacheMiddleware } from "@/api/middleware/cache/response-cache.middleware";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { clientIpMiddleware } from "@/api/middleware/http/client-ip.middleware";
@@ -13,8 +14,8 @@ import { rateLimitMiddleware } from "@/api/middleware/http/rate-limit.middleware
 import { requestBodyLimitMiddleware } from "@/api/middleware/http/request-body-limit.middleware";
 import { requestDedupMiddleware } from "@/api/middleware/http/request-dedup.middleware";
 import { requestLoggerMiddleware } from "@/api/middleware/http/request-logger.middleware";
-import { securityHeadersMiddleware } from "@/api/middleware/security/security.middleware";
 import { ROBOTS_TAG_HEADER, ROBOTS_TAG_VALUE } from "@/api/middleware/security/security-headers.utils";
+import { securityHeadersMiddleware } from "@/api/middleware/security/security.middleware";
 import { isCastStreamPath } from "@/api/utils/route-classification.utils";
 import { resolveWebDistRoot } from "@/config/server/web-dist.utils";
 import { REALTIME_WEBSOCKET_OPTIONS } from "@/modules/realtime/realtime.constants";
@@ -22,12 +23,13 @@ import { getNormalizedPathname } from "@/utils/http/http.utils";
 import { isRequestOriginAllowed } from "@/utils/http/origin-trust.utils";
 import { resolveRequestId } from "@/utils/http/request-id.utils";
 import { runWithLogContext } from "@/utils/logging/log-context.utils";
+
 import { apiRouter } from "./routes/api.routes";
 import { createLegacyApiRoutes } from "./routes/compat/api-1-6.routes";
 import { metricsRoutes } from "./routes/metrics.routes";
 import { robotsRoutes } from "./routes/robots.routes";
 import { securityTxtRoutes } from "./routes/security-txt.routes";
-import { buildWebStaticRoutes, type WebStaticRouteHandler, webStaticPlugin } from "./web/web-static.plugin";
+import { buildWebStaticRoutes, webStaticPlugin, type WebStaticRouteHandler } from "./web/web-static.plugin";
 
 interface HttpListenOptions {
 	port: number;

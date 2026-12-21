@@ -1,8 +1,11 @@
 import { describe, expect, test } from "bun:test";
+
 import { eq } from "drizzle-orm";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
+
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { insertMetadata } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";

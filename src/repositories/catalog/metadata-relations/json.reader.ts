@@ -1,10 +1,12 @@
-import { eq, getTableColumns, inArray, type SQL, type SQLChunk, sql } from "drizzle-orm";
+import { eq, getTableColumns, inArray, type SQL, sql, type SQLChunk } from "drizzle-orm";
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { idListSubquery } from "@/integrations/drizzle-orm/query/id-list.utils";
 import { createPreparedQuery } from "@/integrations/drizzle-orm/query/prepared-queries.utils";
 import { metadataImageOn } from "@/integrations/drizzle-orm/utils/join-conditions.utils";
 import { aliasedColumns, orderedJsonArray, relationJsonArray } from "@/integrations/drizzle-orm/utils/relation-json.utils";
+
 import { castColumns, crewColumns, imageColumns, personColumns, ratingColumns } from "./columns.constants";
 import { NAMED_RELATIONS, type NamedRelationDefinition } from "./named-relations.constants";
 import type { RelationClient } from "./relations.types";

@@ -1,4 +1,5 @@
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+
 import { insertMediaFiles, insertMetadata, insertMetadataCast, insertMovies, insertPeople, type TestClient } from "./rows.fixture";
 
 /** A movie title with one media file per entry; `duration` drives the runtime summary. */

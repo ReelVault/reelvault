@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { existingInstallationEvidence } from "./database-boot.guard";
 
 const DB_FILE_NAME = "reelvault.sqlite";

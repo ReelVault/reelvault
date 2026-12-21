@@ -19,8 +19,10 @@ import { mock } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { fmtMs, printTable, suiteArgs, summarizeLatencies, task } from "benchkit";
 import { drizzle } from "drizzle-orm/bun-sqlite";
+
 import { relations } from "@/integrations/drizzle-orm/relations.schema";
 import { recommendationCensusStore } from "@/repositories/users/discover/recommendation-census.store";
 import type { RecommendationFeatureStats } from "@/utils/recommendation/recommendation-feature.utils";

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
+
 import { PNG_ICON, SAFE_SVG_ICON, SCRIPT_SVG_ICON } from "../../../tests/helpers/library-icon.fixture";
 import { insertLibraries, selectLibraries } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";

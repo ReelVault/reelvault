@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
+
 import type { WorkerDefinition } from "@reelvault/sdk/common";
+
 import { systemResourcesService } from "@/config/system-resources.service";
 import { serverRescueService } from "@/system/server-rescue.service";
+
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { WorkerRegistryService } from "./worker-registry.service";
 

@@ -1,4 +1,5 @@
 import { API_CONTRACT_VERSION as SDK_API_CONTRACT_VERSION } from "@reelvault/sdk/common/contract/version";
+
 import pkg from "../../package.json";
 
 /**

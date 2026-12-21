@@ -1,5 +1,6 @@
 import type { ImageQuery } from "@reelvault/sdk/common";
 import { file as bunFile } from "bun";
+
 import { serverConfig } from "@/config/server/server.config";
 import { type ImageFileRead, imageRepository } from "@/repositories/images/images.repository";
 import { assertFound, DomainError } from "@/utils/errors/domain.errors";
@@ -7,6 +8,7 @@ import { boundedFileExists, deleteFile, getFileStats } from "@/utils/filesystem/
 import { resolveConfinedRealPath } from "@/utils/filesystem/path.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+
 import { parseImageRequest } from "./cache/image-request.parser";
 import { imageOptimizationService, type OptimizedImage } from "./image-optimization.service";
 import { invalidateImageVariants } from "./image-variant.cache";

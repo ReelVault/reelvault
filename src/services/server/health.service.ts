@@ -1,11 +1,12 @@
 import type { HealthStatus, SubsystemStatus } from "@reelvault/sdk/common";
+
 import { env } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
 import { OLDEST_SERVED_API_CONTRACT } from "@/config/version.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
-import { getMemoryInfo } from "@/system/resource-allocator/host-metrics.reader";
 import { resourceAllocator } from "@/system/resource-allocator.service";
+import { getMemoryInfo } from "@/system/resource-allocator/host-metrics.reader";
 import { withTimeout } from "@/utils/async/promise.utils";
 import { MIB } from "@/utils/bytes/bytes.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";

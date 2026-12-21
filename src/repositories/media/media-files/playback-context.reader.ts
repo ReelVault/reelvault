@@ -1,4 +1,5 @@
 import { eq, getTableColumns, sql } from "drizzle-orm";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { createPreparedQuery } from "@/integrations/drizzle-orm/query/prepared-queries.utils";
@@ -12,8 +13,8 @@ import {
 } from "@/integrations/drizzle-orm/utils/relation-json.utils";
 import {
 	type LoadedMediaFileRelations,
-	type MediaRelationClient,
 	mediaFileRelationsJson,
+	type MediaRelationClient,
 	parseMediaFileRelations,
 } from "@/repositories/media/media-files.utils";
 

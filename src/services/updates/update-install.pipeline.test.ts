@@ -3,8 +3,10 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import type { AdminUpdateRelease } from "@reelvault/sdk/common";
 import { strToU8, zipSync } from "fflate";
+
 import { SERVER_VERSION } from "@/config/version.constants";
 import type { ArchiveFetcher } from "@/plugins/catalog/plugin-package/download.fetcher";
 import { updateHistoryRepository } from "@/repositories/updates/update-history.repository";
@@ -14,12 +16,13 @@ import type { PublishProgressInput } from "@/services/admin/database/maintenance
 import type { RestartScheduler } from "@/services/updates/install/update-install.types";
 import { detach } from "@/utils/async/promise.utils";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
+
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
 import { insertUsers } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { waitFor } from "../../../tests/helpers/wait.helper";
-import { type UpdateCheckState, updateCheckService } from "./update-check.service";
+import { updateCheckService, type UpdateCheckState } from "./update-check.service";
 import { DISCARD_DIR } from "./update-environment.utils";
 import { updateHistoryService } from "./update-history.service";
 import { UpdateInstallService } from "./update-install.service";

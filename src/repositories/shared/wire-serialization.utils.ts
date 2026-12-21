@@ -1,4 +1,5 @@
 import type { MediaFile } from "@reelvault/sdk/common";
+
 import type { schema } from "@/integrations/drizzle-orm/database.schema";
 
 /** The image columns every wire projection of an image reads. */

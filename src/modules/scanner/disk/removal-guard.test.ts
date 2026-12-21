@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+
 import { RemovalGuard } from "./removal.guard";
 
 function createGuard(existence: (path: string) => Promise<"exists" | "missing" | "unavailable">, concurrency = 4) {

@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
+
 import type { RestartScheduleRequest } from "@/system/restart-coordinator";
+
 import { defaultRestartScheduler } from "./restart.scheduler";
 
 test("hands the coordinator the directory swap for the install root", () => {

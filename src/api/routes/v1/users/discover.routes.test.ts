@@ -2,18 +2,21 @@ import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { eq } from "drizzle-orm";
 import { Elysia } from "elysia";
+
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
 import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
-import { discoverService } from "@/services/users/discover/discover.service";
 import { discoverSnapshotStore } from "@/services/users/discover/discover-snapshot.store";
 import type { DiscoverView } from "@/services/users/discover/discover-snapshot.types";
+import { discoverService } from "@/services/users/discover/discover.service";
 import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
+
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import {
 	insertDefaultList,

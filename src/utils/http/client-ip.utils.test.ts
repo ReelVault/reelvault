@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { isIP } from "node:net";
+
 import { serverConfig } from "@/config/server/server.config";
+
 import { checkProperty, custom } from "../../../tests/helpers/property.helper";
 import {
 	CLIENT_IP_HEADER,
@@ -10,8 +12,8 @@ import {
 	isLoopbackOnlyForwardedChain,
 	isSameNetwork,
 	normalizeIp,
-	type ResolveClientIpInput,
 	resolveClientIp,
+	type ResolveClientIpInput,
 	resolveRequestClientIp,
 	toRateLimitKey,
 } from "./client-ip.utils";

@@ -1,5 +1,6 @@
 import { fmtMb, fmtMs, mbPerSecond, printTable, suiteArgs, summarizeLatencies, task } from "benchkit";
 import { sleep } from "bun";
+
 import { isRecord } from "@/utils/types/type.utils";
 
 import { adminHeaders } from "./lib/identity.utils";

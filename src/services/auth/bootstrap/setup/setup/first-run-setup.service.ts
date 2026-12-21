@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
+
 import type { SetupState } from "@reelvault/sdk/common";
 
 import { env, generatedSecrets } from "@/config/env.config";

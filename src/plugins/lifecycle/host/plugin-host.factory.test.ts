@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+
 import type { PlaybackArtifactWrite } from "@reelvault/sdk/common";
 import {
 	type MediaAnalyzer,
@@ -19,6 +20,7 @@ import {
 	type SubtitleProvider,
 } from "@reelvault/sdk/plugin";
 import { createPluginTestHost } from "@reelvault/sdk/testing";
+
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import type { RegisteredPluginJobIdentity } from "@/plugins/capabilities/plugin.jobs";
@@ -26,18 +28,19 @@ import { runWithPluginRequestContext } from "@/plugins/lifecycle/host/plugin-req
 import { dispatchNotificationToChannels, registerNotificationChannel } from "@/plugins/runtime/notification-channel.registry";
 import { closePluginRooms } from "@/plugins/runtime/plugin.rooms";
 import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers";
-import { type PluginHookName, pluginHookBus } from "@/system/extensions/plugin.hooks";
-import { type PluginOperationRegistration, pluginOperationBus } from "@/system/extensions/plugin.operations";
+import { pluginHookBus, type PluginHookName } from "@/system/extensions/plugin.hooks";
+import { pluginOperationBus, type PluginOperationRegistration } from "@/system/extensions/plugin.operations";
 import { type ErasedPluginPlaybackAuthorization, pluginPlaybackBus } from "@/system/extensions/plugin.playback";
 import { pluginServicesBus } from "@/system/extensions/plugin.services";
 import { pluginWriteBus } from "@/system/extensions/plugin.write";
+
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { createProvider, createSubtitleProvider } from "../../../../tests/helpers/plugin-entities.fixture";
 import { insertUsers, selectNotifications } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { type PluginEventHandlerErased, PluginScope, type PluginScopeApi } from "./plugin.scope";
 import { createPluginHost } from "./plugin-host.factory";
+import { type PluginEventHandlerErased, PluginScope, type PluginScopeApi } from "./plugin.scope";
 
 // Media, metadata, artifacts and notifications run against the migrated test database, so
 // each capability reads or writes real rows. Stubbed: the realtime broadcast, which leaves

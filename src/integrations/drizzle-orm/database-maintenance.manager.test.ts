@@ -2,10 +2,12 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { MIB } from "@/utils/bytes/bytes.utils";
-import { DatabaseFactory } from "./database.factory";
+
 import { databaseCheckTimeoutMs, type MaintenanceWorker, minimumBackupFreeBytes } from "./database-maintenance.manager";
 import type { MaintenanceReply } from "./database-maintenance.worker";
+import { DatabaseFactory } from "./database.factory";
 
 /**
  * The manager's worker slice without a thread: the test decides when it

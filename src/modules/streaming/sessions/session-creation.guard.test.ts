@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { SessionCreationGuard } from "./session-creation.guard";
 
 describe("session creation guard", () => {

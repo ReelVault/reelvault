@@ -1,6 +1,8 @@
 import { index, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+
 import { idColumn, nullableTableRef, tableRef, timestampColumns } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { users } from "@/integrations/drizzle-orm/schemas/auth/auth.schema";
+
 import { profilePolicies } from "./profile-policies.schema";
 
 export const profiles = sqliteTable(

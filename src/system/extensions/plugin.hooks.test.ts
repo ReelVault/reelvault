@@ -1,11 +1,14 @@
 import { describe, expect, test } from "bun:test";
+
 import { PluginHookRejection, rejectPluginHook } from "@reelvault/sdk/plugin";
+
 import {
 	currentPluginRequestContext,
 	type PluginRequestContext,
 	runWithPluginRequestContext,
 } from "@/plugins/lifecycle/host/plugin-request-context.store";
 import { DomainError } from "@/utils/errors/domain.errors";
+
 import { assertHookChangesAllowed, PluginHookBus } from "./plugin.hooks";
 
 const candidate = {

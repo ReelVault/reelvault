@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
+
 import { registerCatalogWriteInvalidation } from "@/system/extensions/catalog-write.events";
+
 import { invalidateReadCaches } from "./read-caches.utils";
 
 test("a catalog write drops every registered admin cache snapshot", () => {

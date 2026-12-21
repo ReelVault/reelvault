@@ -1,4 +1,5 @@
 import type { MetadataProviderConfiguration } from "@reelvault/sdk/common";
+
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { adminLog } from "@/services/admin/admin.logger";
 import { auditedChange } from "@/services/admin/audit/admin-audit.service";

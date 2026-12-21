@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { detectContainerRuntime, isRootlessMarker } from "./update-environment.utils";
 
 describe("detectContainerRuntime", () => {

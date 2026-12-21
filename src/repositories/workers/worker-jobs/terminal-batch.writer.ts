@@ -1,4 +1,5 @@
 import type { SQLiteUpdateSetSource } from "drizzle-orm/sqlite-core";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import type { CancelledClaimJob, WorkerFailureDetails } from "@/repositories/workers/worker-jobs.types";
@@ -6,8 +7,9 @@ import { applyOperationCounts, type items, RELEASE_CLAIM } from "@/repositories/
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { errorMessage } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
+
 import { cascadeCancel, terminalizeRunning } from "./cancellation.writer";
-import { complete, type FailOptions, fail, type ScheduleFold, terminalizeSchedule } from "./claims.writer";
+import { complete, fail, type FailOptions, type ScheduleFold, terminalizeSchedule } from "./claims.writer";
 
 /** One terminal outcome queued by the pool. The operation id and kind are the batch key. */
 export type TerminalBatchEntry =

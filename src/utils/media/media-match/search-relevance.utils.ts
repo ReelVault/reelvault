@@ -1,5 +1,6 @@
 import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
 import { MemoryCache } from "@/utils/cache/memory.cache";
+
 import { normalizeForFuzzy } from "./normalize.utils";
 
 const NON_WORD_SEQUENCE = /[^\p{L}\p{N}]+/gu;

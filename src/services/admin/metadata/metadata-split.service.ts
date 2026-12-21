@@ -22,6 +22,7 @@ import type { AdminAuditContext } from "@/services/admin/audit/audit-context.typ
 import { invalidateReadCaches } from "@/services/catalog/metadata/records/read-caches.utils";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+
 import { buildSplitPlan, splitSummary } from "./metadata-split.builder";
 import type { MetadataSplitGroup, MetadataSplitInput, MetadataSplitPreview, MetadataSplitResult, SplitPlan } from "./metadata-split.types";
 

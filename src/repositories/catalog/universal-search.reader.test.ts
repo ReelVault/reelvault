@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
+
 import { SystemResourcesService } from "@/config/system-resources.service";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { MIB } from "@/utils/bytes/bytes.utils";
+
 import { budgetsFromMemory } from "../../../tests/helpers/budgets.helper";
 import {
 	insertCompanies,

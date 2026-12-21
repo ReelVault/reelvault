@@ -1,4 +1,5 @@
 import { basename, resolve } from "node:path";
+
 import { systemResourcesService } from "@/config/system-resources.service";
 import { collectKeysetPages } from "@/integrations/drizzle-orm/query/keyset/keyset-pages.utils";
 import { episodeRangeSpan, parseFileName } from "@/modules/recognition/utils/recognition.utils";
@@ -11,6 +12,7 @@ import { toDomainError } from "@/utils/errors/domain.errors";
 import type { ScannedFileEntry } from "@/utils/filesystem/directory.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+
 import { fileScannerService, type ScanWithStatsResult } from "./disk/file.scanner";
 import { type RemovalGuard, removalGuard } from "./disk/removal.guard";
 import { type StaleArtifactCleaner, staleArtifactCleaner } from "./processing/stale-artifact.cleaner";

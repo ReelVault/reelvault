@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { createLeadingTrailingCoalescer } from "./coalesce.utils";
 
 /** A timer the test fires by hand, so no assertion depends on the clock. */

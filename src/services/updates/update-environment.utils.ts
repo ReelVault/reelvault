@@ -1,6 +1,7 @@
 // blocks: ok-file — reads small marker files
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+
 import { resolveInstallRoot } from "@/config/install-root.config";
 import { detectSystemdScope, type SystemdScope } from "@/system/systemd-scope.utils";
 import { safeParseJson } from "@/utils/text/json.utils";

@@ -1,4 +1,5 @@
 import { basename, relative, resolve, sep } from "node:path";
+
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
 import {
@@ -13,7 +14,7 @@ import { timeoutSignal } from "@/utils/async/cancellation.utils";
 import { createLoopYielder } from "@/utils/async/event-loop.utils";
 import { mapConcurrent, PromiseTimeoutError, raceWithAbort, withTimeout } from "@/utils/async/promise.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
-import { type ScannedFileEntry, scanFilesDetailed, scanFilesWithStatsDetailed } from "@/utils/filesystem/directory.utils";
+import { scanFilesDetailed, scanFilesWithStatsDetailed, type ScannedFileEntry } from "@/utils/filesystem/directory.utils";
 import { isCanonicalAbsolutePath, isNormalizedRelativePath } from "@/utils/filesystem/path.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 
@@ -442,7 +443,7 @@ function matchesSampleFileName(filePath: string): boolean {
 	if (end - start < 8) return false;
 
 	const first = filePath.charCodeAt(start);
-	const foldsToS = first === 115 /* s */ || first === 83 /* S */ || first === 0x017f /* ſ, folds to s */;
+	const foldsToS = first === 115 /* s */ || first === 83 /* S */ || first === 0x017f; /* ſ, folds to s */
 	if (!foldsToS || filePath.charCodeAt(start + 6) !== 46 /* . */) return false;
 
 	return EXTRA_FILE_NAME_PATTERN.test(filePath.slice(start, end));

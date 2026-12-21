@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+
 import { UNSUPPORTED_ARTWORK_REGEX } from "./artwork.constants";
 import type { IgnoredLocalAsset } from "./local-media.utils";
 

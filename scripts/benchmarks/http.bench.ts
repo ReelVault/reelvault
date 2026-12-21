@@ -1,7 +1,7 @@
 import {
 	type BenchmarkArgs,
-	type HttpScenarioResult,
 	httpScenarioMetrics,
+	type HttpScenarioResult,
 	identityIndexFor,
 	printHttpResults,
 	printTable,
@@ -13,6 +13,7 @@ import {
 	weightedMix,
 } from "benchkit";
 import { spawnSync } from "bun";
+
 import { assertColdCacheStats, fetchCacheStats } from "./lib/cache-integrity.utils";
 import { deepestAcceptedOffset, deepestAcceptedPage, maxAcceptedOffset } from "./lib/pagination.fixture";
 import { suiteServerFixture } from "./lib/server.fixture";

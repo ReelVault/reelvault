@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { expect, spyOn, test } from "bun:test";
+
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { insertProfiles, insertUsers, insertWatchedHistory, selectWatchedHistory } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";

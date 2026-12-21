@@ -1,4 +1,5 @@
 import type { Logger } from "@reelvault/sdk/common";
+
 import type { SidecarMetadataHint } from "@/modules/metadata-sidecars/files/local-sidecar.reader";
 import type { CreatedProviderMetadata } from "@/services/catalog/metadata/providers/metadata-create.utils";
 import type { InFlightCache } from "@/utils/cache/memory.cache";

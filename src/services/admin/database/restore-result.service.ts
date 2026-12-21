@@ -1,9 +1,11 @@
 import { join } from "node:path";
+
 import { env } from "@/config/env.config";
 import { deleteFile, writeFileAtomic } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { safeParseJson } from "@/utils/text/json.utils";
 import { isFiniteNumber, isNonEmptyString, isRecord } from "@/utils/types/type.utils";
+
 import type { RestoreMarkerNotice } from "./database-restore.marker.utils";
 
 /** Terminal outcome of the last restore, written once the restarted server consumed its marker. */

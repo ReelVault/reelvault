@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { EventLoopMonitor } from "./event-loop-monitor.utils";
 
 describe("EventLoopMonitor", () => {

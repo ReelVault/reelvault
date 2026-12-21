@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+
 import { createHttpApp } from "@/api/http-app.factory";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { auth } from "@/integrations/better-auth/better-auth.config";
+
 import { prepareSecuritySuite } from "../security/security.helper";
 
 // The session cookie follows the scheme of each request: the unprefixed cookie without `Secure` over plain HTTP

@@ -1,4 +1,5 @@
 import { bench, suiteArgs } from "benchkit";
+
 import { fuzzyTitleDistance } from "@/utils/media/media-match/fuzzy.matcher";
 import { generateQueryVariants } from "@/utils/media/media-match/query-variants.utils";
 import { pickBestMatch, rankCandidates } from "@/utils/media/media-match/ranking.utils";

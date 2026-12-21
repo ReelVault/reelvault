@@ -2,12 +2,14 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { serverConfig } from "@/config/server/server.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { clearRecommendationFeatureStats } from "@/repositories/users/discover/recommendation-census.reader";
-import { discoverService } from "@/services/users/discover/discover.service";
 import { discoverRefreshMetrics } from "@/services/users/discover/discover-refresh.metrics";
 import { discoverSnapshotStore } from "@/services/users/discover/discover-snapshot.store";
+import { discoverService } from "@/services/users/discover/discover.service";
+
 import { insertMovieMediaFile, insertSeriesEpisode } from "../../../../tests/helpers/media.fixture";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { insertGenres, insertProfiles, insertUserRatings, insertUsers } from "../../../../tests/helpers/rows.fixture";

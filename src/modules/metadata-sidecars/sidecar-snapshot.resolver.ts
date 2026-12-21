@@ -4,8 +4,9 @@ import { metadataRepository } from "@/repositories/catalog/metadata/metadata.rep
 import { seasonsRepository } from "@/repositories/catalog/seasons.repository";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { releaseYear } from "@/utils/media/media-match/normalize.utils";
-import type { SidecarSnapshotDocument, SidecarSnapshotResolver } from "./sidecar.types";
+
 import { episodeSnapshot, seasonSnapshot, snapshotDocument } from "./sidecar-snapshot.builder";
+import type { SidecarSnapshotDocument, SidecarSnapshotResolver } from "./sidecar.types";
 
 export async function resolveMetadataSnapshot(metadataId: string): Promise<SidecarSnapshotDocument> {
 	const metadata = await metadataRepository.findById({

@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { check, index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+
 import { idColumn, tableRef, timestampColumns } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { mediaFiles } from "@/integrations/drizzle-orm/schemas/media/media-files.schema";
 
@@ -28,8 +29,12 @@ export const subtitles = sqliteTable(
 		...timestampColumns,
 	},
 	(t) => [
-		uniqueIndex("subtitles_external_unique").on(t.mediaFileId, t.language, t.type).where(sql`${t.type} = 'external'`),
-		uniqueIndex("subtitles_embedded_unique").on(t.mediaFileId, t.streamIndex).where(sql`${t.type} = 'embedded'`),
+		uniqueIndex("subtitles_external_unique")
+			.on(t.mediaFileId, t.language, t.type)
+			.where(sql`${t.type} = 'external'`),
+		uniqueIndex("subtitles_embedded_unique")
+			.on(t.mediaFileId, t.streamIndex)
+			.where(sql`${t.type} = 'embedded'`),
 		// Default subtitle list sorts by createdAt within a media file.
 		index("subtitles_media_file_created_idx").on(t.mediaFileId, t.createdAt),
 		// The global subtitle list's default sort (created_at, id) reads in index order instead of

@@ -1,6 +1,8 @@
 import { sql } from "drizzle-orm";
 import { check, index, integer, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
+
 import { idColumn, tableRef, timestampColumns } from "@/integrations/drizzle-orm/query/database-helper.utils";
+
 import { mediaFiles } from "./media-files.schema";
 
 /** Container chapters of one media file, in playback order. Distinct from intro/credits markers. */

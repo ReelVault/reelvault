@@ -1,7 +1,9 @@
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { bench, fixture, suiteArgs } from "benchkit";
+
 import { parseFileName } from "@/modules/recognition/utils/recognition.utils";
 import { fileScannerService, matchesIgnorePattern } from "@/modules/scanner/disk/file.scanner";
 import { findSidecarSubtitles } from "@/modules/scanner/processing/sidecar-subtitles.utils";

@@ -1,11 +1,14 @@
 import { describe, expect, test } from "bun:test";
+
 import type { MediaFileFilters, MediaFileSorting } from "@reelvault/sdk/common";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { buildOrderBy, buildWhereConditions, resolveSortOrder } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { withTiebreaker } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
+import { mediaFileQueryMap } from "@/repositories/media/media-files.utils";
 import { refreshDefaultVideoHeight } from "@/repositories/media/media-files/default-video-height.writer";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
-import { mediaFileQueryMap } from "@/repositories/media/media-files.utils";
+
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 
 const db = useTestDatabase();

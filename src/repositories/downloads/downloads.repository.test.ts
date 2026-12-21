@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+
 import { eq } from "drizzle-orm";
+
 import type { DownloadStatus } from "@/integrations/drizzle-orm/constants/downloads.constants";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+
 import { insertMovieMediaFile, insertSeriesEpisode } from "../../../tests/helpers/media.fixture";
 import { explainQueryPlan } from "../../../tests/helpers/query-plan.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";

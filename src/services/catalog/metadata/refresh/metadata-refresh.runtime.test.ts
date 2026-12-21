@@ -1,7 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
+
 import { rejectPluginHook } from "@reelvault/sdk/plugin";
+
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { PLUGIN_HOOK_NAMES, pluginHookBus } from "@/system/extensions/plugin.hooks";
+
 import { insertSeriesEpisode } from "../../../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { selectEpisodes } from "../../../../../tests/helpers/rows.fixture";

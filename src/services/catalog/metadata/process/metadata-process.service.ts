@@ -1,4 +1,5 @@
 import type { MediaIdentity } from "@reelvault/sdk/common";
+
 import type { SidecarMetadataHint } from "@/modules/metadata-sidecars/files/local-sidecar.reader";
 import type { MetadataCheckInput, MetadataMatcher } from "@/modules/scanner/processing/media-file.processor";
 import { providerService } from "@/plugins/capabilities/provider.service";
@@ -14,6 +15,7 @@ import {
 	enqueueManyImageProcessing,
 	type ImageProcessingData,
 } from "@/workers/definitions/images/image-processing.worker";
+
 import { processAggregatedMatch, processCreatedBase } from "./base.service";
 import { processMovieMetadata, processTVShowMetadata } from "./entries.service";
 import { createSidecarMetadata, findExistingLocalMetadata, findMetadataByIdentifiers, resolveLocalTVShow } from "./lookup.service";

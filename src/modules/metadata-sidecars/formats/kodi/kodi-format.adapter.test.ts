@@ -2,10 +2,12 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { JellyfinFormatAdapter } from "@/modules/metadata-sidecars/formats/jellyfin/jellyfin-format.adapter";
 import type { SidecarSnapshotDocument } from "@/modules/metadata-sidecars/sidecar.types";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { readFile } from "@/utils/filesystem/file.utils";
+
 import { KodiFormatAdapter } from "./kodi-format.adapter";
 
 const adapter = new KodiFormatAdapter();

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { createLocalMetadataStableKey, createLocalStableKey, createProviderPersonId, createProviderStableKey } from "./stable-key.utils";
 
 describe("stable keys", () => {

@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { replacePaths } from "./paths.writer";
 
@@ -23,8 +25,7 @@ async function seedLibraryTitle(): Promise<void> {
 
 function storedFolder(metadataId: string): string | null {
 	const row = db.sqlite().query("SELECT folder_path AS value FROM metadata WHERE id = ?").get(metadataId) as
-		| { value: string | null }
-		| undefined;
+		{ value: string | null } | undefined;
 
 	return row?.value ?? null;
 }

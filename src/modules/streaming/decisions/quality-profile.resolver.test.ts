@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
+
 import { systemSettingsStore } from "@/config/system-settings.store";
+
 import { classifyNetwork, resolveQualityProfile } from "./quality-profile.resolver";
 
 describe("network quality profile", () => {

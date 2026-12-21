@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+
 import {
 	PLUGIN_MAX_HTTP_ROUTES,
 	PLUGIN_MAX_JOBS,
@@ -8,12 +9,14 @@ import {
 	PLUGIN_MAX_SUBTITLE_PROVIDERS,
 } from "@reelvault/sdk/common/plugin-runtime-limits";
 import type { MetadataProvider, PluginHttpRoute, PluginNotificationChannel } from "@reelvault/sdk/plugin";
+
 import { serverConfig } from "@/config/server/server.config";
 import { dispatchNotificationToChannels } from "@/plugins/runtime/notification-channel.registry";
 import { createPluginRooms } from "@/plugins/runtime/plugin.rooms";
 import { pluginServicesBus } from "@/system/extensions/plugin.services";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { workerService } from "@/workers/worker.service";
+
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { createProvider, createSubtitleProvider } from "../../../../tests/helpers/plugin-entities.fixture";
 import { PluginScope } from "./plugin.scope";

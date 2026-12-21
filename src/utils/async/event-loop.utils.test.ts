@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { createLoopYielder } from "./event-loop.utils";
 
 describe("createLoopYielder", () => {

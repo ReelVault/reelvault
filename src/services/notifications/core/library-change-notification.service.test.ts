@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+
 import { notificationCoalescer } from "@/services/notifications/coalescer/notification-coalescer.service";
+
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { insertUsers, selectNotifications } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";

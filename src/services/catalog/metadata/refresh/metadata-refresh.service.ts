@@ -1,5 +1,6 @@
 import type { MetadataCandidate } from "@reelvault/sdk/common";
 import type { ProviderMetadataResult } from "@reelvault/sdk/plugin";
+
 import { systemResourcesService } from "@/config/system-resources.service";
 import { sidecarSyncService } from "@/modules/metadata-sidecars/sidecar-sync.service";
 import { mergeProviderMetadata, type ProviderContribution } from "@/plugins/capabilities/metadata-aggregator.service";
@@ -20,6 +21,7 @@ import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { isNotNullish } from "@/utils/types/type.utils";
 import type { ImageProcessingData } from "@/workers/definitions/images/image-processing.worker";
+
 import { metadataRefreshCoordinator } from "./metadata-refresh.coordinator";
 import type { SeasonImageTask } from "./season-sync.utils";
 

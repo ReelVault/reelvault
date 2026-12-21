@@ -1,4 +1,5 @@
 import type { PlaybackDecision } from "@reelvault/sdk/common";
+
 import { bootConfig } from "@/config/server/boot.config";
 import { defaultRequireSession } from "@/modules/streaming/contracts.utils";
 import { streamingManager as streamingRuntimeService } from "@/modules/streaming/runtime/streaming.manager";
@@ -7,6 +8,7 @@ import { INIT_SEGMENT_FILE_NAME, isSegmentFile } from "@/modules/streaming/utils
 import { recoverySegmentTimeoutMs } from "@/modules/streaming/utils/stream-timings.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
+
 import { implicitSeekCoordinator } from "./implicit-seek.coordinator";
 import { SegmentLookup, type SegmentWaitContext } from "./segment.lookup";
 

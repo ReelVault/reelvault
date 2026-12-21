@@ -1,4 +1,5 @@
 import { dirname } from "node:path";
+
 import { serverConfig } from "@/config/server/server.config";
 import { optimizeImageWithInfo } from "@/integrations/sharp/sharp.actions";
 import { detectImageFormat } from "@/modules/images/image-format.utils";
@@ -9,6 +10,7 @@ import { createDirectory } from "@/utils/filesystem/directory.utils";
 import { writeFileAtomic } from "@/utils/filesystem/file.utils";
 import type { CatalogImageType } from "@/utils/images/image-storage.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
+
 import { type OptimizedImageFields, toOptimizedImageFields } from "./optimized-image.utils";
 
 type ImageUploadTarget =

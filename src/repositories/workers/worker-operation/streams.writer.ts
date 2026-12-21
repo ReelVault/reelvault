@@ -1,6 +1,8 @@
 import { and, eq, ne, sql } from "drizzle-orm";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { operations, updateOperation } from "@/repositories/workers/worker-operation.utils";
+
 import { buildCompletedAtCase, buildFinishedCondition, buildStatusCase } from "./sql.builder";
 
 /**

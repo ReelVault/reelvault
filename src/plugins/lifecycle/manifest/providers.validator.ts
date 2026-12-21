@@ -1,5 +1,6 @@
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isRecord } from "@/utils/types/type.utils";
+
 import { assertSafePluginSubPath, assertUiId } from "./manifest-fields.validator";
 
 /** The pre-play declaration only carries a relative plugin route path. */

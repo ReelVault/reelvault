@@ -21,7 +21,9 @@
 
 import { readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
+
 import { parseSync } from "oxc-parser";
+
 import { collectTypeScriptFiles, lineIndexOf, lineStartsOf } from "./source-files.script";
 
 const ROOT = join(import.meta.dir, "..", "..");

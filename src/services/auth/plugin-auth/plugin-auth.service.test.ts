@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+
 import { type PluginAuthClaims, type PluginAuthCompleteResult, type PluginAuthProvider, rejectPluginHook } from "@reelvault/sdk/plugin";
 import { eq } from "drizzle-orm";
+
 import { DAY } from "@/config/server/server.constants";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -8,6 +10,7 @@ import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers";
 import { pluginHookBus } from "@/system/extensions/plugin.hooks";
 import { PLUGIN_AUTH_FLOW_COOKIE, pluginAuthFlowKey, pluginAuthFlowSignature } from "@/utils/http/plugin-auth-flow.utils";
+
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { insertUsers, selectAccounts, selectAdminAuditLogs, selectSessions, selectUsers } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";

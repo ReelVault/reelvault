@@ -1,6 +1,7 @@
 import type { SortOrder } from "@reelvault/sdk/common";
 import { asc, desc, type SQL, sql } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
+
 import { DomainError } from "@/utils/errors/domain.errors";
 
 /** Builds the SQL order-by expression. */

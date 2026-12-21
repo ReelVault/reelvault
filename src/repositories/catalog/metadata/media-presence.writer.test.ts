@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
+
 import { eq } from "drizzle-orm";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { checkPropertyAsync, custom } from "../../../../tests/helpers/property.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
@@ -47,8 +50,7 @@ async function insertMediaFile(id: string, metadataId: string, createdAtSeconds:
 
 function storedLatest(metadataId: string): number | null {
 	const row = db.sqlite().query("SELECT latest_media_created_at AS value FROM metadata WHERE id = ?").get(metadataId) as
-		| { value: number | null }
-		| undefined;
+		{ value: number | null } | undefined;
 
 	return row?.value ?? null;
 }
@@ -222,16 +224,13 @@ test("after any sequence of adds, deletes, moves and repairs the stamp is the ne
 
 	await checkPropertyAsync(
 		custom((random) =>
-			Array.from(
-				{ length: 30 },
-				(): PresenceOperation => ({
-					kind: Math.floor(random() * 5),
-					metadataIndex: Math.floor(random() * metadataIds.length),
-					otherIndex: Math.floor(random() * metadataIds.length),
-					fileIndex: Math.floor(random() * 1_000_000),
-					seconds: Math.floor(random() * 10_000),
-				}),
-			),
+			Array.from({ length: 30 }, (): PresenceOperation => ({
+				kind: Math.floor(random() * 5),
+				metadataIndex: Math.floor(random() * metadataIds.length),
+				otherIndex: Math.floor(random() * metadataIds.length),
+				fileIndex: Math.floor(random() * 1_000_000),
+				seconds: Math.floor(random() * 10_000),
+			})),
 		),
 		async (operations) => {
 			for (const operation of operations) {

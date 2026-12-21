@@ -1,10 +1,13 @@
 import { describe, expect, test } from "bun:test";
+
 import type { PluginEventMap } from "@reelvault/sdk/plugin";
 import { eq } from "drizzle-orm";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { mediaMarkersRepository } from "@/repositories/media/media-markers.repository";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
+
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { pluginMarkersService } from "./plugin.markers";

@@ -1,6 +1,7 @@
 import type { FieldsConfig, SelectFields } from "@reelvault/sdk/common";
 import { and, eq, getTableColumns, inArray, type SQL, sql } from "drizzle-orm";
 import type { AnySQLiteInsert, SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
+
 import { serverConstants } from "@/config/server/server.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTables, DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -8,6 +9,7 @@ import { excludedColumn } from "@/integrations/drizzle-orm/query/database-helper
 import { applyFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { chunk, hasEntry } from "@/utils/array/array.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
+
 import { selectFirst } from "./select.builder";
 import type {
 	TableAccessBase,

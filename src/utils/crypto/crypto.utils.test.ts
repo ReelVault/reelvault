@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+
 import { password } from "bun";
+
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import {
 	assertChecksumMatches,

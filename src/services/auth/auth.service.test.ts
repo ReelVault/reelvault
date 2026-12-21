@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
+
 import { sleep } from "bun";
+
 import { serverConfig } from "@/config/server/server.config";
 import { DAY } from "@/config/server/server.constants";
 import { systemSettingsStore } from "@/config/system-settings.store";
@@ -14,6 +16,7 @@ import { clearPasswordConfirmations } from "@/services/auth/password/password-co
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { verifyAccountPassword } from "@/utils/crypto/password-hash.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
+
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { pushDeviceSeedForSession } from "../../../tests/helpers/push-devices.fixture";
 import { connectSocketDouble, unregisterSocketDoubles } from "../../../tests/helpers/realtime-socket.helper";

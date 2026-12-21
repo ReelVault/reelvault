@@ -1,4 +1,5 @@
 import { and, asc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
+
 import { MINUTE, serverConstants } from "@/config/server/server.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -22,6 +23,7 @@ import { MemoryCache } from "@/utils/cache/memory.cache";
 import { assertExists, DomainError } from "@/utils/errors/domain.errors";
 import { normalizePath } from "@/utils/filesystem/path.utils";
 import { type CatalogImageType, LOCAL_IMAGE_URL_PREFIX } from "@/utils/images/image-storage.utils";
+
 import type { ImageOwnerRef } from "./images.types";
 
 /** A processed image file ready to be stored under its stable key. */
@@ -138,7 +140,12 @@ const overrides = {
 		const outdated = or(isNull(schema.images.optimizationVersion), lt(schema.images.optimizationVersion, currentVersion));
 		// Probe first: the version index answers "any outdated?" without the ordered
 		// keyset sweep walking the PK index over a library where nothing matches.
-		const [probe] = await databaseFactory.getClient().select({ one: sql`1` }).from(schema.images).where(outdated).limit(1);
+		const [probe] = await databaseFactory
+			.getClient()
+			.select({ one: sql`1` })
+			.from(schema.images)
+			.where(outdated)
+			.limit(1);
 		if (!probe) return [];
 
 		// Keyset-paged sweep — the optimization worker only needs the id list, but a

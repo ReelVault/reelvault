@@ -1,6 +1,8 @@
 import { join } from "node:path";
+
 import type { TranscodeProgressResponse } from "@reelvault/sdk/common";
 import type { Subprocess } from "bun";
+
 import { bootConfig } from "@/config/server/boot.config";
 import { serverConfig } from "@/config/server/server.config";
 import type { FFmpegProgress } from "@/integrations/ffmpeg/args/ffmpeg.builder";
@@ -15,6 +17,7 @@ import { MemoryCache } from "@/utils/cache/memory.cache";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { clamp } from "@/utils/math/math.utils";
 import { isNullish } from "@/utils/types/type.utils";
+
 import type { SessionStore } from "./session-state/session.store";
 
 const logger = createLogger("TranscodeProgressMonitor");

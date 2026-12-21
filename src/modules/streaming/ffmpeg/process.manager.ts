@@ -1,4 +1,5 @@
 import type { PlaybackDecision, TranscodeConfig } from "@reelvault/sdk/common";
+
 import { FS_STAT_TIMEOUT_MS } from "@/config/server/server.constants";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { getEffectiveHwaccel } from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";
@@ -7,13 +8,14 @@ import { killFfmpegProcessGracefully, waitForExitWithTimeout } from "@/integrati
 import { ffmpegProcessTracker } from "@/integrations/ffmpeg/process/ffmpeg.process-tracker";
 import { FULL_PROBE_BUDGET, probeBudgetForFormat } from "@/integrations/ffprobe/ffprobe.probe-budgets";
 import type { ProbeBudget } from "@/integrations/ffprobe/ffprobe.types";
-import type { SessionStore } from "@/modules/streaming/runtime/session-state/session.store";
 import type { SessionReservationTracker } from "@/modules/streaming/runtime/session-state/session-reservation.tracker";
+import type { SessionStore } from "@/modules/streaming/runtime/session-state/session.store";
 import type { StreamingSession } from "@/modules/streaming/streaming.types";
 import { withTimeout } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createDirectory, deleteTemporaryDirectory, directoryExists } from "@/utils/filesystem/directory.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
+
 import { isSoftwareFallbackEligible } from "./software-fallback.policy";
 import { createStrategyRegistry } from "./strategies/strategy.factory";
 

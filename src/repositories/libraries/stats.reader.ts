@@ -1,4 +1,5 @@
 import { and, asc, gt, inArray, sql } from "drizzle-orm";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -6,6 +7,7 @@ import { collectKeysetPages } from "@/integrations/drizzle-orm/query/keyset/keys
 import { getLibraryMediaStats, hasCatalogMediaStats } from "@/repositories/media/media-stats.repository";
 import { groupBy } from "@/utils/array/array.utils";
 import { createLoopYielder } from "@/utils/async/event-loop.utils";
+
 import type { EnrichedLibraryPath, LibraryPathStats, LibraryStats, LibraryStatsCaches } from "./libraries.types";
 
 /** Rows per keyset page when aggregating per-path stats on a cold cache. */

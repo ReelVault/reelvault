@@ -20,9 +20,11 @@ import {
 	PLUGIN_SIGNATURE_PATTERN,
 	SERVICE_ID_PATTERN,
 } from "@reelvault/sdk/plugin";
+
 import { isPluginChecksum } from "@/plugins/shared/plugin.constants";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isFiniteNumber, isNonEmptyString, isRecord } from "@/utils/types/type.utils";
+
 import { validationError } from "./manifest-fields.validator";
 
 /** Provider contribution kinds, derived from the SDK vocabulary (single source; order preserved). */

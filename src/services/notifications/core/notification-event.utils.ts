@@ -1,5 +1,6 @@
 import type { RealtimePayload } from "@reelvault/sdk/common";
 import type { PluginEventInput } from "@reelvault/sdk/plugin";
+
 import type { NotificationDeliveryPayload } from "@/integrations/drizzle-orm/schemas/notifications/notification-deliveries.schema";
 import type { CoalesceOutcome } from "@/services/notifications/coalescer/notification-coalescer.types";
 import type { NotificationCategory } from "@/services/notifications/preferences/notification-categories.policy";

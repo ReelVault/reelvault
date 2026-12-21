@@ -10,6 +10,7 @@ import type {
 	ResourceActions,
 	User,
 } from "@reelvault/sdk/common";
+
 import { getPermissions } from "./permission.service";
 
 /**

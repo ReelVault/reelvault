@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { PlaybackProgressPublisher, type PlaybackProgressUpdateEvent } from "./playback-progress.publisher";
 
 function createDependencies(subscribedEvents: readonly string[] = ["playback.progress.updated", "playback.lifecycle.progress"]) {

@@ -1,4 +1,5 @@
 import { progressDurationFits } from "@reelvault/sdk/common/playback-progress.utils";
+
 import { isProgressCompleted } from "./progress.utils";
 
 /** Saved progress shape the compatible-version rule reads. */

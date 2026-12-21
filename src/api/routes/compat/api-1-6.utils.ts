@@ -1,7 +1,7 @@
 import { getSearchParams } from "@/utils/http/http.utils";
 import { logger } from "@/utils/logging/logger.utils";
 import { isRecord } from "@/utils/types/type.utils";
-import { OuterBodyRequiredError } from "./api-1-6.errors";
+
 import {
 	type BodyTransform,
 	canForwardHeadersDirectly,
@@ -10,6 +10,7 @@ import {
 	type UploadBody,
 } from "./api-1-6-body.utils";
 import type { LegacyResponseSet, LegacyRouteOptions } from "./api-1-6-route.types";
+import { OuterBodyRequiredError } from "./api-1-6.errors";
 
 /**
  * Backward compatibility for clients that still speak the 1.6 API (the mobile and TV app, and a web page, until

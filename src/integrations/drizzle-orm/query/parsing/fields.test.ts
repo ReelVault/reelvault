@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+
 import { applyFields, includesField, type ParsedFieldsConfig, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
+
 import { checkProperty, custom } from "../../../../../tests/helpers/property.helper";
 
 describe("parseFields cache", () => {

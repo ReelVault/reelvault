@@ -1,7 +1,9 @@
 import { eq, sql } from "drizzle-orm";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTables, DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { createPreparedQuery } from "@/integrations/drizzle-orm/query/prepared-queries.utils";
+
 import type { TableAccessBase, TableSelect } from "./table-access.types";
 
 /**

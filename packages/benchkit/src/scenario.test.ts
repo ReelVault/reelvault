@@ -1,4 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
+
 import { httpScenarioMetrics, jsonRequest, runRequestScenario, runScenarioMatrix, stringField } from "./scenario.utils";
 
 const BOTH_LATENCY_LINE = / req\/s, p50 \d+\.\d{2}ms, p95 \d+\.\d{2}ms$/;

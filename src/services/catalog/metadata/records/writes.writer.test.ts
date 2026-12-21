@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
+
 import { sidecarSyncService } from "@/modules/metadata-sidecars/sidecar-sync.service";
+
 import { insertMovieMediaFile } from "../../../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { insertMetadata, selectAdminAuditLogs, selectMetadata } from "../../../../../tests/helpers/rows.fixture";

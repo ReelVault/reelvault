@@ -2,10 +2,11 @@
 import type { CatalogFilterLibraryOption, CatalogFilterOption, CatalogFilterOptions } from "@reelvault/sdk/common";
 import { and, eq, isNotNull, ne, sql } from "drizzle-orm";
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { metadataReleaseYear } from "@/repositories/catalog/metadata/release-year.utils";
 import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "@/repositories/catalog/metadata-filters.utils";
+import { metadataReleaseYear } from "@/repositories/catalog/metadata/release-year.utils";
 import { resolutionBucketExpression } from "@/repositories/media/filters.utils";
 import { createLoopYielder } from "@/utils/async/event-loop.utils";
 

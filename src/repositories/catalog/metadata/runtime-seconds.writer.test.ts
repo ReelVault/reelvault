@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
+
 import { eq } from "drizzle-orm";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { seedRuntimeTitle } from "../../../../tests/helpers/summary.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
@@ -10,8 +13,7 @@ const db = useTestDatabase();
 
 function storedRuntime(metadataId: string): number | null {
 	const row = db.sqlite().query("SELECT runtime_seconds AS value FROM metadata WHERE id = ?").get(metadataId) as
-		| { value: number | null }
-		| undefined;
+		{ value: number | null } | undefined;
 
 	return row?.value ?? null;
 }

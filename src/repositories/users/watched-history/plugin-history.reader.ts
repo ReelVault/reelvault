@@ -1,4 +1,5 @@
 import { and, desc, eq, gte, type SQL, sql } from "drizzle-orm";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 
@@ -84,7 +85,8 @@ export async function findPluginHistoryStats(
 			value: sql<bigint>`"stats"."value"`,
 			extra: sql<bigint>`"stats"."extra"`,
 		})
-		.from(sql`
+		.from(
+			sql`
 			(
 				WITH filtered AS (
 					SELECT ${schema.watchedHistory.mediaFileId} AS media_file_id,
@@ -122,7 +124,8 @@ export async function findPluginHistoryStats(
 				UNION ALL
 				SELECT 2 AS kind, label, plays AS value, 0 AS extra FROM top_genres
 			) AS "stats"
-		`)
+		`,
+		)
 		.orderBy(sql`"stats"."kind" ASC, "stats"."value" DESC, "stats"."label" ASC`);
 
 	const stats = {

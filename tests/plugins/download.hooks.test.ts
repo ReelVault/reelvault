@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+
 import { rejectPluginHook } from "@reelvault/sdk/plugin";
+
 import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { FFmpegBuilder } from "@/integrations/ffmpeg/args/ffmpeg.builder";
@@ -7,6 +9,7 @@ import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import { downloadsRepository } from "@/repositories/downloads/downloads.repository";
 import { detach } from "@/utils/async/promise.utils";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
+
 import { useTestDatabase } from "../helpers/test-database.helper";
 import { waitFor } from "../helpers/wait.helper";
 

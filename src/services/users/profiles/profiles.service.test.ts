@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+
 import { env } from "@/config/env.config";
 import { downloadsService } from "@/modules/downloads/downloads.service";
 import { imageProcessingService } from "@/modules/images/image-processing.service";
@@ -7,6 +8,7 @@ import { streamingManager } from "@/modules/streaming/runtime/streaming.manager"
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { hashProfilePin, verifyProfilePin } from "@/utils/crypto/crypto.utils";
 import { isProfileUnlocked, verifyProfileUnlock } from "@/utils/profiles/profile-unlock.utils";
+
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { connectSocketDouble, unregisterSocketDoubles } from "../../../../tests/helpers/realtime-socket.helper";
 import {

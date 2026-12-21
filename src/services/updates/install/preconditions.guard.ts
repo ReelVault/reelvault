@@ -1,7 +1,9 @@
 import { existsSync, readdirSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
+
 import type { AdminUpdateAsset, AdminUpdateRelease } from "@reelvault/sdk/common";
+
 import { resolveWebVersion } from "@/config/server/web-dist.utils";
 import { contractVersionOf, SERVER_VERSION } from "@/config/version.constants";
 import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
@@ -18,6 +20,7 @@ import { withTimeout } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { getFileStats, statfsWithTimeout } from "@/utils/filesystem/file.utils";
 import { isNewerVersion, minServerVersionError } from "@/utils/release/semver.utils";
+
 import type { UpdateInstallState } from "./update-install.types";
 
 /**

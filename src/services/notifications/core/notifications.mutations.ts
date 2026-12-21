@@ -3,6 +3,7 @@ import { notificationsRepository } from "@/repositories/notifications/notificati
 import type { FanoutRecipient } from "@/services/notifications/delivery/notification-fanout.service";
 import { invalidateProfileResponseBodies, invalidateResponseBodies } from "@/utils/cache/response-body.cache";
 import { assertUserId, DomainError } from "@/utils/errors/domain.errors";
+
 import { unreadCountCache, unreadCountKey } from "./unread-count.cache";
 
 export async function markRead(id: string, userId?: string, profileId?: string, read = true): Promise<{ success: true }> {

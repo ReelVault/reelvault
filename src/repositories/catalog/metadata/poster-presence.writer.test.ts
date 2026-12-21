@@ -2,10 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { cpSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { MIGRATIONS_DIR } from "@/integrations/drizzle-orm/constants/migrations.constants";
 import { DatabaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
+
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { backfillHasPoster, findHasPosterDrift, refreshHasPoster } from "./poster-presence.writer";
@@ -29,8 +31,7 @@ async function insertArtwork(metadataId: string, imageId: string, imageType: "po
 
 function storedHasPoster(metadataId: string): number | null {
 	const row = db.sqlite().query("SELECT has_poster AS value FROM metadata WHERE id = ?").get(metadataId) as
-		| { value: number | null }
-		| undefined;
+		{ value: number | null } | undefined;
 
 	return row?.value ?? null;
 }

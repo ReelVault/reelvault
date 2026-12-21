@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
+
 import type { ErrorCode } from "@reelvault/sdk/common";
 import { APIError } from "better-auth/api";
+
 import { DomainError } from "@/utils/errors/domain.errors";
+
 import { toAuthFailure, withAuthFailures } from "./better-auth.failures";
 
 const failure = (code: string, status = 400) => new Response(JSON.stringify({ code, message: "English prose" }), { status });

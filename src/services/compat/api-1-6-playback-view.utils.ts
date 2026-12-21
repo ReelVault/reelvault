@@ -5,9 +5,7 @@ type EffectivePlaybackPreferences = Api16PlaybackViewResponse["effectivePreferen
 /** The lowest positive bitrate cap of the profile and the server (null when neither sets one), plus the HDR mode. */
 export function resolveEffectivePlaybackPreferences(
 	preferences:
-		| { maxStreamingBitrateKbps?: number | undefined; hdrMode?: EffectivePlaybackPreferences["hdrMode"] | undefined }
-		| null
-		| undefined,
+		{ maxStreamingBitrateKbps?: number | undefined; hdrMode?: EffectivePlaybackPreferences["hdrMode"] | undefined } | null | undefined,
 	serverPerStreamLimitKbps: number,
 ): EffectivePlaybackPreferences {
 	const caps = [preferences?.maxStreamingBitrateKbps ?? 0, serverPerStreamLimitKbps].filter((cap) => cap > 0);

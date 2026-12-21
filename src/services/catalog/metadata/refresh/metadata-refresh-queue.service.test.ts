@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+
 import { eq } from "drizzle-orm";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { enqueueMetadataRefresh, metadataRefreshWorker, refreshMetadataTask } from "@/workers/definitions/metadata/metadata-refresh.worker";
 import { workerService } from "@/workers/worker.service";
+
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { insertMetadata, insertMetadataProviders, insertProviders } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";

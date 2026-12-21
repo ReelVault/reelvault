@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
+
 import { imageProcessingService } from "@/modules/images/image-processing.service";
 import { imageUploadService } from "@/modules/images/image-upload.service";
 import { sidecarSyncService } from "@/modules/metadata-sidecars/sidecar-sync.service";
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { getCachedResponseBody, responseCacheKey, setCachedResponseBody } from "@/utils/cache/response-body.cache";
+
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { insertMetadata, insertMetadataProviders, insertProviders } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";

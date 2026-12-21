@@ -1,6 +1,7 @@
 import type { FieldsQuery, Page, PaginationQuery, ProviderEntityType, SelectFields, SortQuery } from "@reelvault/sdk/common";
 import { eq } from "drizzle-orm";
 import type { SQLiteColumn, SQLiteUpdateSetSource } from "drizzle-orm/sqlite-core";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTables, DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
@@ -16,6 +17,7 @@ import type {
 import { createLocalStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
 import { defineFindByIdForRead, type ReadByIdParams } from "@/repositories/shared/find-by-id-for-read.utils";
 import { unique } from "@/utils/array/array.utils";
+
 import { type NamedProviderEntity, processNamedEntities, upsertNamedEntities } from "./provider-entity-sync.writer";
 
 /** Named-entity tables this factory supports — a union lets the internal inserts/selects resolve their column shapes. */

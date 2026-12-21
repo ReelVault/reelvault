@@ -10,6 +10,7 @@ import type {
 	SuccessResponse,
 	UpdateProfilePreferences,
 } from "@reelvault/sdk/common";
+
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
@@ -26,10 +27,9 @@ import { runBeforeUserCreate, runBeforeUserDelete } from "@/services/auth/auth.h
 import { assertPasswordPolicy } from "@/services/auth/password/password-policy";
 import { type ActionViewer, adminUserActions } from "@/services/auth/permissions/admin-actions.service";
 import { quickConnectService } from "@/services/auth/quick-connect/quick-connect.service";
-import { type SessionPolicyInput, sessionPolicyCutoffs } from "@/services/auth/sessions/session-policy.service";
+import { sessionPolicyCutoffs, type SessionPolicyInput } from "@/services/auth/sessions/session-policy.service";
 import { endProfileStreams, revokeUserSession, revokeUserSessions } from "@/services/auth/sessions/session-revocation.service";
 import { toSessionView } from "@/services/auth/sessions/sessions.service";
-import { runBeforeProfileCreate } from "@/services/users/profiles/profile.hooks";
 import { assertPolicyExists } from "@/services/users/profiles/profile-policy.service";
 import {
 	clearProfilePreferences,
@@ -42,6 +42,7 @@ import {
 	normalizeProfilePin,
 	requireOwnedProfile,
 } from "@/services/users/profiles/profile-writes.service";
+import { runBeforeProfileCreate } from "@/services/users/profiles/profile.hooks";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { hasEntry } from "@/utils/array/array.utils";
 import { KeyedMutex } from "@/utils/async/concurrency.utils";
@@ -51,6 +52,7 @@ import { assertExists, assertFound, assertPresent, DomainError } from "@/utils/e
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { assertDateRange } from "@/utils/time/time.utils";
+
 import { cleanupDeletedAccountFiles, removeProfileDownloads } from "./account-file-cleanup.service";
 import {
 	type AdminDeleteImpact,

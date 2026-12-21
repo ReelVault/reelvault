@@ -1,5 +1,7 @@
 import { join } from "node:path";
+
 import type { PluginManifest } from "@reelvault/sdk/plugin";
+
 import { serverConfig } from "@/config/server/server.config";
 import { loadPluginManifest } from "@/plugins/lifecycle/plugin.manifest";
 import { mapConcurrent } from "@/utils/async/promise.utils";

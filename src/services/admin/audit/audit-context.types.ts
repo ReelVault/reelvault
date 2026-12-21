@@ -1,4 +1,5 @@
 import type { Permission } from "@reelvault/sdk/common";
+
 import type { AdminAuditChange } from "@/repositories/admin/admin-audit.repository";
 
 /**

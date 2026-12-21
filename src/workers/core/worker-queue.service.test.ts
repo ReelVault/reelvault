@@ -1,14 +1,17 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
+
 import type { WorkerDefinition } from "@reelvault/sdk/common";
 import { eq } from "drizzle-orm";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { metadataRefreshCoordinator } from "@/services/catalog/metadata/refresh/metadata-refresh.coordinator";
+
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { createMockWorkerRuntime, restoreWorkerRuntime } from "../../../tests/helpers/worker-runtime.helper";
-import { setWorkerRuntime } from "./worker.runtime";
 import { WorkerQueueService } from "./worker-queue.service";
+import { setWorkerRuntime } from "./worker.runtime";
 
 // Jobs and operations are written to the migrated test database; the only fake is the
 // worker runtime's registry, which says which worker ids exist and how they are configured.

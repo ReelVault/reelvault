@@ -1,7 +1,9 @@
 import { Database } from "bun:sqlite";
 import { copyFile, rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, resolve } from "node:path";
+
 import { file } from "bun";
+
 import { serverConfig } from "@/config/server/server.config";
 import { CORE_ARTIFACTS_OWNER } from "@/integrations/drizzle-orm/constants/media-artifacts.constants";
 import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
@@ -12,8 +14,8 @@ import {
 	isSidecarStorageKey,
 	resolveArtifactPath,
 	resolveTrickplayDirectory,
-	type TrickplayManifestArtifact,
 	toTrickplayManifestContentType,
+	type TrickplayManifestArtifact,
 } from "@/modules/trickplay/trickplay-storage.utils";
 import { mediaArtifactsRepository } from "@/repositories/artifacts/media-artifacts.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";

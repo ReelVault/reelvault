@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { mergeTimings, seedTimings, type TimingsFile, timingsDrift, verifyDrift } from "./test-timings.script";
+
+import { mergeTimings, seedTimings, timingsDrift, type TimingsFile, verifyDrift } from "./test-timings.script";
 
 function timings(files: Record<string, number>): TimingsFile {
 	return { version: 1, files };

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+
 import { serverConfig } from "@/config/server/server.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -6,6 +7,7 @@ import { downloadsRepository } from "@/repositories/downloads/downloads.reposito
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { downloadsProcessWorker } from "@/workers/definitions/downloads/downloads-process.worker";
 import { workerService } from "@/workers/worker.service";
+
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { downloadsService } from "./downloads.service";
 

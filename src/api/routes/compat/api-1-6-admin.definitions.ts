@@ -6,6 +6,9 @@ import {
 } from "@/services/catalog/metadata/refresh/metadata-refresh-queue.service";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isRecord } from "@/utils/types/type.utils";
+
+import { withBody } from "./api-1-6-body.utils";
+import { composeDashboardView } from "./api-1-6-dashboard.utils";
 import {
 	bodyField,
 	type Composed,
@@ -20,8 +23,6 @@ import {
 	successReply,
 	targetRequest,
 } from "./api-1-6.utils";
-import { withBody } from "./api-1-6-body.utils";
-import { composeDashboardView } from "./api-1-6-dashboard.utils";
 
 const DRY_RUN = withBody({ dryRun: true });
 

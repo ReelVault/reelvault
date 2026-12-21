@@ -1,13 +1,14 @@
 import type { TaskTrigger } from "@reelvault/sdk/common";
+
 import { serverConfig } from "@/config/server/server.config";
 import { MINUTE } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { findProfilesWithDiscoverActivity } from "@/repositories/users/discover/discover-recommendations.reader";
-import { discoverService } from "@/services/users/discover/discover.service";
 import { discoverRefreshMetrics } from "@/services/users/discover/discover-refresh.metrics";
 import { discoverSnapshotStore } from "@/services/users/discover/discover-snapshot.store";
 import type { DiscoverGlobalData } from "@/services/users/discover/discover-snapshot.types";
 import { buildDiscoverFullView, loadDiscoverGlobalData } from "@/services/users/discover/discover-view.builder";
+import { discoverService } from "@/services/users/discover/discover.service";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { mapConcurrent } from "@/utils/async/promise.utils";
 import { createLogger } from "@/utils/logging/logger.utils";

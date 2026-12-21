@@ -1,11 +1,12 @@
 import type { ApiErrorResponse, ApiProblemError, ErrorCode } from "@reelvault/sdk/common";
 import { TransformDecodeCheckError } from "@sinclair/typebox/value";
 import { Elysia } from "elysia";
+
 import { logRequestFailure } from "@/api/middleware/http/request-logger.middleware";
 import { applySecurityHeaders, type SecurityHeaderSet } from "@/api/middleware/security/security-headers.utils";
 import { problemDetails } from "@/api/utils/problem-details.utils";
 import { redactCastLinkPath } from "@/modules/streaming/cast/cast-token.utils";
-import { DomainError, type DomainErrorCategory, definedParams } from "@/utils/errors/domain.errors";
+import { definedParams, DomainError, type DomainErrorCategory } from "@/utils/errors/domain.errors";
 import { getNormalizedPathname } from "@/utils/http/http.utils";
 import { currentLogContext } from "@/utils/logging/log-context.utils";
 import { createLogger } from "@/utils/logging/logger.utils";

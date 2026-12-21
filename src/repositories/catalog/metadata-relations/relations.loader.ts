@@ -1,6 +1,8 @@
 import type { FieldsConfig } from "@reelvault/sdk/common";
+
 import type { schema } from "@/integrations/drizzle-orm/database.schema";
 import { serializeFullRowDates, toWireImage } from "@/repositories/shared/wire-serialization.utils";
+
 import { preparedListGenres, preparedListImages, preparedListRatings } from "./batched.reader";
 import { loadJunctionRows, loadRelationRows, shouldLoadRelation } from "./explicit.reader";
 import { preparedDetailRelations, preparedDetailRow } from "./json.reader";

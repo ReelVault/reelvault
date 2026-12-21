@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { findingsOf } from "./blocking-calls.script";
 
 describe("blocking-calls lint", () => {

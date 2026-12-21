@@ -13,6 +13,7 @@ import {
 	toScenarioResult,
 } from "benchkit";
 import sharp from "sharp";
+
 import { suiteServerFixture } from "./lib/server.fixture";
 import type { ManagedServer } from "./lib/server.launcher";
 

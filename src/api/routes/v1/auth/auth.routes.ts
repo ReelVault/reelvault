@@ -14,6 +14,7 @@ import {
 	SessionResponseSchema,
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
+
 import { ACCOUNT_SECURITY_WINDOW_MS } from "@/api/api.constants";
 import { assertAuthRequestOrigin } from "@/api/middleware/auth/auth-origin.guard";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
@@ -23,6 +24,7 @@ import { authPluginService } from "@/services/auth/plugin-auth/plugin-auth.servi
 import { getCookieDomainFromOrigin } from "@/utils/http/cookie-domain.utils";
 import { isSecureRequest } from "@/utils/http/cookie-scheme.utils";
 import { buildPluginAuthFlowCookieHeader } from "@/utils/http/plugin-auth-flow.utils";
+
 import { quickConnectRoutes } from "./quick-connect.routes";
 
 export const authRoutes = new Elysia({

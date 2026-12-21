@@ -1,4 +1,5 @@
 import type { PluginConfigDetails, PluginConfigExport } from "@reelvault/sdk/common";
+
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
 import { adminLog } from "@/services/admin/admin.logger";
 import { auditedChange } from "@/services/admin/audit/admin-audit.service";

@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
+
 import type { Permission } from "@reelvault/sdk/common";
+
 import { normalizeAccountRole } from "@/utils/auth/role.utils";
+
 import { getNavigation, getPermissions, getProfilePermissions, hasPermission } from "./permission.service";
 
 const ALL_PERMISSIONS: Permission[] = [

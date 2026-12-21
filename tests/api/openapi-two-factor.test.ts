@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+
 import { openapi } from "@elysiajs/openapi";
 import { Elysia } from "elysia";
+
 import { apiRouter } from "@/api/routes/api.routes";
 
 interface OperationSchema {

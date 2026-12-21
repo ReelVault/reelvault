@@ -1,6 +1,8 @@
 import { sqliteTable, text } from "drizzle-orm/sqlite-core";
+
 import { tableRef, timestampColumns } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { sessions } from "@/integrations/drizzle-orm/schemas/auth/auth.schema";
+
 import { profiles } from "./profiles.schema";
 
 /**

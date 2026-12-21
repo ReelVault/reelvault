@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
+
 import { strToU8, zipSync } from "fflate";
+
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
+
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { pluginCatalogService } from "./plugin-catalog.service";
 

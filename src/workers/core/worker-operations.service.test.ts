@@ -1,16 +1,19 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+
 import type { WorkerDefinition } from "@reelvault/sdk";
 import { eq } from "drizzle-orm";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { metadataRefreshCoordinator } from "@/services/catalog/metadata/refresh/metadata-refresh.coordinator";
+
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { createMockWorkerRuntime, restoreWorkerRuntime } from "../../../tests/helpers/worker-runtime.helper";
-import { setWorkerRuntime } from "./worker.runtime";
 import { workerOperationsService } from "./worker-operations.service";
 import { WorkerQueueService } from "./worker-queue.service";
+import { setWorkerRuntime } from "./worker.runtime";
 
 // Operations, jobs and the resumed queue run against the migrated test database. The pool (running
 // worker threads) stays a no-op. Stubbed: the operation list in the stuck-operation test only. A

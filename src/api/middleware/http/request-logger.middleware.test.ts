@@ -1,8 +1,11 @@
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
+
 import type { LogMeta } from "@reelvault/sdk/common";
 import { Elysia, status } from "elysia";
+
 import { currentLogContext, runWithLogContext } from "@/utils/logging/log-context.utils";
 import { currentLogLevel, setLogLevel } from "@/utils/logging/logger.utils";
+
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { logRequestFailure, requestLoggerMiddleware, responseStatus } from "./request-logger.middleware";
 

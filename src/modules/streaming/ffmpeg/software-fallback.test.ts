@@ -1,5 +1,7 @@
 import { describe, expect, it } from "bun:test";
+
 import type { PlaybackDecision } from "@reelvault/sdk/common";
+
 import { isSoftwareFallbackEligible, usesSoftwareVideoEncode } from "./software-fallback.policy";
 
 const decision: PlaybackDecision = {

@@ -1,9 +1,12 @@
 // awaits: sequential-file — the profiles, files and plays are written before each read
 import { afterEach, beforeEach, expect, test } from "bun:test";
+
 import { eq } from "drizzle-orm";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { clearCountCache } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
+
 import {
 	clearPolicyState,
 	insertPolicyProfiles,

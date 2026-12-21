@@ -1,5 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+
 import { insertPlaybackProgress, insertProfiles, insertUsers, insertWatchedHistory } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { findRandomPick } from "./discover-random.reader";

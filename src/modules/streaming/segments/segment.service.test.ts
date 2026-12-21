@@ -3,10 +3,13 @@ import { mkdtempSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import type { TranscodeConfig } from "@reelvault/sdk/common";
+
 import { segmentStartNumber } from "@/integrations/ffmpeg/output/ffmpeg.hls-muxer";
 import { parseSegmentName } from "@/modules/streaming/utils/segment-name.utils";
 import { removeTree } from "@/utils/filesystem/directory.utils";
+
 import { createMockPlaybackDecision } from "../../../../tests/helpers/streaming.helper";
 import { ImplicitSeekCoordinator } from "./implicit-seek.coordinator";
 import { SegmentLookup } from "./segment.lookup";

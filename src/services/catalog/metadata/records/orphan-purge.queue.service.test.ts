@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { safeParseJson } from "@/utils/text/json.utils";
 import { metadataOrphanPurgeWorker } from "@/workers/definitions/metadata/metadata-orphan-purge.worker";
 import { workerService } from "@/workers/worker.service";
+
 import { insertMetadata, selectMetadata } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { queueMetadataOrphanPurge } from "./orphan-purge.queue.service";

@@ -1,4 +1,5 @@
 import { desc, eq, sql } from "drizzle-orm";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { idListSubquery } from "@/integrations/drizzle-orm/query/id-list.utils";
@@ -8,16 +9,17 @@ import {
 	booleanKeysOf,
 	dateKeysOf,
 	parseJsonRelationArray,
-	type RelationJsonKeys,
 	relationJsonArrayOver,
+	type RelationJsonKeys,
 } from "@/integrations/drizzle-orm/utils/relation-json.utils";
+
 import {
-	type EpisodeRow,
 	episodeKeys,
+	type EpisodeRow,
 	noRevive,
 	type PlaybackRelationClient,
-	type SeasonRow,
 	seasonKeys,
+	type SeasonRow,
 	seasonsAndEpisodesJson,
 } from "./seasons.reader";
 

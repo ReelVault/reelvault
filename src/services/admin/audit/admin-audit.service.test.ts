@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
+
 import { adminAuditRepository } from "@/repositories/admin/admin-audit.repository";
+
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { deleteUser, insertAdminAuditLogs, insertUsers, selectAdminAuditLogs } from "../../../../tests/helpers/rows.fixture";
 import { countStatements } from "../../../../tests/helpers/statement-count.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { AUDIT_EXPORT_MAX_ENTRIES, adminAuditService } from "./admin-audit.service";
+import { adminAuditService, AUDIT_EXPORT_MAX_ENTRIES } from "./admin-audit.service";
 
 // Audit rows are real rows. The export cap check is the one place that stubs the repository:
 // reaching it with real rows would take ten thousand inserts.

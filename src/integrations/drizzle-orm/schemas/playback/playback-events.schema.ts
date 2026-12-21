@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { check, index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+
 import { idColumn, tableRef, timestampColumns } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { metadata } from "@/integrations/drizzle-orm/schemas/catalog/metadata.schema";
 import { mediaFiles } from "@/integrations/drizzle-orm/schemas/media/media-files.schema";
@@ -34,7 +35,9 @@ export const playbackEvents = sqliteTable(
 		// The retention sweep seeks old rows by created_at in bounded batches.
 		index("playback_events_created_idx").on(t.createdAt, t.id),
 		// A session ends once: it carries at most one terminal (stop/complete) event.
-		uniqueIndex("playback_events_session_terminal_uidx").on(t.sessionId).where(sql`${t.eventKind} in ('stop', 'complete')`),
+		uniqueIndex("playback_events_session_terminal_uidx")
+			.on(t.sessionId)
+			.where(sql`${t.eventKind} in ('stop', 'complete')`),
 		check("playback_events_values_check", sql`${t.position} >= 0 AND ${t.duration} >= 0`),
 		check("playback_events_kind_check", sql`${t.eventKind} in ('start', 'pause', 'resume', 'stop', 'complete')`),
 	],

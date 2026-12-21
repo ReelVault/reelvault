@@ -2,11 +2,13 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { subtitleContentCache } from "@/modules/subtitles/content/subtitle-content.cache";
 import { subtitlesService } from "@/modules/subtitles/core/subtitles.service";
 import { subtitleExtractorService } from "@/modules/subtitles/extract/subtitle-extractor.service";
 import { subtitleInfoCache } from "@/modules/subtitles/info/subtitle-info.cache";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
+
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { insertSubtitles } from "../../../../tests/helpers/rows.fixture";

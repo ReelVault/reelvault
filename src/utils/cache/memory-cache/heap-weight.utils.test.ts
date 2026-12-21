@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+
 import { MemoryCache } from "@/utils/cache/memory.cache";
+
 import { estimateJsonHeapBytes } from "./heap-weight.utils";
 
 // Expected weights are hand-counted from the token constants: two bytes per

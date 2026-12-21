@@ -3,6 +3,7 @@ import { betterAuth } from "better-auth";
 import { createAuthMiddleware } from "better-auth/api";
 import { admin, openAPI, twoFactor } from "better-auth/plugins";
 import { eq } from "drizzle-orm";
+
 import { AUTH_SESSION_LIFETIME_SECONDS, sessionLifetimeSeconds } from "@/config/definitions/system.definitions";
 import { env, parseAppPublicUrl } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";

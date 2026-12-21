@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+
 import { Elysia } from "elysia";
+
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
 import { setupRoutes } from "@/api/routes/v1/auth/setup.routes";
@@ -10,6 +12,7 @@ import { profilesRepository } from "@/repositories/users/profiles/profiles.repos
 import { apiKeysService } from "@/services/admin/access/api-keys.service";
 import { announcementService } from "@/services/admin/settings/announcement.service";
 import { firstRunSetupService } from "@/services/auth/bootstrap/setup/setup/first-run-setup.service";
+
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";

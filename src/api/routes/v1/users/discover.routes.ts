@@ -18,16 +18,17 @@ import {
 	UpcomingQuerySchema,
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
+
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { BoundedNumeric, commonModel, FieldsSchema, projectedResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { requireProfileId } from "@/api/utils/access-context.utils";
 import { parseMetadataIncludes, pruneMetadataRow, withMetadataState } from "@/services/catalog/metadata/records/metadata-state.reader";
-import { discoverService } from "@/services/users/discover/discover.service";
 import { pickRandom } from "@/services/users/discover/discover-random.service";
 import { discoverTop10Service, TOP10_CACHE_MAX_AGE_SECONDS } from "@/services/users/discover/discover-top10.service";
 import { getUpcomingPage } from "@/services/users/discover/discover-upcoming.service";
+import { discoverService } from "@/services/users/discover/discover.service";
 
 /** The row fragments every discover list accepts; each is off by default, so a row is the title core unless asked. */
 const DISCOVER_INCLUDE_NAMES: ReadonlySet<string> = new Set(DISCOVER_INCLUDES);

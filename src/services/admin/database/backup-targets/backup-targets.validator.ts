@@ -1,6 +1,7 @@
 import { lstatSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+
 import { env } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
 import { isSystemSettingKey, SYSTEM_SETTINGS } from "@/config/system-settings.definitions";
@@ -12,6 +13,7 @@ import { isLocalNetworkHost } from "@/utils/http/origin-trust.utils";
 import { redactUrlSecret } from "@/utils/logging/sanitize.utils";
 import { safeParseJson } from "@/utils/text/json.utils";
 import { isFiniteNumber, isNonEmptyString, isRecord } from "@/utils/types/type.utils";
+
 import type { BackupTarget, RedactedBackupTarget } from "./backup-targets.types";
 
 /** The targets live in the settings table as JSON, so adding one needs no migration. */
@@ -237,15 +239,13 @@ export function sealBackupTargetSecrets(serialized: string): string {
 }
 
 function parseS3(value: Record<string, unknown>, id: string): BackupTarget {
-	if (
-		!(
-			isNonEmptyString(value.endpoint) &&
-			isNonEmptyString(value.bucket) &&
-			isNonEmptyString(value.region) &&
-			isNonEmptyString(value.accessKeyId) &&
-			isNonEmptyString(value.secretAccessKey)
-		)
-	) {
+	if (!(
+		isNonEmptyString(value.endpoint) &&
+		isNonEmptyString(value.bucket) &&
+		isNonEmptyString(value.region) &&
+		isNonEmptyString(value.accessKeyId) &&
+		isNonEmptyString(value.secretAccessKey)
+	)) {
 		throw invalidTarget(id);
 	}
 

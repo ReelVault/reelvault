@@ -1,6 +1,8 @@
 import { parse, resolve } from "node:path";
+
 import type { CreateLibraryPath, FieldsQuery, LibrarySorting, Page, PaginationQuery, SelectFields } from "@reelvault/sdk/common";
 import type { LibraryCreationCandidate } from "@reelvault/sdk/plugin";
+
 import { env } from "@/config/env.config";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { metadataProviderSettingsService } from "@/plugins/capabilities/metadata-provider-settings.service";
@@ -27,6 +29,7 @@ import { checkFileExistence } from "@/utils/filesystem/file.utils";
 import { isSubpath } from "@/utils/filesystem/path.utils";
 import type { LocalCreateLibrary, LocalLibraryFilters, LocalLibraryWithRelations, LocalUpdateLibrary } from "@/utils/media/library.types";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+
 import { deleteLibraryIconFiles } from "./icon.service";
 import { LIBRARY_WRITE_PATH_PREFIXES, normalizeLibraryIcon, normalizeMetadataLanguage } from "./libraries.utils";
 import { isUploadedIcon } from "./library-icon.utils";

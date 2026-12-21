@@ -12,10 +12,7 @@ import {
 	type Page,
 	type PaginationQuery,
 } from "@reelvault/sdk/common";
-import { METADATA_FACET_NAMES, type MetadataFacetName } from "@/repositories/catalog/metadata/facets.reader";
-import type { MetadataGroupBy } from "@/repositories/catalog/metadata/grouping.reader";
-import type { MetadataPage } from "@/repositories/catalog/metadata/keyset-page.utils";
-import { type MetadataRootRow, metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
+
 import type {
 	MetadataRepositoryFilters,
 	ProfileScopedBooleanFilter,
@@ -23,6 +20,10 @@ import type {
 	ProfileScopedStatusFilter,
 } from "@/repositories/catalog/metadata-filters.utils";
 import type { LocalMetadataCard } from "@/repositories/catalog/metadata-relations/relations.types";
+import { METADATA_FACET_NAMES, type MetadataFacetName } from "@/repositories/catalog/metadata/facets.reader";
+import type { MetadataGroupBy } from "@/repositories/catalog/metadata/grouping.reader";
+import type { MetadataPage } from "@/repositories/catalog/metadata/keyset-page.utils";
+import { metadataRepository, type MetadataRootRow } from "@/repositories/catalog/metadata/metadata.repository";
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
 import { contentRatingPolicyForProfile } from "@/services/users/ratings/content-rating.service";
 import { allowedMetadataIdsForProfile } from "@/services/users/ratings/profile-rating.service";
@@ -31,6 +32,7 @@ import { assertFound, DomainError } from "@/utils/errors/domain.errors";
 import { assertPaginationMode } from "@/utils/http/pagination.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { coerceBoolean } from "@/utils/types/type.utils";
+
 import { defaultFacetCache, defaultFacetCacheKey } from "./facets.cache";
 
 const PROFILE_SCOPED_FILTERS = ["watchedStatus", "userRating", "inDefaultList", "lastWatchedFrom", "lastWatchedTo"] as const;

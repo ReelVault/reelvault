@@ -1,12 +1,15 @@
 // awaits: sequential-file — the profiles, titles and provider rows are written before each request
 import { afterEach, beforeEach, expect, test } from "bun:test";
+
 import { Elysia } from "elysia";
+
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { clearSimilarIdsCache } from "@/repositories/catalog/metadata/metadata-recommendations.reader";
 import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
+
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import { clearPolicyState, insertPolicyProfiles, setContentRating } from "../../../../../tests/helpers/kids-policy.fixture";
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";

@@ -1,4 +1,5 @@
 import { isAbsolute } from "node:path";
+
 import { SYSTEM_SETTINGS } from "@/config/system-settings.definitions";
 import { systemSettingsRepository } from "@/repositories/admin/system-settings.repository";
 import { fsErrorCode } from "@/utils/errors/domain.errors";

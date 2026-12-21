@@ -1,12 +1,15 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test";
+
 import { rejectPluginHook } from "@reelvault/sdk/plugin";
 import { eq } from "drizzle-orm";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { SOFTWARE_HWACCEL } from "@/integrations/ffmpeg/capabilities/hwaccel.utils";
 import type { SessionLifecycleRuntime } from "@/modules/streaming/sessions/session-lifecycle.service";
 import type { PlaybackSessionInput } from "@/modules/streaming/streaming.types";
 import { unrestrictedPolicy } from "@/services/users/profiles/profile-policy.service";
 import type { PluginCandidateHook } from "@/system/extensions/plugin.hooks";
+
 import { insertMovieMediaFile } from "../helpers/media.fixture";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../helpers/module-mock.helper";
 import { useTestDatabase } from "../helpers/test-database.helper";

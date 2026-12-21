@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+
 import { Elysia } from "elysia";
+
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
 import { env } from "@/config/env.config";
 import { databaseRestoreService } from "@/services/admin/database/database-restore.service";
 import { clearConfirmations } from "@/services/admin/database/maintenance-confirmation.service";
 import { firstRunSetupService } from "@/services/auth/bootstrap/setup/setup/first-run-setup.service";
+
 import { stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { insertUsers } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";

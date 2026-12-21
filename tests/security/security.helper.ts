@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, setDefaultTimeout } from "bun:test";
+
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
 import { apiRouter } from "@/api/routes/api.routes";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
@@ -6,6 +7,7 @@ import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.s
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { isRecord } from "@/utils/types/type.utils";
+
 import { stubMethod } from "../helpers/method-stub.helper";
 
 /**

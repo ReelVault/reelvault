@@ -1,15 +1,18 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
+
 import type { CreatePlaybackSession } from "@reelvault/sdk/common";
 import { spawn } from "bun";
 import { eq } from "drizzle-orm";
+
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { SOFTWARE_HWACCEL } from "@/integrations/ffmpeg/capabilities/hwaccel.utils";
 import type { NetworkQualityProfile } from "@/modules/streaming/decisions/quality-profile.resolver";
-import { SessionStore } from "@/modules/streaming/runtime/session-state/session.store";
 import { SessionReservationTracker } from "@/modules/streaming/runtime/session-state/session-reservation.tracker";
+import { SessionStore } from "@/modules/streaming/runtime/session-state/session.store";
 import type { SessionLifecycleRuntime } from "@/modules/streaming/sessions/session-lifecycle.service";
 import { unrestrictedPolicy } from "@/services/users/profiles/profile-policy.service";
+
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";

@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
+
 import type { AdminUpdateRelease } from "@reelvault/sdk/common";
+
 import { SERVER_VERSION } from "@/config/version.constants";
+
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { waitFor } from "../../../tests/helpers/wait.helper";
 import { buildReleaseFetcher, UpdateCheckService } from "./update-check.service";

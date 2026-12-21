@@ -1,7 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
+
 import { Elysia } from "elysia";
+
 import { env } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
+
 import { cookieSchemeMiddleware } from "./cookie-scheme.middleware";
 
 const COOKIE = "better-auth.session_token=abc123token; current_profile_id=profile-1";

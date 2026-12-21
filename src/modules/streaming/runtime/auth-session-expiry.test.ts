@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+
 import { insertSessions, insertUsers } from "../../../../tests/helpers/rows.fixture";
 import { createMockPlaybackDecision } from "../../../../tests/helpers/streaming.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";

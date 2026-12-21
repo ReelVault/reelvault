@@ -21,7 +21,9 @@
 import { existsSync } from "node:fs";
 import { mkdir, readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
+
 import { getTableName } from "drizzle-orm";
+
 import { serverConfig } from "@/config/server/server.config";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -39,6 +41,7 @@ import { migrateWithBackup } from "@/services/admin/database/migration-safety.se
 import { systemSettingsService } from "@/services/admin/settings/system-settings.service";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { restrictToOwnerSync } from "@/utils/filesystem/file.utils";
+
 import { quickCheckProblems } from "./database-integrity.script";
 
 const [command, target] = process.argv.slice(2);

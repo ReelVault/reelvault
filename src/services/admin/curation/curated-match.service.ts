@@ -1,5 +1,6 @@
 import type { ErrorCode, MediaIdentity } from "@reelvault/sdk/common";
 import type { ProviderMetadataResult } from "@reelvault/sdk/plugin";
+
 import type { ScanFindingReason } from "@/integrations/drizzle-orm/constants/scan-findings.constants";
 import { createMediaFileProcessor, type MetadataMatch } from "@/modules/scanner/processing/media-file.processor";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
@@ -18,9 +19,10 @@ import { assertFound, DomainError } from "@/utils/errors/domain.errors";
 import { mapLibraryType } from "@/utils/media/media-metadata.utils";
 import { normalizeForMatching } from "@/utils/release/release-tags.constants";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+import { ingestMediaFileTask } from "@/workers/definitions/media/media-file-ingest.worker";
 import { defaultDependencies } from "@/workers/definitions/media/media-file-ingest/dependencies.utils";
 import type { MediaFileIngestTaskDependencies } from "@/workers/definitions/media/media-file-ingest/media-file-ingest.types";
-import { ingestMediaFileTask } from "@/workers/definitions/media/media-file-ingest.worker";
+
 import { curatorLog } from "./curator.logger";
 
 /** Largest selection one curator action accepts; the route schema caps it too. */

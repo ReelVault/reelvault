@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+
 import { Elysia } from "elysia";
+
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { cookieSchemeMiddleware } from "@/api/middleware/http/cookie-scheme.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
@@ -8,6 +10,7 @@ import { wsProtocol } from "@/modules/realtime/ws-protocol.service";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { hashProfilePin } from "@/utils/crypto/crypto.utils";
 import { profilePinFingerprint, signProfileUnlock } from "@/utils/profiles/profile-unlock.utils";
+
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { insertProfilePolicies, insertProfiles, insertUsers } from "../../../../../tests/helpers/rows.fixture";

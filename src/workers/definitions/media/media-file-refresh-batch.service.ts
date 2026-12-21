@@ -5,6 +5,7 @@ import { metadataRefreshWorker } from "@/workers/definitions/metadata/metadata-r
 import { assertOperationCompatibility } from "@/workers/utils/operation-compat.guard";
 import { ENQUEUE_BATCH_SIZE } from "@/workers/worker.constants";
 import { workerService } from "@/workers/worker.service";
+
 import { mediaFileTechnicalRefreshWorker } from "./media-file-technical-refresh.worker";
 
 export interface MediaFileRefreshTarget {

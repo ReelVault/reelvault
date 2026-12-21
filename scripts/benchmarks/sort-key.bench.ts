@@ -17,9 +17,11 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { printTable, suiteArgs, task } from "benchkit";
 import { sql } from "drizzle-orm";
 import { drizzle, type SQLiteBunDatabase } from "drizzle-orm/bun-sqlite";
+
 import { titleSortKey, titleSortKeySql } from "@/integrations/drizzle-orm/utils/title-sort-key.utils";
 
 export const meta = { description: "Metadata insert cost: fold-expression indexes (OLD) vs stored title keys (NEW)" };

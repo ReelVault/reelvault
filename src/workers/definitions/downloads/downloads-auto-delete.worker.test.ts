@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
+
 import type { WorkerHandlerContext } from "@reelvault/sdk/common";
+
 import { downloadsService } from "@/modules/downloads/downloads.service";
+
 import { noopLogger } from "../../../../tests/helpers/logger.helper";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";

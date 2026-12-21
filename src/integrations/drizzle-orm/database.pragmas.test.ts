@@ -3,9 +3,11 @@ import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
-import { DatabaseFactory, pageCacheKiBForMemoryKiB } from "./database.factory";
+
 import { SqliteConnection } from "./database-connection.connection";
+import { DatabaseFactory, pageCacheKiBForMemoryKiB } from "./database.factory";
 
 const root = mkdtempSync(join(tmpdir(), "reelvault-pragmas-"));
 const created: DatabaseFactory[] = [];

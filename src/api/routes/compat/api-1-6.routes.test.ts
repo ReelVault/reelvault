@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+
 import { Value } from "@sinclair/typebox/value";
 import { eq } from "drizzle-orm";
 import { Elysia } from "elysia";
+
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { apiRouter } from "@/api/routes/api.routes";
 import { auth } from "@/integrations/better-auth/better-auth.config";
@@ -20,6 +22,7 @@ import { isRecord } from "@/utils/types/type.utils";
 import { mediaFilesRefreshAllWorker } from "@/workers/definitions/media/media-files-refresh-all.worker";
 import { metadataRefreshWorker } from "@/workers/definitions/metadata/metadata-refresh.worker";
 import { workerService } from "@/workers/worker.service";
+
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import {

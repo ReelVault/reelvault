@@ -1,7 +1,9 @@
 // blocks: ok-file — reads package.json manifests while resolving the install root
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+
 import { isRecord } from "@/utils/types/type.utils";
+
 import { env } from "./env.config";
 
 /**

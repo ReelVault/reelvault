@@ -1,5 +1,7 @@
 import { integer, primaryKey, sqliteTable } from "drizzle-orm/sqlite-core";
+
 import { tableRef, timestampColumns } from "@/integrations/drizzle-orm/query/database-helper.utils";
+
 import { mediaFiles } from "./media-files.schema";
 
 /**

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+
 import { queryRecord, type Target, targetRequest } from "./api-1-6.utils";
 
 interface TargetRequestCase {

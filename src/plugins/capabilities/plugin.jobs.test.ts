@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
+
 import { PLUGIN_MAX_JOB_ATTEMPTS, PLUGIN_MAX_JOB_TIMEOUT_MS } from "@reelvault/sdk/common";
 import type { PluginJobDefinition } from "@reelvault/sdk/plugin";
 import { eq, inArray } from "drizzle-orm";
+
 import { systemResourcesService } from "@/config/system-resources.service";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { workerOperationsService } from "@/workers/core/worker-operations.service";
 import { workerService } from "@/workers/worker.service";
+
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { pluginJobsService } from "./plugin.jobs";

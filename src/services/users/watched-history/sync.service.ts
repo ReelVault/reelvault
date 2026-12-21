@@ -1,4 +1,5 @@
 import type { CreateWatchedHistory } from "@reelvault/sdk/common";
+
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
 import { playbackProgressService } from "@/services/playback/progress/playback-progress.service";
@@ -6,6 +7,7 @@ import { invalidateProfileCaches } from "@/services/users/profiles/cache-invalid
 import { assertTitleAllowedForProfile } from "@/services/users/ratings/content-rating.service";
 import { assertFound, assertProfileId } from "@/utils/errors/domain.errors";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+
 import { watchedHistoryLog } from "./watched-history.logger";
 
 export async function sync(body: CreateWatchedHistory, profileId?: string): Promise<{ success: true }> {

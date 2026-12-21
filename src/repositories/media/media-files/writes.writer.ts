@@ -1,5 +1,6 @@
 import type { CreateMediaFile, FieldsQuery, UpdateMediaFile } from "@reelvault/sdk/common";
 import { and, eq, inArray, isNull, ne, or, type SQL, sql } from "drizzle-orm";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -11,10 +12,10 @@ import { markLatestMediaCreatedAt } from "@/repositories/catalog/metadata/media-
 import { refreshMediaSummaries } from "@/repositories/catalog/metadata/media-summaries.writer";
 import { refreshRuntimeSeconds } from "@/repositories/catalog/metadata/runtime-seconds.writer";
 import {
-	type MediaFileCreateData,
 	mediaFileAudioStreams,
-	mediaFileSubtitles,
+	type MediaFileCreateData,
 	mediaFiles,
+	mediaFileSubtitles,
 	mediaFileVideoStreams,
 	type TechnicalMediaFileData,
 } from "@/repositories/media/media-files.utils";
@@ -23,11 +24,12 @@ import {
 	applyMediaFileQualityDelta,
 	applyMediaFileSizeDelta,
 	applyMediaFileStats,
-	type MediaFileStatsRow,
 	mediaFileStatsColumns,
+	type MediaFileStatsRow,
 } from "@/repositories/media/media-stats.repository";
 import { hasEntry } from "@/utils/array/array.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
+
 import { refreshDefaultVideoHeight } from "./default-video-height.writer";
 import {
 	findByLibraryAndPaths,

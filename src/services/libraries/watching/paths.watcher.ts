@@ -1,5 +1,6 @@
 import { type FSWatcher, watch } from "node:fs";
 import { resolve } from "node:path";
+
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
@@ -8,6 +9,7 @@ import { mapConcurrent } from "@/utils/async/promise.utils";
 import { errorMessage } from "@/utils/errors/domain.errors";
 import { directoryExists } from "@/utils/filesystem/directory.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+
 import { handleFsEvent } from "./debounce.watcher";
 import { clearFailure, recordFailure } from "./failures.tracker";
 import type { LibraryWatcherState } from "./state.types";

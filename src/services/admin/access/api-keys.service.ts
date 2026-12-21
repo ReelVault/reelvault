@@ -1,5 +1,7 @@
 import { randomBytes } from "node:crypto";
+
 import type { ApiKey, ApiKeyCreated, ApiKeyScope, CreateApiKeyRequest, UpdateApiKeyRequest, User } from "@reelvault/sdk/common";
+
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { type ApiKeyChanges, type ApiKeyRow, apiKeysRepository } from "@/repositories/auth/api-keys.repository";

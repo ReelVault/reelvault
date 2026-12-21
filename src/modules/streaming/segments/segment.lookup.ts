@@ -1,4 +1,5 @@
 import type { BunFile } from "bun";
+
 import { INIT_SEGMENT_FILE_NAME } from "@/modules/streaming/utils/segment-name.utils";
 import { initialSegmentTimeoutMs, seekSegmentTimeoutMs } from "@/modules/streaming/utils/stream-timings.utils";
 import { waitForFile } from "@/utils/async/promise.utils";

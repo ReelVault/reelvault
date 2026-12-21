@@ -12,6 +12,7 @@ import {
 	swapApplicationDirs,
 	swapBackApplicationDirs,
 } from "@/system/restart-coordinator";
+
 import type { RestartScheduler } from "./update-install.types";
 
 /**

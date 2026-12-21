@@ -9,6 +9,7 @@ import type {
 	SessionResponse,
 	User,
 } from "@reelvault/sdk/common";
+
 import { serverConfig } from "@/config/server/server.config";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { toAuthFailure } from "@/integrations/better-auth/better-auth.failures";
@@ -25,8 +26,8 @@ import { firstRunSetupService } from "@/services/auth/bootstrap/setup/setup/firs
 import { consumePasswordConfirmation } from "@/services/auth/password/password-confirm.limiter";
 import { assertPasswordPolicy } from "@/services/auth/password/password-policy";
 import { endSessionsAfterPasswordChange, endSignedOutSession } from "@/services/auth/sessions/session-revocation.service";
-import { runBeforeProfileCreate } from "@/services/users/profiles/profile.hooks";
 import { type ResolvedProfilePolicy, resolvePolicyById, toEffectiveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
+import { runBeforeProfileCreate } from "@/services/users/profiles/profile.hooks";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { InMemoryRateLimiter } from "@/utils/cache/in-memory.limiter";
 import { hashAccountPassword, passwordHashNeedsRehash } from "@/utils/crypto/password-hash.utils";

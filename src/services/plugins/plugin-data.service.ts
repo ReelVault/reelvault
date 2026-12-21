@@ -1,8 +1,8 @@
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction, InferTable } from "@/integrations/drizzle-orm/database.types";
 import type { PrimaryIdReadParams } from "@/integrations/drizzle-orm/query/primary-id.reader";
-import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { metadataProviderSettingsRepository } from "@/repositories/catalog/metadata/metadata-provider-settings.repository";
+import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { libraryProviderSettingsRepository } from "@/repositories/libraries/library-provider-settings.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { mediaMarkersRepository } from "@/repositories/media/media-markers.repository";

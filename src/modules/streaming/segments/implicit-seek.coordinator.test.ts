@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { ImplicitSeekCoordinator } from "./implicit-seek.coordinator";
 
 // Coordinator compares against Date.now()-scale epochs — the fake clock does the same.

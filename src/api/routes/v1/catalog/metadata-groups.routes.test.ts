@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+
 import { Elysia } from "elysia";
+
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { clearCountCache } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
 import { backfillFolderPath } from "@/repositories/catalog/metadata/folder-path.writer";
+
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import {
 	insertGenres,

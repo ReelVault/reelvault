@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { spawnAndCollect } from "./ffmpeg.process-runner";
 
 describe("spawnAndCollect", () => {

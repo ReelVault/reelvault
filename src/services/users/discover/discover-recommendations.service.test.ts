@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+
 import { DAY } from "@/config/server/server.constants";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { clearRecommendationFeatureStats } from "@/repositories/users/discover/recommendation-census.reader";
@@ -6,6 +7,7 @@ import type { WeightedRecommendationFeature } from "@/services/users/recommendat
 import { createLoopYielder } from "@/utils/async/event-loop.utils";
 import { MIB } from "@/utils/bytes/bytes.utils";
 import type { RecommendationFeatureRow, RecommendationFeatureStats } from "@/utils/recommendation/recommendation-feature.utils";
+
 import { budgetsFromMemory } from "../../../../tests/helpers/budgets.helper";
 import {
 	insertEpisodes,
@@ -21,13 +23,13 @@ import {
 	type TestClient,
 } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { buildRecommendations, buildRecommendationsAsync } from "./discover-recommendations.service";
 import {
 	createRecommendationItemVectorCache,
 	createVectorLoader,
 	itemVectorCacheBudgets,
 	weighRecommendationItemVector,
 } from "./discover-recommendations-vectors.loader";
+import { buildRecommendations, buildRecommendationsAsync } from "./discover-recommendations.service";
 
 const db = useTestDatabase();
 

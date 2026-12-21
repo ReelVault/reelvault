@@ -11,9 +11,10 @@ import {
 	TwoFactorStatusSchema,
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
+
 import { ACCOUNT_SECURITY_WINDOW_MS, TWO_FACTOR_MANAGEMENT_WINDOW_MS, TWO_FACTOR_VERIFY_WINDOW_MS } from "@/api/api.constants";
-import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { assertAuthRequestOrigin } from "@/api/middleware/auth/auth-origin.guard";
+import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { commonModel, PaginationSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { SessionIdParams } from "@/api/schemas/common/route-params.schema";

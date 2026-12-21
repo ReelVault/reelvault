@@ -1,8 +1,10 @@
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { fixture, printTable, summarizeLatencies, task } from "benchkit";
 import sharp, { type Sharp } from "sharp";
+
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { getImageMetadata, optimizeImageWithInfo, reencodeImage } from "@/integrations/sharp/sharp.actions";
@@ -373,9 +375,7 @@ task("bun-image: quality", async () => {
 			"inside-webp png->library",
 			insideReference.data,
 			insideDims,
-			(
-				await optimizeImageWithInfo(pngBytes, library)
-			).data,
+			(await optimizeImageWithInfo(pngBytes, library)).data,
 			await bunInsideWebp(pngBytes, library.width, library.height, library.quality),
 		)),
 	);

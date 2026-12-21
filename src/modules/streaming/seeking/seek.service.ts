@@ -1,4 +1,5 @@
 import type { StreamSeekResponse } from "@reelvault/sdk/common";
+
 import { defaultFindForStreamingDuration, defaultRequireSession } from "@/modules/streaming/contracts.utils";
 import { streamingManager as streamingRuntimeService } from "@/modules/streaming/runtime/streaming.manager";
 import type { RequireSession, StreamingSession } from "@/modules/streaming/streaming.types";
@@ -8,6 +9,7 @@ import { delay } from "@/utils/async/cancellation.utils";
 import { assertFound, DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { isFiniteNumber } from "@/utils/types/type.utils";
+
 import { runBeforeSeek } from "./seek.hooks";
 
 interface ServiceDependencies {

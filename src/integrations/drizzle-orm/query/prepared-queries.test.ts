@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { createPreparedQuery } from "./prepared-queries.utils";
 
 describe("createPreparedQuery", () => {

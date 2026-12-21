@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+
 import { eq } from "drizzle-orm";
 import { Elysia } from "elysia";
+
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { pluginAccessBus } from "@/system/extensions/plugin.access";
+
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import { insertMovieMediaFile } from "../../../../../tests/helpers/media.fixture";
 import type { MethodStub } from "../../../../../tests/helpers/method-stub.helper";

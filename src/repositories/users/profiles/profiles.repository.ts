@@ -1,5 +1,6 @@
 import type { CreateProfile, FieldsConfig, FieldsQuery, ProfileFilters, ProfileSorting, SelectFields } from "@reelvault/sdk/common";
 import { and, desc, eq, ne } from "drizzle-orm";
+
 import { serverConstants } from "@/config/server/server.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";

@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm";
+
 import { HOUR } from "@/config/server/server.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -10,7 +11,7 @@ import { createLogger } from "@/utils/logging/logger.utils";
 import { deferGarbagePurge } from "@/utils/memory/mem.utils";
 import { RecommendationDocumentFrequencyBuilder } from "@/utils/recommendation/recommendation-document-frequency.utils";
 import type { RecommendationFeatureStats } from "@/utils/recommendation/recommendation-feature.utils";
-import { recommendationCensusStore } from "./recommendation-census.store";
+
 import { finishRecommendationFeatureStats, finishRecommendationFeatureStatsChunked } from "./recommendation-census-concentration.reader";
 import { readCrewRoleWeights, readCrewRoleWeightsChunked } from "./recommendation-census-crew.reader";
 import {
@@ -21,6 +22,7 @@ import {
 	readKeywordDocumentFrequency,
 } from "./recommendation-census-document-frequency.reader";
 import { CENSUS_SLICE_MS, forEachRowYielding } from "./recommendation-census-rows.reader";
+import { recommendationCensusStore } from "./recommendation-census.store";
 
 const censusLog = createLogger("RecommendationFeatureCensus");
 

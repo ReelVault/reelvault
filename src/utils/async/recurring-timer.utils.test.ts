@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { RecurringTimer } from "./recurring-timer.utils";
 
 describe("RecurringTimer", () => {

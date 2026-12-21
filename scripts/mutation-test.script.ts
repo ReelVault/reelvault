@@ -71,7 +71,9 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve as resolvePath, sep } from "node:path";
+
 import { type Node, parseSync, visitorKeys } from "oxc-parser";
+
 import { collectTypeScriptFilesSync, lineIndexOf, lineStartsOf } from "./lint/source-files.script";
 
 /** The folder the production code lives in. Its modules are the subjects. */

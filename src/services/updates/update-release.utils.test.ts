@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { checksumForFile, serverAssetName, webAssetName } from "./update-release.utils";
 
 describe("serverAssetName", () => {

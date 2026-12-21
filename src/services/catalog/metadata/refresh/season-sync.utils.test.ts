@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+
 import type { ProviderEpisodeResult, ProviderSeasonResult } from "@reelvault/sdk/plugin";
+
 import { insertEpisodes, insertMetadata, insertSeasons, selectEpisodes, selectSeasons } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { syncSeasonsAndEpisodes } from "./season-sync.utils";

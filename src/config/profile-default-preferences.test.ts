@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+
 import { profileDefaultPreferences } from "@/config/profile-default-preferences.config";
 import { isNullablePreferenceKey, isProfilePreferenceKey, PROFILE_PREFERENCE_DEFINITIONS } from "@/config/profile-preferences.definitions";
 import { systemSettingsStore } from "@/config/system-settings.store";

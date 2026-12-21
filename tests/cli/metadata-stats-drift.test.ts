@@ -3,8 +3,10 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { DatabaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
+
 import { insertMetadata } from "../../tests/helpers/rows.fixture";
 
 /** `db:check` runs as a separate process, so each case gets its own migrated database. */

@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+
 import { adminStatsRepository } from "@/repositories/admin/admin-stats.repository";
+
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { insertMetadata } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { metadataRepository } from "./metadata.repository";
-import { metadataMergeRepository } from "./metadata-merge.repository";
 import { insertMetadataRows } from "./metadata-merge-split.repository";
+import { metadataMergeRepository } from "./metadata-merge.repository";
 import { metadataPersistenceRepository } from "./metadata-persistence.repository";
 import {
 	applyMetadataStats,
@@ -16,6 +17,7 @@ import {
 	rebuildMetadataStats,
 	resetCatalogMetadataStatsCache,
 } from "./metadata-stats.repository";
+import { metadataRepository } from "./metadata.repository";
 
 const db = useTestDatabase();
 

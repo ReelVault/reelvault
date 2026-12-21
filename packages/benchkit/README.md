@@ -15,6 +15,7 @@ A project needs a folder of `*.bench.ts` suites and a five-line entry script:
 ```ts
 // scripts/benchmark.script.ts — run as `bun run benchmark <suite...>`
 import { join } from "node:path";
+
 import { runBenchmarkCli } from "benchkit";
 
 await runBenchmarkCli({

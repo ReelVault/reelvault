@@ -1,4 +1,5 @@
 import { and, asc, eq, gt, inArray, notExists, sql } from "drizzle-orm";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -7,8 +8,8 @@ import { findMediaCleanupData } from "@/integrations/drizzle-orm/utils/media-cle
 import { removeMediaFileRows } from "@/repositories/media/media-files/writes.writer";
 import { pruneContinueWatchingPins } from "@/repositories/users/profiles/continue-watching-pins.writer";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
-import { applyMetadataStats, type MetadataStatsRow, readMetadataStatsRow, readMetadataStatsRows } from "./metadata-stats.repository";
 
+import { applyMetadataStats, type MetadataStatsRow, readMetadataStatsRow, readMetadataStatsRows } from "./metadata-stats.repository";
 import { metadataTable } from "./metadata-tables.utils";
 
 export async function deleteAndGetCleanup(metadataId: string) {
@@ -28,7 +29,12 @@ export async function deleteAndGetCleanup(metadataId: string) {
 export async function findOrphanIds(limit?: number, afterId?: string, tx?: DatabaseTransaction): Promise<string[]> {
 	const client = databaseFactory.getClient({ tx });
 	const conditions = [
-		notExists(client.select({ one: sql`1` }).from(schema.mediaFiles).where(eq(schema.mediaFiles.metadataId, schema.metadata.id))),
+		notExists(
+			client
+				.select({ one: sql`1` })
+				.from(schema.mediaFiles)
+				.where(eq(schema.mediaFiles.metadataId, schema.metadata.id)),
+		),
 		...(afterId ? [gt(schema.metadata.id, afterId)] : []),
 	];
 	const query = client
@@ -52,7 +58,14 @@ export async function countOrphans(): Promise<number> {
 	const [row] = await client
 		.select({ count: sql<number>`count(*)`.mapWith(Number) })
 		.from(schema.metadata)
-		.where(notExists(client.select({ one: sql`1` }).from(schema.mediaFiles).where(eq(schema.mediaFiles.metadataId, schema.metadata.id))));
+		.where(
+			notExists(
+				client
+					.select({ one: sql`1` })
+					.from(schema.mediaFiles)
+					.where(eq(schema.mediaFiles.metadataId, schema.metadata.id)),
+			),
+		);
 
 	return row?.count ?? 0;
 }
@@ -80,7 +93,12 @@ export async function deleteOrphansByIds(orphanIds: string[]): Promise<number> {
 				.where(
 					and(
 						inArray(schema.metadata.id, idChunk),
-						notExists(client.select({ one: sql`1` }).from(schema.mediaFiles).where(eq(schema.mediaFiles.metadataId, schema.metadata.id))),
+						notExists(
+							client
+								.select({ one: sql`1` })
+								.from(schema.mediaFiles)
+								.where(eq(schema.mediaFiles.metadataId, schema.metadata.id)),
+						),
 					),
 				)
 				.returning({ id: schema.metadata.id });

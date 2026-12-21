@@ -1,4 +1,5 @@
 import { GenreFiltersSchema, GenreSchema, GenreSortingSchema } from "@reelvault/sdk/common";
+
 import { createCatalogResourceRoutes } from "@/api/routes/v1/shared/create-catalog-resource.routes";
 import { GenreIdParams } from "@/api/schemas/common/route-params.schema";
 import { genresService } from "@/services/catalog/genres.service";

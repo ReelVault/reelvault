@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
+
 import { Elysia } from "elysia";
+
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { auth } from "@/integrations/better-auth/better-auth.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { adminTrickplayRoutes } from "./admin-trickplay.routes";

@@ -1,9 +1,11 @@
 import { resolve } from "node:path";
+
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { statWithTimeout } from "@/utils/filesystem/file.utils";
 import { isSubpath, resolveConfinedRealPath } from "@/utils/filesystem/path.utils";
 import { LANGUAGE_TAG_PATTERN } from "@/utils/text/language.utils";
+
 import { LIBRARY_ICON_MAX_LENGTH, LUCIDE_ICON_PATTERN } from "./library-icon.utils";
 
 /** The path of every active library folder: the roots a plugin analysis may read its inputs from. */

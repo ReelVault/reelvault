@@ -1,9 +1,12 @@
 import { describe, expect, test } from "bun:test";
+
 import { eq } from "drizzle-orm";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { profilePoliciesRepository } from "@/repositories/users/profiles/profile-policies.repository";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
+
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { insertProfilePolicies, insertProfiles, insertUsers } from "../../../tests/helpers/rows.fixture";
 import { countStatements } from "../../../tests/helpers/statement-count.helper";

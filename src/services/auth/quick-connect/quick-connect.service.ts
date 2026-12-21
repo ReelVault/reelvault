@@ -7,6 +7,7 @@ import {
 	type QuickConnectRequestResponse,
 	type User,
 } from "@reelvault/sdk/common";
+
 import { MINUTE } from "@/config/server/server.constants";
 import { issueSession } from "@/integrations/better-auth/better-auth.session";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";

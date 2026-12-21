@@ -1,4 +1,5 @@
 import { join } from "node:path";
+
 import { resolveWebVersion } from "@/config/server/web-dist.utils";
 import { SERVER_VERSION } from "@/config/version.constants";
 import type { UpdateHistoryComponents } from "@/integrations/drizzle-orm/schemas/updates/update-history.schema";
@@ -7,6 +8,7 @@ import { publishMaintenanceProgress } from "@/services/admin/database/maintenanc
 import { readInstalledServerVersion, readInstalledWebVersion, type UpdateComponent } from "@/services/updates/update-environment.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { removeTree } from "@/utils/filesystem/directory.utils";
+
 import type { InstallAllReleases } from "./preconditions.guard";
 import type { UpdateInstallState, UpdateJob, UpdateJobState, UpdateProgressTerminal } from "./update-install.types";
 

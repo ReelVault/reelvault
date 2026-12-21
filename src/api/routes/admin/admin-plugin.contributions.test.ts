@@ -1,12 +1,15 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+
 import type { PluginManifest } from "@reelvault/sdk/plugin";
 import { Elysia } from "elysia";
+
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { adminRoutes } from "@/api/routes/admin/admin.routes";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { pluginHookBus } from "@/system/extensions/plugin.hooks";
+
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";

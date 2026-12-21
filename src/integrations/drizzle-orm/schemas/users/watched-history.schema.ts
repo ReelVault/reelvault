@@ -1,7 +1,9 @@
 import { sql } from "drizzle-orm";
 import { check, index, integer, sqliteTable, uniqueIndex } from "drizzle-orm/sqlite-core";
+
 import { idColumn, tableRef, timestampColumns } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { mediaFiles } from "@/integrations/drizzle-orm/schemas/media/media-files.schema";
+
 import { profiles } from "./profiles.schema";
 
 export const watchedHistory = sqliteTable(

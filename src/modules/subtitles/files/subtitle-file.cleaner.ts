@@ -1,4 +1,5 @@
 import { dirname, resolve } from "node:path";
+
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { resolveConfinedLibraryFilePath } from "@/services/libraries/libraries.utils";
@@ -6,6 +7,7 @@ import { mapConcurrent } from "@/utils/async/promise.utils";
 import { deleteFile, getFileStats } from "@/utils/filesystem/file.utils";
 import { isSubpath } from "@/utils/filesystem/path.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
+
 import { subtitleVttLocations } from "./subtitle-storage.utils";
 
 interface SubtitleRowReference {

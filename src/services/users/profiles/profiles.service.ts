@@ -13,6 +13,7 @@ import type {
 	UpdateProfile,
 	UpdateProfilePreferences,
 } from "@reelvault/sdk/common";
+
 import { env } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
 import type { DefinedPage } from "@/integrations/drizzle-orm/query/pagination.utils";
@@ -33,7 +34,7 @@ import { assertFound, assertUserId, DomainError } from "@/utils/errors/domain.er
 import { createLogger } from "@/utils/logging/logger.utils";
 import { isProfileUnlocked, profilePinFingerprint, signProfileUnlock } from "@/utils/profiles/profile-unlock.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
-import { runBeforeProfileCreate } from "./profile.hooks";
+
 import { clearWrongPins, pinAttemptStatus, recordWrongPin } from "./profile-pin-attempts.limiter";
 import {
 	assertPolicyExists,
@@ -50,6 +51,7 @@ import {
 } from "./profile-preferences.service";
 import { profileSessionLockService } from "./profile-session-lock.service";
 import { assertProfileFields, assertProfileNameAvailable, normalizeProfilePin, requireOwnedProfile } from "./profile-writes.service";
+import { runBeforeProfileCreate } from "./profile.hooks";
 
 const EXTERNAL_AVATAR_URL_PATTERN = /^https?:\/\//i;
 

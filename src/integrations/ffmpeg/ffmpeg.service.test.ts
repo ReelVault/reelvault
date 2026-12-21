@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+
 import { CancellationError } from "@/utils/async/cancellation.utils";
+
 import { ffMpegService } from "./ffmpeg.service";
 
 // `-re` reads the synthetic source in real time, so a 600 s source keeps the

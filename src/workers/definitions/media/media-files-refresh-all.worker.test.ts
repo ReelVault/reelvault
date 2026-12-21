@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { type MediaFilesRefreshAllTaskDependencies, refreshAllMediaFilesTask } from "./media-files-refresh-all.worker";
 
 describe("media-files-refresh-all worker", () => {

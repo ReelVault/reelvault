@@ -2,7 +2,9 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+
 import { eq } from "drizzle-orm";
+
 import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { clearCountCache } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
@@ -16,6 +18,7 @@ import { mediaRepository } from "@/repositories/media/media-files/media-files.re
 import { subtitlesRepository } from "@/repositories/subtitles/subtitles.repository";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
 import { deleteFile } from "@/utils/filesystem/file.utils";
+
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";

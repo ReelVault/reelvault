@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+
 import { systemSettingsStore } from "@/config/system-settings.store";
 import type { ProcessedMediaFileWithMarkers } from "@/modules/scanner/scanner.types";
 import { DomainError } from "@/utils/errors/domain.errors";
 import type { LocalLibraryWithRelations } from "@/utils/media/library.types";
-import type { MediaFileIngestTaskDependencies } from "./media-file-ingest/media-file-ingest.types";
+
 import { ingestMediaFileTask } from "./media-file-ingest.worker";
+import type { MediaFileIngestTaskDependencies } from "./media-file-ingest/media-file-ingest.types";
 
 // Trickplay follows system settings; pin both flags so the expected side effects do not depend on defaults.
 beforeEach(() => {

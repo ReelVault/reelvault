@@ -1,6 +1,8 @@
 // awaits: sequential-file — the profile, policy and title rows are written before each request
 import { afterEach, beforeEach, expect, test } from "bun:test";
+
 import { Elysia } from "elysia";
+
 import { responseCacheMiddleware } from "@/api/middleware/cache/response-cache.middleware";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
@@ -8,6 +10,7 @@ import { profilePoliciesRepository } from "@/repositories/users/profiles/profile
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { profilePoliciesService } from "@/services/admin/access/profile-policies.service";
 import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
+
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import type { MethodStub } from "../../../../../tests/helpers/method-stub.helper";
 import {

@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+
 import { Value } from "@sinclair/typebox/value";
+
 import { MediaFileWithTechnicalStreamsSchema } from "./media-file-technical.schema";
 
 describe("media file projected response", () => {

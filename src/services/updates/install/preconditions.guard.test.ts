@@ -2,12 +2,14 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
 import { assertFreeSpaceFor, assertRollbackPreconditions, assertSameApiContract } from "@/services/updates/install/preconditions.guard";
 import type { UpdateInstallState } from "@/services/updates/install/update-install.types";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
+
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 
 /** Only `root` is read by the free-space check; the rest of the state stays inert. */

@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
+
 import { ReelVaultClient } from "@reelvault/sdk/client";
+
 import { createLiveAccount, startLiveServer } from "../helpers/live-server.helper";
 import { prepareSecuritySuite } from "../security/security.helper";
 

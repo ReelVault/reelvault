@@ -1,5 +1,6 @@
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isRecord } from "@/utils/types/type.utils";
+
 import {
 	isSystemSettingKey,
 	SETTING_KEYS,

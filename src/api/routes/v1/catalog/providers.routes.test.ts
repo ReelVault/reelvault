@@ -1,8 +1,11 @@
 import { afterAll, beforeEach, expect, test } from "bun:test";
+
 import { Elysia } from "elysia";
+
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
 import { providerService } from "@/plugins/capabilities/provider.service";
+
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import { stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { insertProfiles, insertUsers } from "../../../../../tests/helpers/rows.fixture";

@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+
 import {
 	type ConfigDefinition,
 	isConfigDefinition,
@@ -8,6 +9,7 @@ import {
 	type PluginManifest,
 	type ReelVaultPlugin,
 } from "@reelvault/sdk/plugin";
+
 import { serverConfig } from "@/config/server/server.config";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { pluginArtifactsService } from "@/plugins/capabilities/plugin.artifacts";
@@ -33,19 +35,20 @@ import { createLogger } from "@/utils/logging/logger.utils";
 import { minServerVersionError } from "@/utils/release/semver.utils";
 import { isRecord } from "@/utils/types/type.utils";
 import { workerService } from "@/workers/worker.service";
-import { PluginScope, type PluginScopeRuntimeContributions } from "./host/plugin.scope";
+
 import { PluginDirectoryIndex } from "./host/plugin-directory.indexer";
 import { createPluginHost } from "./host/plugin-host.factory";
+import { PluginScope, type PluginScopeRuntimeContributions } from "./host/plugin.scope";
 import { assertRuntimeContributions } from "./manifest/plugin-contributions.validator";
 import { validatePluginUiManifest } from "./manifest/ui.validator";
-import type { PluginConfig } from "./plugin.config";
-import { loadPluginManifest, resolvePluginEntry, resolvePluginUiSchemas, validatePluginConfig } from "./plugin.manifest";
-import type { PluginRegistry } from "./plugin.registry";
 import { PluginLoadBatches } from "./plugin-loader.batches";
 import { planPluginLoads } from "./plugin-loader.graph";
 import { buildPluginRuntime, isReelVaultPlugin, type LoadedPluginManifest, toLifecycleError } from "./plugin-loader.utils";
 import { clearPluginRuntimes, materializePluginRuntime, pluginRuntimeRoot } from "./plugin-runtime.service";
 import { ensurePluginSdkShim } from "./plugin-sdk-alias.utils";
+import type { PluginConfig } from "./plugin.config";
+import { loadPluginManifest, resolvePluginEntry, resolvePluginUiSchemas, validatePluginConfig } from "./plugin.manifest";
+import type { PluginRegistry } from "./plugin.registry";
 import { applySeasonalEventOverrides, filterDecorationsBySettings } from "./registry/ui-manifest.utils";
 
 /** UI contributions are a small descriptor, not a place to stream a huge JSON document. */

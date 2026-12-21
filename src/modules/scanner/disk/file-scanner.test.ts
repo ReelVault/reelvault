@@ -2,11 +2,13 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+
 import {
+	removeTreeSync,
 	scanFilesDetailed as actualScanFilesDetailed,
 	scanFilesWithStatsDetailed as actualScanFilesWithStatsDetailed,
-	removeTreeSync,
 } from "@/utils/filesystem/directory.utils";
+
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { fileScannerService, isIgnoredFixedPath, isIgnoredRelativePath, matchesIgnorePattern } from "./file.scanner";

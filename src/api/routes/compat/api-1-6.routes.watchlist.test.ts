@@ -1,8 +1,11 @@
 // awaits: sequential-file — the account and titles are seeded before each request
 import { afterEach, beforeEach, expect, test } from "bun:test";
+
 import { Elysia } from "elysia";
+
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { rateLimitMiddleware } from "@/api/middleware/http/rate-limit.middleware";
+
 import { seedTwoAccounts } from "../../../../tests/helpers/accounts.fixture";
 import { stubNoProfileSessionLocks, stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import type { MethodStub } from "../../../../tests/helpers/method-stub.helper";

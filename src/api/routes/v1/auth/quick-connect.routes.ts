@@ -8,6 +8,7 @@ import {
 	QuickConnectRequestResponseSchema,
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
+
 import { authMiddleware, requireUser } from "@/api/middleware/auth/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";

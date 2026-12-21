@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { hasSessionStartedSubscribers, publishSessionStarted } from "./session-events.publisher";
 
 describe("session lifecycle publisher", () => {

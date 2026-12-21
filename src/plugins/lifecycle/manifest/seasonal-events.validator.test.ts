@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { validateSeasonalEvent, validateSeasonalEventFields } from "./seasonal-events.validator";
 
 const image = { kind: "image", anchor: "logo", asset: "./assets/christmas/hat.svg", placement: "top-start", width: 40, height: 30 };

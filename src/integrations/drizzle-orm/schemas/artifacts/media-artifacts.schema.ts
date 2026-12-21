@@ -1,5 +1,6 @@
 import { playbackArtifactKinds } from "@reelvault/sdk/common";
 import { index, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+
 import { idColumn, tableRef, timestampColumns } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { mediaFiles } from "@/integrations/drizzle-orm/schemas/media/media-files.schema";
 

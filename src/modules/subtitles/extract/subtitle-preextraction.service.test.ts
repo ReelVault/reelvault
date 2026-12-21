@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+
 import { MIB } from "@/utils/bytes/bytes.utils";
+
 import {
 	type CandidateWalkCursor,
 	type PreExtractCandidate,

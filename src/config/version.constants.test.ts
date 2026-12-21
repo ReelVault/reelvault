@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
+
 import { API_CONTRACT_VERSION as SDK_API_CONTRACT_VERSION } from "@reelvault/sdk/common";
+
 import { isNewerVersion } from "@/utils/release/semver.utils";
+
 import { API_CONTRACT_VERSION, contractVersionOf, OLDEST_SERVED_API_CONTRACT } from "./version.constants";
 
 /**

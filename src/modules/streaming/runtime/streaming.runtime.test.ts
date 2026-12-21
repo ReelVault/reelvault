@@ -1,7 +1,9 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { ProcessManager } from "@/modules/streaming/ffmpeg/process.manager";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
+
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { createMockPlaybackDecision } from "../../../../tests/helpers/streaming.helper";
 import { streamingManager } from "./streaming.manager";

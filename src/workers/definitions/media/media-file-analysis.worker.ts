@@ -1,4 +1,5 @@
 import type { UpdateMediaFile } from "@reelvault/sdk/common";
+
 import { serverConfig } from "@/config/server/server.config";
 import { pluginMediaService } from "@/plugins/capabilities/plugin.media";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";

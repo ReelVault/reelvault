@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { defaultListService } from "@/services/playlists/default-list.service";
 import { userRatingsService } from "@/services/users/ratings/user-ratings.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
+
 import { insertMetadata, selectPlaylists } from "../helpers/rows.fixture";
 import { useTestDatabase } from "../helpers/test-database.helper";
 import { waitFor } from "../helpers/wait.helper";

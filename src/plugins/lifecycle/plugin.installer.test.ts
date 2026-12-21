@@ -3,8 +3,11 @@ import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, open, rename, symlink, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { file, write } from "bun";
+
 import { removeTree } from "@/utils/filesystem/directory.utils";
+
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { PluginLockfileStore } from "./installer/lockfile.store";
 import { PluginInstaller } from "./plugin.installer";

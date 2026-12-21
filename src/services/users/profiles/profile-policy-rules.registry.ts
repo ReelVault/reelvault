@@ -8,6 +8,7 @@ import {
 	type ProfilePolicyRuleValue,
 } from "@reelvault/sdk/common";
 import { validatePluginProfilePolicyRuleDefault } from "@reelvault/sdk/plugin";
+
 import { CORE_POLICY_RULE_KEYS } from "@/config/profile-policy-rules.config";
 import { createValueCodecs } from "@/config/value-codecs.utils";
 import { DomainError } from "@/utils/errors/domain.errors";

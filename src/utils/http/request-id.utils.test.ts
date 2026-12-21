@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+
 import { acceptedRequestId, resolveRequestId } from "./request-id.utils";
 
 test("accepts a short log-safe client request id", () => {

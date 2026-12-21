@@ -1,5 +1,7 @@
 import { join } from "node:path";
+
 import { defineConfig } from "drizzle-kit";
+
 import { env } from "@/config/env.config";
 
 export default defineConfig({

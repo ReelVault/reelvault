@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
+
 import { assertActiveStreamAccess } from "@/modules/streaming/sessions/stream-access.guard";
 import { pluginAccessBus } from "@/system/extensions/plugin.access";
 

@@ -1,4 +1,5 @@
 import type { HourlyHeatmapPoint } from "@reelvault/sdk/common";
+
 import { formatDateOnly } from "@/utils/time/time.utils";
 
 /** Daily buckets both insights views render — older activity is dropped. */

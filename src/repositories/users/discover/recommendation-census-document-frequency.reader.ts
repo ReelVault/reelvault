@@ -1,6 +1,9 @@
 import type { SQLQueryBindings } from "bun:sqlite";
+
 import { sql } from "drizzle-orm";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+
 import { iterateRows, type RecommendationClient, sqliteDialect } from "./recommendation-census-rows.reader";
 
 /** One branch row of the census: a feature id and how many titles carry it. */

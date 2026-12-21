@@ -11,6 +11,7 @@ import {
 	task,
 } from "benchkit";
 import { sleep } from "bun";
+
 import { systemResourcesService } from "@/config/system-resources.service";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";

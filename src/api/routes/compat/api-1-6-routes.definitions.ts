@@ -1,4 +1,3 @@
-import type { Composed, Rewrite } from "./api-1-6.utils";
 import { ACCOUNT_REWRITES } from "./api-1-6-account.definitions";
 import { ADMIN_REWRITES } from "./api-1-6-admin.definitions";
 import { CONTENT_REWRITES } from "./api-1-6-content.definitions";
@@ -7,6 +6,7 @@ import { ME_REWRITES } from "./api-1-6-me.definitions";
 import { SYSTEM_REWRITES } from "./api-1-6-system.definitions";
 import { TITLE_REWRITES } from "./api-1-6-title.definitions";
 import { VIEW_REWRITES } from "./api-1-6-view.definitions";
+import type { Composed, Rewrite } from "./api-1-6.utils";
 
 /**
  * Every route the released 1.6.1 server answered (its router's route table, read from the `v1.6.1` tag), as

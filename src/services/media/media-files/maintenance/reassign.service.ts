@@ -1,15 +1,16 @@
 import type { FieldsQuery, ReassignMediaFile, SelectFields } from "@reelvault/sdk/common";
+
 import { imageProcessingService } from "@/modules/images/image-processing.service";
 import { sidecarSyncService } from "@/modules/metadata-sidecars/sidecar-sync.service";
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { episodesRepository } from "@/repositories/catalog/episodes.repository";
-import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { metadataPersistenceRepository } from "@/repositories/catalog/metadata/metadata-persistence.repository";
+import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { moviesRepository } from "@/repositories/catalog/movies.repository";
 import { seasonsRepository } from "@/repositories/catalog/seasons.repository";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
-import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import type { LocalMediaFileWithRelation } from "@/repositories/media/media-files.utils";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { fallbackEpisodeExternalId, fallbackSeasonExternalId, invalidateCatalogLists } from "@/services/catalog/catalog.utils";

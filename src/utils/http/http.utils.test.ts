@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+
 import { checkProperty, custom } from "../../../tests/helpers/property.helper";
 import {
 	escapeRegex,

@@ -1,4 +1,5 @@
 import type { MetadataProvider, ProviderMediaType, ProviderSearchResult } from "@reelvault/sdk/plugin";
+
 import { metadataProviderSettingsService } from "@/plugins/capabilities/metadata-provider-settings.service";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
@@ -6,6 +7,7 @@ import { createLogger } from "@/utils/logging/logger.utils";
 import { rankCandidates } from "@/utils/media/media-match/ranking.utils";
 import type { ScoredCandidate } from "@/utils/media/media-match/score.matcher";
 import type { SafeExecuteContext } from "@/utils/safe-execute/safe-execute.utils";
+
 import { searchWithVariants } from "./query-variants.service";
 
 /** The name and logger the metadata provider lookups report through. */

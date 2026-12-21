@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
+
 import { checkProperty, custom } from "../../../tests/helpers/property.helper";
 import { isWatcherPathSuppressed, isWatcherPathSuppressedResolved, suppressWatcherPath } from "./watcher-write-suppression.utils";
 

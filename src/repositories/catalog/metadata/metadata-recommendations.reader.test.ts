@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { MIB } from "@/utils/bytes/bytes.utils";
 import { assertFound } from "@/utils/errors/domain.errors";
+
 import { budgetsFromMemory } from "../../../../tests/helpers/budgets.helper";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { insertMetadata, insertMetadataCrew, insertPeople } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { metadataRepository } from "./metadata.repository";
 import {
 	clearSimilarIdsCache,
 	createSimilarIdsCache,
@@ -14,6 +15,7 @@ import {
 	similarIdsCacheBudgets,
 	weighSimilarIds,
 } from "./metadata-recommendations.reader";
+import { metadataRepository } from "./metadata.repository";
 
 const db = useTestDatabase();
 

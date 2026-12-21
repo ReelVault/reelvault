@@ -1,5 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
+
 import { pluginHookBus } from "@/system/extensions/plugin.hooks";
+
 import { runBeforeNotificationCreate } from "./notification-create.hooks";
 
 describe("runBeforeNotificationCreate with no hook registered", () => {

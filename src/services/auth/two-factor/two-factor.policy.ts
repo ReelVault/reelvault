@@ -1,4 +1,5 @@
 import type { User } from "@reelvault/sdk/common";
+
 import { serverConfig } from "@/config/server/server.config";
 import { DAY } from "@/config/server/server.constants";
 import { DomainError } from "@/utils/errors/domain.errors";

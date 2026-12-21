@@ -2,13 +2,16 @@
 import type { Database } from "bun:sqlite";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+
 import { migrate as runMigrations } from "drizzle-orm/bun-sqlite/migrator";
+
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isRecord } from "@/utils/types/type.utils";
+
 import { MIGRATIONS_DIR, MIGRATIONS_TABLE_NAME, PRE_MIGRATION_REPAIRS_TABLE_NAME } from "./constants/migrations.constants";
-import type { DatabaseType } from "./database.types";
 import type { SqliteConnection } from "./database-connection.connection";
 import type { DatabaseMaintenance } from "./database-maintenance.manager";
+import type { DatabaseType } from "./database.types";
 import { ensureFtsObjects } from "./query/fts.initializer";
 
 /**

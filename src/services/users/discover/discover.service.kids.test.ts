@@ -3,13 +3,16 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import type { DiscoverSection } from "@reelvault/sdk/common";
+
 import { serverConfig } from "@/config/server/server.config";
+
 import { clearPolicyState, seedRatedTitles } from "../../../../tests/helpers/kids-policy.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { discoverService } from "./discover.service";
 import { discoverSnapshotStore } from "./discover-snapshot.store";
 import { buildDiscoverFullView } from "./discover-view.builder";
+import { discoverService } from "./discover.service";
 
 const db = useTestDatabase();
 let cacheDir = "";

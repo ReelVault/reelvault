@@ -1,4 +1,5 @@
 import type { FrameExtractionRequest, FrameImageFormat } from "@reelvault/sdk/plugin";
+
 import { FFMPEG_FILE_INPUT_ARGS, FFMPEG_LAVFI_INPUT_ARGS, FFMPEG_QUIET_ARGS } from "@/integrations/ffmpeg/args/ffmpeg.args";
 import { buildFitPadFilter } from "@/integrations/ffmpeg/args/ffmpeg.filters";
 

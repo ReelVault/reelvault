@@ -1,5 +1,7 @@
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+
 import { collectionColumns, companyColumns, genreColumns, keywordColumns, providerColumns } from "./columns.constants";
 
 /** One plain metadata↔entity junction: the four bindings plus the entity columns to project. */

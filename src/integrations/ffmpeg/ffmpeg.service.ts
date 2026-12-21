@@ -1,4 +1,5 @@
 import type { Subprocess } from "bun";
+
 import { serverConfig } from "@/config/server/server.config";
 import { FFmpegBuilder } from "@/integrations/ffmpeg/args/ffmpeg.builder";
 import { killFfmpegProcessGracefully } from "@/integrations/ffmpeg/process/ffmpeg.process";
@@ -8,6 +9,7 @@ import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { detach } from "@/utils/async/promise.utils";
 import { MIB } from "@/utils/bytes/bytes.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
+
 import { assertFFMpegAvailable } from "./ffmpeg.environment";
 
 export interface FfmpegRunOptions {

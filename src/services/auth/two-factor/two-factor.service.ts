@@ -1,4 +1,5 @@
 import type { ErrorCode } from "@reelvault/sdk/common";
+
 import { countEncryptedBackupCodes } from "@/integrations/better-auth/backup-codes.utils";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { twoFactorRepository } from "@/repositories/auth/two-factor.repository";
@@ -14,6 +15,7 @@ import { DomainError } from "@/utils/errors/domain.errors";
 import { getStampedClientIp, toRateLimitKey } from "@/utils/http/client-ip.utils";
 import { rewriteCookieDomain } from "@/utils/http/cookie-domain.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
+
 import { isTwoFactorRequiredForAccount } from "./two-factor.policy";
 
 const logger = createLogger("TwoFactorService");

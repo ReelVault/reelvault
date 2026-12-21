@@ -1,5 +1,7 @@
 import type { ErrorCode } from "@reelvault/sdk/common";
+
 import { loadPluginManifest } from "@/plugins/lifecycle/plugin.manifest";
+
 import { directoryNameOf, type PluginManagerState } from "./state.utils";
 
 export interface PluginPackageDetails {

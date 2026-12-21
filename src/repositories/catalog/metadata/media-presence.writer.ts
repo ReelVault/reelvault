@@ -1,7 +1,9 @@
 import { and, eq, exists, isNull, lt, or, sql } from "drizzle-orm";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+
 import { createDerivedColumnWriter } from "./derived-column.writer";
 
 /** Correlated subquery that derives the stamp from the media-file graph. */
@@ -13,7 +15,12 @@ function presenceStampExpression() {
 function missingPresenceStamp(client: DatabaseTransaction) {
 	return and(
 		isNull(schema.metadata.latestMediaCreatedAt),
-		exists(client.select({ one: sql`1` }).from(schema.mediaFiles).where(eq(schema.mediaFiles.metadataId, schema.metadata.id))),
+		exists(
+			client
+				.select({ one: sql`1` })
+				.from(schema.mediaFiles)
+				.where(eq(schema.mediaFiles.metadataId, schema.metadata.id)),
+		),
 	);
 }
 

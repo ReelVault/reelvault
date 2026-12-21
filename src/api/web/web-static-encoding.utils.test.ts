@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { acceptsStaticEncoding } from "./web-static-encoding.utils";
 
 describe("acceptsStaticEncoding", () => {

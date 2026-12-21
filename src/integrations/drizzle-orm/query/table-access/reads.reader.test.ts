@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+
 import type { GenreFilters, GenreSorting } from "@reelvault/sdk/common";
 import { desc, eq, isNotNull } from "drizzle-orm";
+
 import { serverConstants } from "@/config/server/server.constants";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
@@ -8,6 +10,7 @@ import { filterEquals } from "@/integrations/drizzle-orm/query/parsing/filtering
 import type { QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { findOffsetPage, findPageWithQueryMap } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
+
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 
 const { client } = useTestDatabase();

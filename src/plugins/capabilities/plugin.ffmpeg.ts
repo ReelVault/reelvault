@@ -1,4 +1,5 @@
 import { join } from "node:path";
+
 import type {
 	ExtractedFrame,
 	ExtractedSprite,
@@ -7,6 +8,7 @@ import type {
 	SpriteExtractionRequest,
 } from "@reelvault/sdk/plugin";
 import { file } from "bun";
+
 import { serverConfig } from "@/config/server/server.config";
 import { FFMPEG_TIMEOUT_MS } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
@@ -28,6 +30,7 @@ import { createDirectory, deleteTemporaryDirectory } from "@/utils/filesystem/di
 import { deleteFile, fileExists } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { clamp } from "@/utils/math/math.utils";
+
 import { hardenAnalyseArgs, processFailureDetail } from "./ffmpeg/analyse-args.hardener";
 import { assertFrameExtractionRequest, assertSpriteExtractionRequest, contentTypeFor } from "./ffmpeg/request-validation.guard";
 

@@ -1,4 +1,5 @@
 import { dirname, join } from "node:path";
+
 import { serverConfig } from "@/config/server/server.config";
 import { subtitleSidecarDirectory, subtitleVttLocations } from "@/modules/subtitles/files/subtitle-storage.utils";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
@@ -7,6 +8,7 @@ import { deleteDirectory, directoryExists } from "@/utils/filesystem/directory.u
 import { deleteFile } from "@/utils/filesystem/file.utils";
 import { isSubpath } from "@/utils/filesystem/path.utils";
 import { suppressWatcherPath } from "@/utils/filesystem/watcher-write-suppression.utils";
+
 import { mediaArtifactsService } from "./media-artifacts.service";
 
 export interface MediaCleanupPlan {

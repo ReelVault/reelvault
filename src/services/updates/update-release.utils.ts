@@ -1,4 +1,5 @@
 import type { AdminUpdateRelease } from "@reelvault/sdk/common";
+
 import type { UpdateComponent } from "@/services/updates/update-environment.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 

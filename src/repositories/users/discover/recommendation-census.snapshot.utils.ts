@@ -1,5 +1,6 @@
 // blocks: ok-file — the snapshot is capped by MAX_CENSUS_SNAPSHOT_BYTES before it is read, and the boot warm runs this in a worker
 import { readFileSync, statSync } from "node:fs";
+
 import { MIB } from "@/utils/bytes/bytes.utils";
 import {
 	RecommendationDocumentFrequencyBuilder,

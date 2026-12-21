@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { readTestCases, scanTestFile } from "./test-quality.script";
 
 describe("test quality gate: tabular cases", () => {

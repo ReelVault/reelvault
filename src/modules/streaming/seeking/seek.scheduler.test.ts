@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
+
 import { sleep } from "bun";
+
 import { DomainError } from "@/utils/errors/domain.errors";
+
 import { createMockPlaybackDecision } from "../../../../tests/helpers/streaming.helper";
 import { SeekScheduler } from "./seek.scheduler";
 

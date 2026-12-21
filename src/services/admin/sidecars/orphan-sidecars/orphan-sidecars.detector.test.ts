@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { buildOwnershipIndex, isOwnedSidecar } from "./orphan-sidecars.detector";
 import type { OrphanSidecarType } from "./orphan-sidecars.types";
 

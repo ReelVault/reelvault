@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+
 import { type CatalogFilterOptionsCache, type CatalogFilterValues, createCatalogFilterOptionsCache } from "./catalog-filter-options.cache";
 
 const TTL_MS = 60_000;

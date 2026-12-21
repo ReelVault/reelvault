@@ -1,6 +1,8 @@
 import { sql } from "drizzle-orm";
 import { type AnySQLiteColumn, check, index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+
 import { idColumn, nullableTableRef, timestampColumns } from "@/integrations/drizzle-orm/query/database-helper.utils";
+
 import { workerOperations } from "./worker-operations.schema";
 
 export const workerJobs = sqliteTable(
@@ -62,7 +64,9 @@ export const workerJobs = sqliteTable(
 		index("worker_jobs_status_created_idx").on(table.status, table.createdAt),
 		// Orphan/expired recovery only ever scans running rows — a partial index
 		// keeps the tiny running set seekable without indexing terminal history.
-		index("worker_jobs_running_lease_idx").on(table.leaseUntil).where(sql`${table.status} = 'running'`),
+		index("worker_jobs_running_lease_idx")
+			.on(table.leaseUntil)
+			.where(sql`${table.status} = 'running'`),
 		// cascadeCancel resolves dependents recursively by dependsOnJobId + status
 		index("worker_jobs_depends_idx").on(table.dependsOnJobId, table.status),
 		// Admin jobs list sorts newest-first across all statuses; the id tiebreak

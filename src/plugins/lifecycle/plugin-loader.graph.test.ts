@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+
 import type { PluginCapabilityName, PluginManifest } from "@reelvault/sdk/plugin";
-import { type PluginLoadNode, planPluginLoads } from "./plugin-loader.graph";
+
+import { planPluginLoads, type PluginLoadNode } from "./plugin-loader.graph";
 
 function manifest(
 	id: string,

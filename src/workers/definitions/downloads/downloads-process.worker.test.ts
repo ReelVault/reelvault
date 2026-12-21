@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+
 import type { WorkerHandlerContext } from "@reelvault/sdk/common";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { downloadsService } from "@/modules/downloads/downloads.service";
 import { workerService } from "@/workers/worker.service";
+
 import { noopLogger } from "../../../../tests/helpers/logger.helper";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";

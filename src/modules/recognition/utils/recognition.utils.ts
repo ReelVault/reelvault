@@ -1,8 +1,10 @@
 import type { MediaIdentity } from "@reelvault/sdk/common";
+
 import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
 import type { RecognitionResult } from "@/modules/recognition/recognition.types";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { RESOLUTION_NOISE, SCENE_NOISE } from "@/utils/release/release-tags.constants";
+
 import {
 	BRACKETED_YEAR_PATTERN,
 	CORE_PROVIDER_IDS,

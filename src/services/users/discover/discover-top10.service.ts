@@ -1,7 +1,8 @@
 import { DISCOVER_INCLUDES } from "@reelvault/sdk/common";
+
 import { applyFields, includesField, type ParsedFieldsConfig, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
-import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import type { LocalMetadataCard } from "@/repositories/catalog/metadata.types";
+import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { findTop10Ranking, type Top10Ranking, type Top10Type, type Top10Window } from "@/repositories/users/discover/discover-top10.reader";
 import { parseImageTypes } from "@/services/catalog/metadata/records/catalog-reads.reader";
 import { ratingPredicateForProfile } from "@/services/users/ratings/content-rating.service";

@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
+
 import type { Permission } from "@reelvault/sdk/common";
+
 import { adminUserActions, downloadActions, pluginActions, updateActions } from "./admin-actions.service";
 
 const adminPermissions: readonly Permission[] = ["user.manage", "plugin.manage", "server.update", "download.manage", "playback.play"];

@@ -1,9 +1,11 @@
 import { join, resolve, sep } from "node:path";
+
 import { serverConfig } from "@/config/server/server.config";
 import { isIgnoredRelativePath } from "@/modules/scanner/disk/file.scanner";
 import { serverRescueService } from "@/system/server-rescue.service";
 import { isCanonicalAbsolutePath } from "@/utils/filesystem/path.utils";
 import { isWatcherPathSuppressedResolved } from "@/utils/filesystem/watcher-write-suppression.utils";
+
 import type { LibraryWatcherState, PendingScanState } from "./state.types";
 import { armTimer, RESCUE_RECHECK_MS, WATCHER_SCAN_MAX_ATTEMPTS, watcherScanRetryDelayMs } from "./timing.utils";
 

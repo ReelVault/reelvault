@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { check, index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
+
 import { timestampColumns } from "@/integrations/drizzle-orm/query/database-helper.utils";
 
 export const pluginStorage = sqliteTable(

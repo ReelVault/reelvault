@@ -1,5 +1,7 @@
 import { dirname, join } from "node:path";
+
 import { file } from "bun";
+
 import { serverConfig } from "@/config/server/server.config";
 
 export interface TrickplayLayout {

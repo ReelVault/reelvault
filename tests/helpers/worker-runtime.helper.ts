@@ -1,4 +1,5 @@
 import type { WorkerItem } from "@/repositories/workers/worker-jobs.types";
+import { resolveRetryDefaults } from "@/workers/core/worker-registry.service";
 import {
 	setWorkerRuntime,
 	type WorkerRuntime,
@@ -6,7 +7,6 @@ import {
 	type WorkerRuntimeQueue,
 	type WorkerRuntimeRegistry,
 } from "@/workers/core/worker.runtime";
-import { resolveRetryDefaults } from "@/workers/core/worker-registry.service";
 import { workerService } from "@/workers/worker.service";
 
 /** Empty lookup result for the mock queue, which never persists items. */

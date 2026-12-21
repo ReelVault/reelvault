@@ -1,4 +1,5 @@
 import type { PlaybackDecision } from "@reelvault/sdk/common";
+
 import type { SeekResult } from "@/modules/streaming/streaming.types";
 import { KeyedMutex } from "@/utils/async/concurrency.utils";
 import { detach } from "@/utils/async/promise.utils";

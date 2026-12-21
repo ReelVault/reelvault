@@ -1,5 +1,6 @@
 import { IncludeQuerySchema } from "@reelvault/sdk/common";
 import { t } from "elysia";
+
 import { peekResolvedSession, requireUser } from "@/api/middleware/auth/auth.middleware";
 import { FieldsSchema } from "@/api/schemas/common/common.schema";
 import { MediaFileIdParams } from "@/api/schemas/common/route-params.schema";
@@ -12,16 +13,17 @@ import {
 	detailsViewCallerFromResolvedSession,
 	getApi16DetailsView,
 } from "@/services/compat/api-1-6-details.reader";
-import { API_1_6_DETAILS_VIEW_SECTIONS, type Api16DetailsViewQuery } from "@/services/compat/api-1-6-details.schema";
+import { type Api16DetailsViewQuery, API_1_6_DETAILS_VIEW_SECTIONS } from "@/services/compat/api-1-6-details.schema";
 import { getApi16PlaybackView } from "@/services/compat/api-1-6-playback-view.reader";
-import { API_1_6_PLAYBACK_VIEW_SECTIONS, type Api16PlaybackViewQuery } from "@/services/compat/api-1-6-playback-view.schema";
+import { type Api16PlaybackViewQuery, API_1_6_PLAYBACK_VIEW_SECTIONS } from "@/services/compat/api-1-6-playback-view.schema";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 import { resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { assertMediaFileAllowedForProfile, assertViewerProfileKnown } from "@/services/users/ratings/content-rating.service";
 import { isRecord } from "@/utils/types/type.utils";
-import { type Composed, type Dispatch, enc, jsonOf, NO_BYTES, param, type RequestParts, targetRequest } from "./api-1-6.utils";
+
 import { composeBootstrap } from "./api-1-6-bootstrap.utils";
 import type { LegacyResponseSet } from "./api-1-6-route.types";
+import { type Composed, type Dispatch, enc, jsonOf, NO_BYTES, param, type RequestParts, targetRequest } from "./api-1-6.utils";
 
 const DETAILS_VIEW_SECTION_NAMES: ReadonlySet<string> = new Set(API_1_6_DETAILS_VIEW_SECTIONS);
 const PLAYBACK_VIEW_SECTION_NAMES: ReadonlySet<string> = new Set(API_1_6_PLAYBACK_VIEW_SECTIONS);

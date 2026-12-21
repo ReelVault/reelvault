@@ -1,7 +1,9 @@
 import { sql } from "drizzle-orm";
 import { check, index, integer } from "drizzle-orm/sqlite-core";
+
 import { metadata } from "@/integrations/drizzle-orm/schemas/catalog/metadata.schema";
 import { createProfileMetadataLink } from "@/integrations/drizzle-orm/utils/junction.utils";
+
 import { profiles } from "./profiles.schema";
 
 export const userRatings = createProfileMetadataLink(

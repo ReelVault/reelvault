@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
+
 import { createHttpApp } from "@/api/http-app.factory";
 import { env } from "@/config/env.config";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+
 import { prepareSecuritySuite } from "./security.helper";
 
 // The first-run setup flow over the real HTTP app with a real Better Auth

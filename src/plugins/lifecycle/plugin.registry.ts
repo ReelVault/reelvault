@@ -13,10 +13,12 @@ import type {
 	SubtitleProvider,
 	SubtitleProviderStatus,
 } from "@reelvault/sdk/plugin";
+
 import { DomainError, errorMessage } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
-import { createPluginStatus, pluginErrorCode } from "./plugin.status";
+
 import { applyUiOverrides, PLUGIN_UI_MASTER_KEY } from "./plugin-ui-contributions.utils";
+import { createPluginStatus, pluginErrorCode } from "./plugin.status";
 import { MediaAnalysisFanout } from "./registry/media-analysis.fanout";
 import { PluginEntityTable } from "./registry/plugin-entity.registry";
 import { collectUiManifestTags, filterRunningSeasonalEvents, filterUiManifestForRole } from "./registry/ui-manifest.utils";

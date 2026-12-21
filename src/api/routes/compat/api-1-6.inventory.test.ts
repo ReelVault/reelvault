@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
+
 import { apiRouter } from "@/api/routes/api.routes";
+
 import { API_1_6_REWRITES, API_1_6_ROUTES } from "./api-1-6-routes.definitions";
 
 const PARAM = /:\w+/g;

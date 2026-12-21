@@ -1,4 +1,5 @@
 import type { MetadataNewContentFields, MetadataWithRelation, SelectFields } from "@reelvault/sdk/common";
+
 import { applyFields, includesField, type ParsedFieldsConfig } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 
 export type NewContentBadge = "title" | "episodes";

@@ -1,4 +1,5 @@
 import { join } from "node:path";
+
 import {
 	type ConfigDefinition,
 	PLUGIN_CAPABILITY_SET,
@@ -13,11 +14,13 @@ import {
 	type PluginUiManifest,
 	type PluginUiSchemaSurface,
 } from "@reelvault/sdk/plugin";
+
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { getFileStats, readJsonFile } from "@/utils/filesystem/file.utils";
 import { isValidSemver } from "@/utils/release/semver.utils";
 import { isRecord } from "@/utils/types/type.utils";
+
 import { validatePluginCsp } from "./manifest/csp.validator";
 import {
 	assertNonEmptyString,

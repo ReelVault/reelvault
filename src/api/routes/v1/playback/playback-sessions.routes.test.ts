@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
+
 import { Elysia } from "elysia";
+
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -13,6 +15,7 @@ import { mediaChaptersRepository } from "@/repositories/media/media-chapters.rep
 import { apiKeysService } from "@/services/admin/access/api-keys.service";
 import { subtitleDelayService } from "@/services/playback/preferences/subtitle-delay.service";
 import { pluginAccessBus } from "@/system/extensions/plugin.access";
+
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import { insertMovieMediaFile } from "../../../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";

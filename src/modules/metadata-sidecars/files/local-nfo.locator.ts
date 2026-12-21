@@ -1,4 +1,5 @@
 import { basename, dirname, join } from "node:path";
+
 import {
 	KODI_SEASON_SUFFIX,
 	MOVIE_NFO,
@@ -6,8 +7,8 @@ import {
 	REELVAULT_SEASON_SUFFIX,
 	REELVAULT_SERIES_NFO,
 	REELVAULT_SNAPSHOT_SUFFIX,
-	SERIES_NFO,
 	seasonFileName,
+	SERIES_NFO,
 	UNPADDED_SEASON_NFO,
 } from "@/modules/metadata-sidecars/saver/sidecar-path.policy";
 import { readSeasonFolderNumber } from "@/modules/recognition/utils/recognition.utils";

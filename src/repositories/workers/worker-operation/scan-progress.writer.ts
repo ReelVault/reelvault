@@ -1,5 +1,6 @@
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { updateOperation } from "@/repositories/workers/worker-operation.utils";
+
 import type { ScanProgress } from "./scan-progress.types";
 
 /** Replaces the scan phase and counters in one statement; callers batch their updates per chunk. */

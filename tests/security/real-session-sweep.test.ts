@@ -1,11 +1,14 @@
 import { afterAll, expect, test } from "bun:test";
+
 import { eq } from "drizzle-orm";
+
 import { createHttpApp } from "@/api/http-app.factory";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
 import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
+
 import { createLiveAccount } from "../helpers/live-server.helper";
 import { listApiRoutes, prepareSecuritySuite } from "./security.helper";
 

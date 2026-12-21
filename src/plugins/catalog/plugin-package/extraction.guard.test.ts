@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { isAbsolute, relative, sep } from "node:path";
+
 import { checkProperty, custom } from "../../../../tests/helpers/property.helper";
 import { assertSafeDestination, conflictingEntry, createEntryCounter, invalidSymlink } from "./extraction.guard";
 

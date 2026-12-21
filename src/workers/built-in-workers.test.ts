@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
+
 import { systemResourcesService } from "@/config/system-resources.service";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { canonicalWorkerId, UNCATEGORIZED_WORKER_IDS } from "@/config/worker-ids.utils";
 import { serverRescueService } from "@/system/server-rescue.service";
+
 import { stubMethod } from "../../tests/helpers/method-stub.helper";
 import { loadBuiltInWorkers } from "./built-in.loader";
 

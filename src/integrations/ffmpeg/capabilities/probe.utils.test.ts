@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
+
 import { systemSettingsStore } from "@/config/system-settings.store";
+
 import { getDetectedDriDevice } from "./probe.utils";
 
 const FIRST_DEVICE = "/dev/dri/renderD128";

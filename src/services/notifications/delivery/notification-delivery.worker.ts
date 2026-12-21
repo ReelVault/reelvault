@@ -1,9 +1,9 @@
 import { systemSettingsStore } from "@/config/system-settings.store";
 import type { NotificationDeliveryPayload } from "@/integrations/drizzle-orm/schemas/notifications/notification-deliveries.schema";
 import {
+	notificationDeliveriesRepository,
 	type NotificationDeliveryInsert,
 	type NotificationDeliveryRow,
-	notificationDeliveriesRepository,
 } from "@/repositories/notifications/notification-deliveries.repository";
 import { notificationsRepository } from "@/repositories/notifications/notifications.repository";
 import { type PushDeliveryTarget, pushDevicesRepository } from "@/repositories/notifications/push-devices.repository";

@@ -1,6 +1,8 @@
 import { resolve } from "node:path";
+
 import type { CreateLibraryPath } from "@reelvault/sdk/common";
 import { and, eq, inArray, notInArray } from "drizzle-orm";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -9,6 +11,7 @@ import { createLocalStableKey } from "@/integrations/drizzle-orm/utils/stable-ke
 import { refreshFolderPathForLibrary } from "@/repositories/catalog/metadata/folder-path.writer";
 import { toMap } from "@/utils/array/array.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
+
 import { libraryPaths } from "./libraries-tables.utils";
 
 /**

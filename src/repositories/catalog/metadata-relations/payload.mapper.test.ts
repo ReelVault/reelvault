@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { preparedDetailRow } from "./json.reader";
 import { applyDetailRelations, emptyRelationData } from "./payload.mapper";

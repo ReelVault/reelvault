@@ -1,4 +1,5 @@
 import type { PluginStatus } from "@reelvault/sdk/plugin";
+
 import type { PluginLockfileStore } from "@/plugins/lifecycle/installer/lockfile.store";
 import type { PluginConfig } from "@/plugins/lifecycle/plugin.config";
 import type { PluginInstaller } from "@/plugins/lifecycle/plugin.installer";

@@ -1,4 +1,5 @@
 import { getHeapStatistics } from "node:v8";
+
 import { env } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
@@ -8,8 +9,8 @@ import { streamingManager } from "@/modules/streaming/runtime/streaming.manager"
 import { adminStatsRepository } from "@/repositories/admin/admin-stats.repository";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import { playbackEventsRepository } from "@/repositories/playback/playback-events.repository";
-import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import type { WorkerItemStats } from "@/repositories/workers/worker-jobs.types";
+import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { databaseBackupService } from "@/services/admin/database/database-backup.service";
 import { discoverRefreshMetrics } from "@/services/users/discover/discover-refresh.metrics";
 import { discoverSnapshotStore } from "@/services/users/discover/discover-snapshot.store";

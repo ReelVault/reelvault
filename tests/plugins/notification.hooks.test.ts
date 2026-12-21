@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+
 import { rejectPluginHook } from "@reelvault/sdk/plugin";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+
 import { useTestDatabase } from "../helpers/test-database.helper";
 
 const { pluginHookBus } = await import("@/system/extensions/plugin.hooks");

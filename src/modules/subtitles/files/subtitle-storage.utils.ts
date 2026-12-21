@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
 import { basename, dirname, join, resolve } from "node:path";
+
 import type { SubtitleStorageMode } from "@/config/definitions/streaming.definitions";
 import { serverConfig } from "@/config/server/server.config";
 import { safeParseJson } from "@/utils/text/json.utils";
 import { isNullableNumber, isRecord } from "@/utils/types/type.utils";
+
 import { subtitleVttPath } from "./subtitle-path.utils";
 
 export const SUBTITLE_SIDECAR_DIR = ".reelvault-subtitles";

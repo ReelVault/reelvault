@@ -1,15 +1,17 @@
 import { copyFile, rename, unlink } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+
 import { file } from "bun";
+
 import type { SubtitleStorageMode } from "@/config/definitions/streaming.definitions";
 import {
 	computeSubtitlePathKey,
 	parseSubtitleManifest,
 	resolveSubtitleDirectory,
+	serializeSubtitleManifest,
 	SUBTITLE_MANIFEST_FILE,
 	type SubtitleManifest,
 	type SubtitleManifestRendition,
-	serializeSubtitleManifest,
 } from "@/modules/subtitles/files/subtitle-storage.utils";
 import { resolveSubtitleStorageMode } from "@/services/subtitles/subtitle-storage.service";
 import { PromiseTimeoutError } from "@/utils/async/promise.utils";

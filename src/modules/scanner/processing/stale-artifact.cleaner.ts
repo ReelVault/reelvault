@@ -1,5 +1,7 @@
 import { dirname, resolve } from "node:path";
+
 import type { PluginEventInput } from "@reelvault/sdk/plugin";
+
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { deleteSubtitleVttArtifacts } from "@/modules/subtitles/files/subtitle-file.cleaner";

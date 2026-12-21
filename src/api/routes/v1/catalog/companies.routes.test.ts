@@ -1,8 +1,11 @@
 import { afterAll, beforeEach, expect, test } from "bun:test";
+
 import { COMPANY_METADATA_MAX_LIMIT } from "@reelvault/sdk/common";
 import { Elysia } from "elysia";
+
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
+
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import {
 	insertCompanies,

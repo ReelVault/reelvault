@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { parseSegments } from "./load.utils";
 
 // The shape the server serves: fMP4 segments, each URI cache-busted with the

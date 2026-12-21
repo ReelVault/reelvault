@@ -3,10 +3,13 @@ import { randomUUID } from "node:crypto";
 import { readdir, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import type { TranscodeConfig } from "@reelvault/sdk/common";
 import { $, spawn } from "bun";
-import { SessionStore } from "@/modules/streaming/runtime/session-state/session.store";
+
 import { SessionReservationTracker } from "@/modules/streaming/runtime/session-state/session-reservation.tracker";
+import { SessionStore } from "@/modules/streaming/runtime/session-state/session.store";
+
 import { createMockPlaybackDecision } from "../../../../tests/helpers/streaming.helper";
 import { ProcessManager } from "./process.manager";
 

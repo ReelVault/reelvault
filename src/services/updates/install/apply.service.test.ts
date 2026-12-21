@@ -2,8 +2,10 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
+
 import { applyServerUpdate, swapStagedServerRelease } from "./apply.service";
 import type { UpdateInstallState } from "./update-install.types";
 

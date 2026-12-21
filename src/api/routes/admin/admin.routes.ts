@@ -1,4 +1,5 @@
 import { Elysia } from "elysia";
+
 import { adminApiKeysRoutes } from "@/api/routes/admin/access/admin-api-keys.routes";
 import { adminCurationRoutes } from "@/api/routes/admin/catalog/admin-curation.routes";
 import { adminMetadataRoutes } from "@/api/routes/admin/catalog/admin-metadata.routes";

@@ -15,6 +15,7 @@ import {
 	writeSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
+
 import { DomainError, fsErrorCode } from "@/utils/errors/domain.errors";
 
 /** File recorded in the server data directory while an instance is running. */

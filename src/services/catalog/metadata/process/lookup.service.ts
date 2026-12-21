@@ -1,5 +1,6 @@
 import type { MediaIdentity } from "@reelvault/sdk/common";
 import type { ProviderMetadataResult } from "@reelvault/sdk/plugin";
+
 import type { SidecarMetadataHint } from "@/modules/metadata-sidecars/files/local-sidecar.reader";
 import type { AggregatedProviderLink } from "@/plugins/capabilities/metadata-aggregator.service";
 import { episodesRepository } from "@/repositories/catalog/episodes.repository";
@@ -8,6 +9,7 @@ import type { CreatedProviderMetadata } from "@/services/catalog/metadata/provid
 import { exceedsYearTolerance } from "@/utils/media/media-match/normalize.utils";
 import { normalizeForMatching } from "@/utils/release/release-tags.constants";
 import type { TaskSchedulingOptions } from "@/utils/safe-execute/task-context.types";
+
 import { ensureBaseMetadata } from "./base.service";
 import { processTVShowMetadata } from "./entries.service";
 import type { MetadataProcessResult, MetadataProcessState } from "./metadata-process.types";

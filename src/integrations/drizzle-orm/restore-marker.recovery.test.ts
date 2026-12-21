@@ -3,11 +3,12 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import {
-	RESTORE_MARKER_FILE_NAME,
 	recoverPendingRestoreSwap,
 	recoverRequestedRestoreRevert,
 	requestRevertOnOpenFailure,
+	RESTORE_MARKER_FILE_NAME,
 } from "./restore-marker.recovery";
 
 const DB_FILE_NAME = "reelvault.sqlite";

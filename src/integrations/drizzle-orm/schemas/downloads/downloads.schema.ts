@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { check, index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+
 import { DOWNLOAD_QUALITIES, DOWNLOAD_STATUSES } from "@/integrations/drizzle-orm/constants/downloads.constants";
 import { profileMediaFileRefs, timestampColumns } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { mediaFiles } from "@/integrations/drizzle-orm/schemas/media/media-files.schema";
@@ -42,7 +43,9 @@ export const downloads = sqliteTable(
 			.where(sql`${t.status} IN ('pending', 'processing')`),
 		// One waiting/running download per file and quality across profiles: a
 		// second run would write the artifact the first one is producing.
-		uniqueIndex("downloads_media_quality_active_unique").on(t.mediaFileId, t.quality).where(sql`${t.status} IN ('pending', 'processing')`),
+		uniqueIndex("downloads_media_quality_active_unique")
+			.on(t.mediaFileId, t.quality)
+			.where(sql`${t.status} IN ('pending', 'processing')`),
 		check("downloads_progress_check", sql`${t.progressPercent} >= 0 AND ${t.progressPercent} <= 100`),
 	],
 );

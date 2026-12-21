@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
+
 import { rejectPluginHook } from "@reelvault/sdk/plugin";
+
 import { stubMethod } from "../helpers/method-stub.helper";
 import { insertUsers, insertVerifiedUser } from "../helpers/rows.fixture";
 import { useTestDatabase } from "../helpers/test-database.helper";

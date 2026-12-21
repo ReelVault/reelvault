@@ -1,4 +1,5 @@
 import type { BulkItemResult, BulkResult } from "@reelvault/sdk/common";
+
 import { serverConfig } from "@/config/server/server.config";
 import { downloadsRepository } from "@/repositories/downloads/downloads.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
@@ -12,6 +13,7 @@ import { assertFound, bulkErrorCodeOf, DomainError } from "@/utils/errors/domain
 import { clamp } from "@/utils/math/math.utils";
 import { selectPreferredMediaFile } from "@/utils/media/preferred-media-file.utils";
 import { isNullish } from "@/utils/types/type.utils";
+
 import { planSmartDownloads, type SmartDownloadEpisode, type SmartDownloadPlan } from "./smart-downloads.planner";
 
 const SMART_DOWNLOAD_WINDOW_DEFAULT = 3;

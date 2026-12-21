@@ -1,6 +1,8 @@
 // blocks: ok-file — reads a few bytes of /proc and cgroup files
 import { readFileSync } from "node:fs";
+
 import { gc } from "bun";
+
 import { env } from "@/config/env.config";
 import { detectHostTotalMemoryKiB } from "@/config/system-resources/hardware.utils";
 import { KIB } from "@/utils/bytes/bytes.utils";

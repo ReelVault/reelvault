@@ -1,5 +1,7 @@
 import { PLUGIN_DECORATION_ANCHORS, PLUGIN_DECORATION_PLACEMENTS, type PluginSeasonalEvent } from "@reelvault/sdk/plugin";
+
 import { isRecord } from "@/utils/types/type.utils";
+
 import { assertLocalizedText, assertRelativeString, assertUiId, validationError } from "./manifest-fields.validator";
 
 const ANCHORS: ReadonlySet<string> = new Set(PLUGIN_DECORATION_ANCHORS);

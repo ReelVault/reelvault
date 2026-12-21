@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
+
 import { eq } from "drizzle-orm";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { backfillDefaultVideoHeight, refreshDefaultVideoHeight } from "./default-video-height.writer";
@@ -49,8 +52,7 @@ async function seedFile(fileId: string, streams: StreamSeed[]): Promise<void> {
 
 function storedHeight(fileId: string): number | null {
 	const row = db.sqlite().query("SELECT default_video_height AS value FROM media_files WHERE id = ?").get(fileId) as
-		| { value: number }
-		| undefined;
+		{ value: number } | undefined;
 
 	return row?.value ?? null;
 }

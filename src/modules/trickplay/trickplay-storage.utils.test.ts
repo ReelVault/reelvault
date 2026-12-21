@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
+
 import { serverConfig } from "@/config/server/server.config";
+
 import {
 	computeTrickplayPathKey,
 	createTrickplayStorageKey,

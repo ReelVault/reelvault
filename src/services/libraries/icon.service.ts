@@ -1,4 +1,5 @@
 import { dirname } from "node:path";
+
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
@@ -7,6 +8,7 @@ import { assertFound, DomainError } from "@/utils/errors/domain.errors";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
 import { deleteFile, fileExists, getBunFile, writeFileAtomic } from "@/utils/filesystem/file.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+
 import { librariesLog } from "./libraries.logger";
 import { LIBRARY_WRITE_PATH_PREFIXES } from "./libraries.utils";
 import {

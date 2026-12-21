@@ -2,9 +2,12 @@ import { describe, expect, it } from "bun:test";
 import { mkdtemp, readFile, rm, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { write } from "bun";
 import sharp from "sharp";
+
 import { serverConfig } from "@/config/server/server.config";
+
 import { imageMaintenanceService } from "./image-maintenance.service";
 import { imageOptimizationService } from "./image-optimization.service";
 import { invalidateImageVariants } from "./image-variant.cache";

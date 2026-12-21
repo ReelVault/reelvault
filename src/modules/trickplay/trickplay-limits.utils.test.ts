@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { scaleTrickplayConcurrency } from "./trickplay-limits.utils";
 
 describe("scaleTrickplayConcurrency", () => {

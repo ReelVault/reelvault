@@ -1,7 +1,10 @@
 // awaits: sequential-file — the session, profiles and playlists are written before each request
 import { afterEach, beforeEach, expect, test } from "bun:test";
+
 import { Elysia } from "elysia";
+
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
+
 import { seedTwoAccounts } from "../../../../../tests/helpers/accounts.fixture";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import { setContentRating } from "../../../../../tests/helpers/kids-policy.fixture";

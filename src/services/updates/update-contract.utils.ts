@@ -1,4 +1,5 @@
 import type { AdminUpdateContractCompatibility } from "@reelvault/sdk/common";
+
 import { isNewerVersion, isValidSemver } from "@/utils/release/semver.utils";
 
 /** How two API contract versions compare. `server_newer` means the web UI must be updated; `web_newer` means the server must be updated. */

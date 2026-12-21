@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { getContentType } from "./content-types.utils";
 
 describe("getContentType", () => {

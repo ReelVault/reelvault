@@ -1,6 +1,8 @@
 import { join } from "node:path";
+
 import type { XMLParser } from "fast-xml-parser";
 import type { SyntaxValidator } from "fast-xml-validator";
+
 import { serverConfig } from "@/config/server/server.config";
 import { detectImageFormat } from "@/modules/images/image-format.utils";
 import { KIB } from "@/utils/bytes/bytes.utils";

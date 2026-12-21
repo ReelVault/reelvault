@@ -1,12 +1,14 @@
 import type { MetadataProvider, ProviderSeasonResult } from "@reelvault/sdk/plugin";
+
 import { serverConfig } from "@/config/server/server.config";
 import { metadataProviderSettingsService } from "@/plugins/capabilities/metadata-provider-settings.service";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { withTimeout } from "@/utils/async/promise.utils";
+
 import { fetchFromEveryProvider, fetchFromProviders } from "./fan-out.service";
 import { providerCaches } from "./inflight.cache";
-import type { ProviderEpisodeDetails, ProviderLink, ProviderSeasonDetails } from "./provider.types";
 import { getProviderKey } from "./provider-lookup.utils";
+import type { ProviderEpisodeDetails, ProviderLink, ProviderSeasonDetails } from "./provider.types";
 
 /**
  * Fetches a season from every linked provider using that provider's own

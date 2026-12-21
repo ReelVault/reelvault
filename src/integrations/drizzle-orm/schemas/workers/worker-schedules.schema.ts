@@ -1,5 +1,6 @@
 import type { TaskTrigger } from "@reelvault/sdk/common";
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+
 import { idColumn, timestampColumns } from "@/integrations/drizzle-orm/query/database-helper.utils";
 
 export const workerSchedules = sqliteTable("worker_schedules", {

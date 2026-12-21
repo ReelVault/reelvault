@@ -1,4 +1,5 @@
 import type { GenreDistribution, InsightsRange, ProfileInsights, TopWatchedMedia, WrappedInsights } from "@reelvault/sdk/common";
+
 import { DAY } from "@/config/server/server.constants";
 import type { ContentRatingPolicyFilter } from "@/repositories/catalog/metadata-filters.utils";
 import { buildHourlyHeatmap, recentDayKeys } from "@/repositories/users/analytics.utils";

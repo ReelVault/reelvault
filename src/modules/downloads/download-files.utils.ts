@@ -1,7 +1,9 @@
 import { rm, rmdir, unlink } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
+
 import type { Logger } from "@reelvault/sdk";
 import { file } from "bun";
+
 import { serverConfig } from "@/config/server/server.config";
 import type { DownloadQuality } from "@/integrations/drizzle-orm/constants/downloads.constants";
 import { type DownloadRow, type DownloadSourcePath, downloadsRepository } from "@/repositories/downloads/downloads.repository";
@@ -11,10 +13,11 @@ import { PromiseTimeoutError } from "@/utils/async/promise.utils";
 import { DomainError, errorMessage, isMissingFile } from "@/utils/errors/domain.errors";
 import { getFileStats, isRegularFile, statWithTimeout } from "@/utils/filesystem/file.utils";
 import { isSubpath, resolveWithin } from "@/utils/filesystem/path.utils";
+
 import {
 	DOWNLOAD_BY_PATH_DIRECTORY,
-	type DownloadManifest,
 	downloadDirectoryForPath,
+	type DownloadManifest,
 	downloadManifestMatchesSource,
 	readDownloadManifest,
 } from "./download-storage.utils";

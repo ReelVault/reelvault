@@ -4,6 +4,7 @@ import { errorCodeOf, withDomainError } from "@/utils/errors/domain.errors";
 import { resolveRetryDefaults } from "@/workers/core/worker-registry.service";
 import { defineWorkerEnqueue } from "@/workers/utils/worker-enqueue.utils";
 import { createWorkerDefinition, type WorkerEnqueueOptions } from "@/workers/worker.types";
+
 import { loadDownloadsService } from "./downloads-service.loader";
 
 // ─── Worker Definition ────────────────────────────────────────────────────────

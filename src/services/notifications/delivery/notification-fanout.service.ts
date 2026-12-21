@@ -1,5 +1,6 @@
 import type { CreateNotification } from "@reelvault/sdk/common";
 import type { NotificationCreationCandidate } from "@reelvault/sdk/plugin";
+
 import { serverConfig } from "@/config/server/server.config";
 import type { NotificationDeliveryInsert } from "@/repositories/notifications/notification-deliveries.repository";
 import { notificationsRepository } from "@/repositories/notifications/notifications.repository";
@@ -9,10 +10,11 @@ import { webhookRoutedForType } from "@/services/notifications/delivery/notifica
 import { parseMutedNotificationTypes } from "@/services/notifications/preferences/notification-mute.utils";
 import { preloadPushDeliveryTargets } from "@/services/notifications/push/push-delivery.service";
 import { DomainError } from "@/utils/errors/domain.errors";
+
 import {
 	createDeliveryDecisionTemplate,
-	type DeliveryDecision,
 	decideDeliveryActionFromTemplate,
+	type DeliveryDecision,
 	readNotificationDeliverySettings,
 } from "./notification-delivery.policy";
 

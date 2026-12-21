@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { createImageStableKey, createImageStoragePath, encodeComponent } from "./image-storage.utils";
 
 const posterPathPattern = /^\/data\/images\/posters\/[a-f0-9]{64}\.webp$/;

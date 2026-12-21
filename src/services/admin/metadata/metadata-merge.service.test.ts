@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test";
+
 import { eq } from "drizzle-orm";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
+
 import {
 	insertEpisodes,
 	insertLibraries,

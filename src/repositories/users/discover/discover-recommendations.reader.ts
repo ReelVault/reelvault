@@ -1,5 +1,6 @@
 import type { MetadataType } from "@reelvault/sdk/common";
 import { and, eq, inArray, sql } from "drizzle-orm";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type {
@@ -345,7 +346,8 @@ export function findRecommendationFallbackCandidates({
 	const idsJson = JSON.stringify(rows.map((row) => row.id));
 	const topRatings = new Map(
 		client
-			.all<{ metadataId: string; value: number; votes: number; maxValue: number; ratingRank: number }>(sql`
+			.all<{ metadataId: string; value: number; votes: number; maxValue: number; ratingRank: number }>(
+				sql`
 				SELECT ${schema.metadataRatings.metadataId} AS metadataId,
 					${schema.metadataRatings.value} AS value,
 					${schema.metadataRatings.votes} AS votes,
@@ -353,7 +355,8 @@ export function findRecommendationFallbackCandidates({
 					ROW_NUMBER() OVER (PARTITION BY ${schema.metadataRatings.metadataId} ORDER BY ${schema.metadataRatings.votes} DESC, ${schema.metadataRatings.value} DESC) AS ratingRank
 				FROM ${schema.metadataRatings}
 				WHERE ${schema.metadataRatings.metadataId} IN (SELECT value FROM json_each(${idsJson}))
-			`)
+			`,
+			)
 			.filter((row) => row.ratingRank === 1)
 			.map((row): [string, { value: number; votes: number; maxValue: number }] => [
 				row.metadataId,

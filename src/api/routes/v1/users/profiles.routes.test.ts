@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+
 import { eq } from "drizzle-orm";
 import { Elysia } from "elysia";
+
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { hashProfilePin } from "@/utils/crypto/crypto.utils";
+
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import type { MethodStub } from "../../../../../tests/helpers/method-stub.helper";
 import { insertProfilePolicies, insertSessions } from "../../../../../tests/helpers/rows.fixture";

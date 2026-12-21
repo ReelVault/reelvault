@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { scanFileForExcludedLiterals, scanFileForHostResources, scanFileForRawSqlInterpolation } from "./config-guard.script";
 
 // The fixture sources are assembled from pieces so this file never itself

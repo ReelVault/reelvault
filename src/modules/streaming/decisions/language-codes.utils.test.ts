@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { toIso639_1 } from "./language-codes.utils";
 
 describe("language code normalization", () => {

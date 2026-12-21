@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+
 import { validatePluginUiManifest } from "./ui.validator";
 
 /** A schema-only dashboard contribution needs no custom-element bundle. */

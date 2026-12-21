@@ -1,10 +1,11 @@
 import type { FacetResults } from "@reelvault/sdk/common";
+
 import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
-import type { MetadataFacetName } from "@/repositories/catalog/metadata/facets.reader";
 import type { MetadataRepositoryFilters } from "@/repositories/catalog/metadata-filters.utils";
+import type { MetadataFacetName } from "@/repositories/catalog/metadata/facets.reader";
 import { MIB } from "@/utils/bytes/bytes.utils";
-import { MemoryCache } from "@/utils/cache/memory.cache";
 import { estimateJsonHeapBytes } from "@/utils/cache/memory-cache/heap-weight.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
 import { isRecord } from "@/utils/types/type.utils";
 
 /**

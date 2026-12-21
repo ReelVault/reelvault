@@ -1,7 +1,7 @@
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { generateQueryVariants } from "@/utils/media/media-match/query-variants.utils";
 import { pickBestMatchFromScored } from "@/utils/media/media-match/ranking.utils";
-import { type MatchCandidate, prepareTitleCached, type ScoredCandidate, scoreCandidate } from "@/utils/media/media-match/score.matcher";
+import { type MatchCandidate, prepareTitleCached, scoreCandidate, type ScoredCandidate } from "@/utils/media/media-match/score.matcher";
 
 export type SearchCandidate = MatchCandidate & { externalId: string };
 

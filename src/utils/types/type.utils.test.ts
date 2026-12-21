@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { coerceBoolean, parseBooleanToken } from "./type.utils";
 
 describe("parseBooleanToken", () => {

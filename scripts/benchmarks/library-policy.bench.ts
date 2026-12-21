@@ -13,10 +13,12 @@
  */
 
 import { resolve } from "node:path";
+
 import { compare, group } from "benchkit";
+
 import { serverConfig } from "@/config/server/server.config";
-import type { SidecarStorageLibrary } from "@/modules/metadata-sidecars/sidecar.types";
 import { prepareStorageRoots, resolveMetadataStorageMode } from "@/modules/metadata-sidecars/sidecar-storage.utils";
+import type { SidecarStorageLibrary } from "@/modules/metadata-sidecars/sidecar.types";
 import type { LibraryPathPolicies } from "@/repositories/libraries/reads.reader";
 import { downloadsPolicyForPath } from "@/services/policies/library-policy.service";
 import { isSubpath, longestMatchingRootIndex } from "@/utils/filesystem/path.utils";

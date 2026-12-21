@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { type RecommendationFeatureStats, recommendationFeatureKey } from "@/utils/recommendation/recommendation-feature.utils";
+
+import { recommendationFeatureKey, type RecommendationFeatureStats } from "@/utils/recommendation/recommendation-feature.utils";
+
 import type { RecommendationSeedSet } from "./recommendation-seed.builder";
 import {
 	buildRecommendationTasteProfile,

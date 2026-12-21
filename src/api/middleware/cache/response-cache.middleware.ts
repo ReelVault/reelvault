@@ -1,4 +1,5 @@
 import { Elysia } from "elysia";
+
 import { buildJsonResponse, jsonEtag } from "@/api/utils/etag.utils";
 import { mergeVary, unwrapRouteResponse } from "@/api/utils/http-response.utils";
 import {
@@ -10,6 +11,7 @@ import {
 } from "@/utils/cache/response-body.cache";
 import { requestIdentityKey } from "@/utils/http/http.utils";
 import { isRecord } from "@/utils/types/type.utils";
+
 import { serializedBodyCache } from "./serialized-body.cache";
 
 export interface CacheOptions {

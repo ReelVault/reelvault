@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { decryptSecret, deriveSecretKey, encryptSecret } from "./secret-crypto.utils";
 
 describe("secret crypto utils", () => {

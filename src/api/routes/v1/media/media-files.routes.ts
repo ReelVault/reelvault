@@ -18,6 +18,7 @@ import {
 	UpdateMediaFileSchema,
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
+
 import { adminFragments, authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
@@ -52,6 +53,7 @@ import { resolveProfilePolicy } from "@/services/users/profiles/profile-policy.s
 import { assertMediaFileVisibleToProfile } from "@/services/users/ratings/content-rating.service";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { isRecord } from "@/utils/types/type.utils";
+
 import { type MediaFileListFragments, mediaFileListFragments, stringField } from "./media-files-list.utils";
 
 const trickplayAuditLogger = createLogger("MediaFilesTrickplayRoutes");

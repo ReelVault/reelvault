@@ -12,6 +12,7 @@ import {
 	type PluginPlaybackAuthorizationResult,
 	type PluginScheduledTaskDefinition,
 } from "@reelvault/sdk/plugin";
+
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { pluginArtifactsService } from "@/plugins/capabilities/plugin.artifacts";
@@ -35,6 +36,7 @@ import type { ErasedPluginPlaybackAuthorization } from "@/system/extensions/plug
 import { buildServicesCapability } from "@/system/extensions/plugin.services";
 import { pluginWriteBus } from "@/system/extensions/plugin.write";
 import { pickDefined } from "@/utils/types/type.utils";
+
 import type { PluginScopeApi } from "./plugin.scope";
 
 /** Declares the capability, then runs the host action — the single gate every host method goes through. */

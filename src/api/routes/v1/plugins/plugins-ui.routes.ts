@@ -1,16 +1,18 @@
 import { realpath } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
+
 import { file } from "bun";
 import Elysia, { t } from "elysia";
+
 import { authMiddleware, isUnlockedAdminProfile } from "@/api/middleware/auth/auth.middleware";
 import { BinaryResponseSchema, commonModel } from "@/api/schemas/common/common.schema";
 import { binaryFileResponse } from "@/api/utils/binary-response.utils";
 import { headersFromRecord } from "@/api/utils/http-response.utils";
 import { serverConfig } from "@/config/server/server.config";
-import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
-import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { PLUGIN_UI_MASTER_KEY } from "@/plugins/lifecycle/plugin-ui-contributions.utils";
 import { pluginUiSettingsService } from "@/plugins/lifecycle/plugin-ui-settings.service";
+import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
+import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { isValidPluginRouteId } from "@/plugins/runtime/plugin.routes";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { DomainError } from "@/utils/errors/domain.errors";

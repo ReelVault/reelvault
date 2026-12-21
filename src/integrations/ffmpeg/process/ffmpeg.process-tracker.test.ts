@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+
 import { ffmpegProcessTracker, type TrackedProcess } from "./ffmpeg.process-tracker";
 
 interface FakeProcess extends TrackedProcess {

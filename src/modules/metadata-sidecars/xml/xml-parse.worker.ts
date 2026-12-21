@@ -1,5 +1,6 @@
 import { detach } from "@/utils/async/promise.utils";
 import { errorMessage } from "@/utils/errors/domain.errors";
+
 import { parseXmlDocumentInline, type XmlParseWorkerRequest, type XmlParseWorkerResponse } from "./xml-document.parser";
 
 /** `postMessage` with `Reflect.apply` keeps the one-argument worker signature. */

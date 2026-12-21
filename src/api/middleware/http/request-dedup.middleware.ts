@@ -1,5 +1,6 @@
 import { hash as bunHash } from "bun";
 import { Elysia, ElysiaCustomStatusResponse } from "elysia";
+
 import { serializedBodyCache } from "@/api/middleware/cache/serialized-body.cache";
 import { headersFromRecord } from "@/api/utils/http-response.utils";
 import { env } from "@/config/env.config";
@@ -8,6 +9,7 @@ import { normalizeAcceptEncoding } from "@/utils/http/compression.utils";
 import { isSecureRequest } from "@/utils/http/cookie-scheme.utils";
 import { requestIdentityKey } from "@/utils/http/http.utils";
 import { isRecord } from "@/utils/types/type.utils";
+
 import { responseStatus } from "./request-logger.middleware";
 
 // Benchmark honesty escape hatch: with dedup disabled every request does its

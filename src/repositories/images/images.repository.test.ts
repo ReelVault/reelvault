@@ -2,10 +2,12 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
+
 import { imageRepository, type PersistedImageInput } from "./images.repository";
 
 /** Same isolation as the shared helper, with per-statement counting enabled. */
@@ -103,8 +105,7 @@ async function insertLibrary(id: string): Promise<void> {
 
 function storedLibraryImageId(libraryId: string): string | null {
 	const row = db.sqlite().query("SELECT image_id AS imageId FROM libraries WHERE id = ?").get(libraryId) as
-		| { imageId: string | null }
-		| undefined;
+		{ imageId: string | null } | undefined;
 
 	return row?.imageId ?? null;
 }
@@ -135,8 +136,7 @@ function imageByPath(localPath: string): StoredImage | null {
 
 function storedHasPoster(metadataId: string): number | null {
 	const row = db.sqlite().query("SELECT has_poster AS value FROM metadata WHERE id = ?").get(metadataId) as
-		| { value: number | null }
-		| undefined;
+		{ value: number | null } | undefined;
 
 	return row?.value ?? null;
 }

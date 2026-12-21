@@ -6,6 +6,7 @@ import {
 	MetadataWithNewContentSchema,
 } from "@reelvault/sdk/common";
 import { t } from "elysia";
+
 import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { createCatalogResourceRoutes } from "@/api/routes/v1/shared/create-catalog-resource.routes";
 import { ClampedNumeric, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";

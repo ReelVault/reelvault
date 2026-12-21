@@ -1,7 +1,9 @@
 import { rename } from "node:fs/promises";
 import { join } from "node:path";
+
 import type { Logger } from "@reelvault/sdk";
 import type { Subprocess } from "bun";
+
 import { serverConfig } from "@/config/server/server.config";
 import type { DownloadQuality, DownloadStatus } from "@/integrations/drizzle-orm/constants/downloads.constants";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
@@ -22,6 +24,7 @@ import { DomainError, errorMessage } from "@/utils/errors/domain.errors";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
 import { getFileStats } from "@/utils/filesystem/file.utils";
 import { clamp } from "@/utils/math/math.utils";
+
 import {
 	deleteDownloadFile,
 	deleteDownloadOutput,

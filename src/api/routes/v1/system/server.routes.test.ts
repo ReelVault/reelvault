@@ -1,8 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
+
 import { Elysia } from "elysia";
+
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { healthService } from "@/services/server/health.service";
+
 import { stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { serverRoutes } from "./server.routes";
 

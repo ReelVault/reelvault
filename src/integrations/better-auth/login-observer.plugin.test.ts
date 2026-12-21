@@ -1,4 +1,5 @@
 import { beforeEach, expect, test } from "bun:test";
+
 import { type AuthSessionPort, wireAuthSession } from "./better-auth.ports";
 import { notifyCompletedLogin } from "./login-observer.plugin";
 

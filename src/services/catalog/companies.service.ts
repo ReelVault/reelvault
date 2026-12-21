@@ -7,12 +7,14 @@ import {
 	type Metadata,
 	type UpdateCompany,
 } from "@reelvault/sdk/common";
+
 import { companiesRepository } from "@/repositories/catalog/companies.repository";
 import type { WireEntityRow } from "@/repositories/catalog/named-entity-repository.factory";
 import type { MetadataNewContentFields } from "@/repositories/catalog/new-content.mapper";
 import { contentRatingPolicyForProfile } from "@/services/users/ratings/content-rating.service";
 import { clamp } from "@/utils/math/math.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+
 import { DictionaryCrudService } from "./dictionary-crud.service";
 
 class CompaniesService extends DictionaryCrudService<

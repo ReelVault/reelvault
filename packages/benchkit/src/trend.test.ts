@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { growthVerdict, levelsOff, linearSlope } from "./trend.utils";
 
 const MB = 1024 * 1024;

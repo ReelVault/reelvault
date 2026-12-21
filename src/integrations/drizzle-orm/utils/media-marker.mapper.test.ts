@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+
 import type { InferTable } from "@/integrations/drizzle-orm/database.types";
+
 import { toPublicMarker } from "./media-marker.mapper";
 
 type MediaMarkerRow = InferTable<"mediaMarkers">;

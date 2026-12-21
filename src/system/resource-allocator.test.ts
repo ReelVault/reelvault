@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+
 import { systemResourcesService } from "@/config/system-resources.service";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { resourceMetricsRepository } from "@/repositories/admin/resource-metrics.repository";
 import type { SystemPressure } from "@/system/server-rescue.service";
+
 import { stubMethod } from "../../tests/helpers/method-stub.helper";
 import { checkProperty, custom } from "../../tests/helpers/property.helper";
-import { calculatePressure } from "./resource-allocator/thresholds.utils";
 import { ResourceAllocator } from "./resource-allocator.service";
+import { calculatePressure } from "./resource-allocator/thresholds.utils";
 
 const SETTINGS_KEYS = [
 	"system.resources.enableDynamicThrottling",

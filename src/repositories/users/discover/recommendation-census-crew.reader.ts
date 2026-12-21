@@ -1,8 +1,10 @@
 import type { MetadataType } from "@reelvault/sdk/common";
 import { asc, gt, type SQL, sql } from "drizzle-orm";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { createLoopYielder } from "@/utils/async/event-loop.utils";
 import { crewRoleWeight, RECOMMENDATION_CREDIT_MIN_ROLE_WEIGHT } from "@/utils/recommendation/recommendation-feature.utils";
+
 import { CENSUS_SLICE_MS, iterateRows, type RecommendationClient } from "./recommendation-census-rows.reader";
 
 /** Rows per page in the chunked crew-weights pass; time-sliced yields inside a page bound the stall, not the page size. */

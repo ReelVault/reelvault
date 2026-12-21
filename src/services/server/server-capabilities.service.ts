@@ -1,4 +1,5 @@
 import type { ServerCapabilities } from "@reelvault/sdk/common";
+
 import { serverConfig } from "@/config/server/server.config";
 import { discoveryService } from "@/system/discovery.service";
 

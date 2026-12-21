@@ -18,12 +18,15 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+
 import { metric, printTable, suiteArgs, task } from "benchkit";
+
 import type { SidecarArtworkWriter } from "@/modules/metadata-sidecars/saver/sidecar-artwork.exporter";
 import type { SidecarMetadataWriter } from "@/modules/metadata-sidecars/sidecar.types";
 import type { SubtitlePreExtractionDependencies } from "@/modules/subtitles/extract/subtitle-preextraction.service";
 import type { MetadataProcessState } from "@/services/catalog/metadata/process/metadata-process.types";
 import type { CreatedProviderMetadata } from "@/services/catalog/metadata/providers/metadata-create.utils";
+
 import { seedCatalog } from "./lib/seed.utils";
 
 // Statement counting is enabled right after the factory import: late enabling
@@ -62,9 +65,8 @@ const { downloadsService } = await import("@/modules/downloads/downloads.service
 const { defaultListService } = await import("@/services/playlists/default-list.service");
 const { createRouteMediaAccessChecker } = await import("@/api/utils/access-context.utils");
 const { downloadsRepository } = await import("@/repositories/downloads/downloads.repository");
-const { computeDownloadPathKey, downloadDirectoryForPath, writeDownloadManifest } = await import(
-	"@/modules/downloads/download-storage.utils"
-);
+const { computeDownloadPathKey, downloadDirectoryForPath, writeDownloadManifest } =
+	await import("@/modules/downloads/download-storage.utils");
 const { findDownloadSource } = await import("@/modules/downloads/download.runner");
 const { assertMediaFileAllowedForProfile } = await import("@/services/users/ratings/content-rating.service");
 const { watchedHistoryService } = await import("@/services/users/history/watched-history.service");

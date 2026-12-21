@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+
 import { Elysia } from "elysia";
+
 import { robotsRoutes } from "./robots.routes";
 
 describe("robots.txt", () => {

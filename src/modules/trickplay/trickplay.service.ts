@@ -1,5 +1,7 @@
 import { join } from "node:path";
+
 import { type BunFile, file } from "bun";
+
 import type { TrickplayStorageMode } from "@/config/definitions/trickplay.definitions";
 import { serverConfig } from "@/config/server/server.config";
 import { MINUTE } from "@/config/server/server.constants";

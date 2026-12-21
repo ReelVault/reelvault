@@ -1,5 +1,6 @@
 import type { FieldsConfig, SelectFields } from "@reelvault/sdk/common";
 import { inArray } from "drizzle-orm";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -8,6 +9,7 @@ import { buildMediaFileProjection } from "@/integrations/drizzle-orm/utils/media
 import { toIsoTimestamp, toWireMediaFile } from "@/repositories/shared/wire-serialization.utils";
 import { groupBy } from "@/utils/array/array.utils";
 import type { LocalLibraryWithRelations } from "@/utils/media/library.types";
+
 import type {
 	EnrichedLibraryPath,
 	LibraryRelations,

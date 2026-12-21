@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+
 import { resolveToneMappingMethod } from "./tone-mapping.resolver";
 
 // The filter sets are literals, so the suite does not depend on which ffmpeg

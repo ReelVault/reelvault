@@ -1,7 +1,9 @@
 import { join, resolve } from "node:path";
+
 import { systemResourcesService } from "@/config/system-resources.service";
 import { mapConcurrent } from "@/utils/async/promise.utils";
 import { listDirectoryEntries } from "@/utils/filesystem/directory.utils";
+
 import { selectIgnoredAssets } from "./local-artwork.selector";
 import type { IgnoredLocalAsset } from "./local-media.utils";
 

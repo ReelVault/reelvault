@@ -1,5 +1,6 @@
 import { EpisodeNeighborsResponseSchema } from "@reelvault/sdk/common";
 import { Elysia } from "elysia";
+
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";

@@ -1,8 +1,11 @@
 // awaits: sequential-file — profiles and media rows are written before each check
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
+
 import { eq } from "drizzle-orm";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
+
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { checkPropertyAsync, custom } from "../../../../tests/helpers/property.helper";
 import { insertProfilePolicies, insertProfiles, insertUsers } from "../../../../tests/helpers/rows.fixture";

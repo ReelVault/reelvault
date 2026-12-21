@@ -23,6 +23,7 @@
 
 import { readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
+
 import { collectTypeScriptFiles } from "./source-files.script";
 
 const ROOT = join(import.meta.dir, "..", "..");

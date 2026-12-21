@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+
 import { type RecordedFetch, stubFetch } from "../../../tests/helpers/fetch-stub.helper";
 import { type ExpoPushMessage, sendExpoPushBatch } from "./expo-push.adapter";
 

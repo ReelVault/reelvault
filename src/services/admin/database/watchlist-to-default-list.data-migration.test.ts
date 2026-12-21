@@ -1,7 +1,10 @@
 import { beforeEach, expect, test } from "bun:test";
+
 import { and, asc, eq } from "drizzle-orm";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+
 import { insertMetadata, insertProfiles, insertUsers, insertWatchlist, type TestClient } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import type { DataMigration } from "./data-migration.types";

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { sep } from "node:path";
+
 import { filterUnblockedPaths, isBlockedPath } from "./scan-blocked-paths.repository";
 
 describe("blocked scan paths", () => {

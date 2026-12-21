@@ -10,11 +10,12 @@ import type {
 	WatchStateScope,
 	WatchStatus,
 } from "@reelvault/sdk/common";
+
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import type { SmartPlay, SmartPlaySuggestion } from "@/modules/streaming/streaming.types";
 import { computeProgressPercent } from "@/modules/streaming/utils/playback-position.utils";
-import { playbackRepository } from "@/repositories/playback/playback.repository";
 import { type PlaybackEventKind, playbackEventsRepository } from "@/repositories/playback/playback-events.repository";
+import { playbackRepository } from "@/repositories/playback/playback.repository";
 import { playlistItemsRepository } from "@/repositories/playlists/playlist-items.repository";
 import { type DatabaseTransaction, unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
@@ -36,6 +37,7 @@ import { trimAndFilter, unique } from "@/utils/array/array.utils";
 import { assertFound, assertProfileId, DomainError, errorMessage } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely, type SafeExecuteContext } from "@/utils/safe-execute/safe-execute.utils";
+
 import { setContinueWatchingPin, updateContinueWatchingState } from "./continue-watching-state.service";
 import { computeCoreProgress, computePlaybackOverview, computePlaybackProgress, computeSmartPlay } from "./playback-progress.aggregator";
 import { PlaybackProgressPublisher } from "./playback-progress.publisher";

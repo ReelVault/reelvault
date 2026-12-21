@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
+
 import {
 	isProfileLocked,
 	isProfileUnlocked,

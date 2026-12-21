@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { type Subprocess, spawn } from "bun";
+
+import { spawn, type Subprocess } from "bun";
+
 import { killFfmpegProcessGracefully, waitForExitWithTimeout, watchForUnreapedProcess } from "./ffmpeg.process";
 
 /**

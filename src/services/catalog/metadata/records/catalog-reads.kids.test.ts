@@ -1,8 +1,10 @@
 // awaits: sequential-file — the catalog rows and ratings are written before each read
 import { afterEach, beforeEach, expect, test } from "bun:test";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { clearCountCache } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
 import { resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
+
 import { clearPolicyState, insertPolicyProfiles, RESTRICTED_PROFILE_IDS } from "../../../../../tests/helpers/kids-policy.fixture";
 import { countStatements } from "../../../../../tests/helpers/statement-count.helper";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";

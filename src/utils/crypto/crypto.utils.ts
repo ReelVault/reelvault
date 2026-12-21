@@ -1,6 +1,8 @@
 import { timingSafeEqual } from "node:crypto";
+
 import type { ErrorCode } from "@reelvault/sdk/common";
 import { CryptoHasher, password } from "bun";
+
 import { DomainError } from "@/utils/errors/domain.errors";
 
 interface Hasher {

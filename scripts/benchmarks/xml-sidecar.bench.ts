@@ -15,6 +15,7 @@
  * parse would not show the stall accumulation.
  */
 import { fmtMs, metric, printTable, summarizeLatencies, task } from "benchkit";
+
 import { parseXmlDocumentInline } from "@/modules/metadata-sidecars/xml/xml-document.parser";
 import { MAX_XML_DOCUMENT_BYTES, readXmlDocument } from "@/modules/metadata-sidecars/xml/xml-document.reader";
 import { isRecord } from "@/utils/types/type.utils";

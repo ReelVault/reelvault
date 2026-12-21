@@ -2,12 +2,15 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
+
 import type { TranscodeConfig } from "@reelvault/sdk/common";
 import { spawn } from "bun";
+
 import { FFmpegBuilder } from "@/integrations/ffmpeg/args/ffmpeg.builder";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import type { ProbeBudget } from "@/integrations/ffprobe/ffprobe.types";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
+
 import { createMockPlaybackDecision } from "../../../../../tests/helpers/streaming.helper";
 import { DirectStreamStrategy } from "./direct-stream.strategy";
 

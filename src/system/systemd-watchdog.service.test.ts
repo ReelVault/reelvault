@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { runSystemdNotify, SystemdWatchdogService, watchdogBackoffMs, watchdogIntervalMs } from "./systemd-watchdog.service";
 
 describe("watchdogIntervalMs", () => {

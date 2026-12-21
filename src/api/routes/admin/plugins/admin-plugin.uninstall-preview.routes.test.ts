@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { join } from "node:path";
+
 import { Elysia } from "elysia";
+
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { serverConfig } from "@/config/server/server.config";
 import { auth } from "@/integrations/better-auth/better-auth.config";
@@ -9,6 +11,7 @@ import { pluginStorageService } from "@/plugins/capabilities/plugin.storage";
 import { pluginCatalogService } from "@/plugins/catalog/plugin-catalog.service";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
 import { pluginBlobData } from "@/services/plugins/plugin-data.service";
+
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { adminPluginRoutes } from "./admin-plugin.routes";

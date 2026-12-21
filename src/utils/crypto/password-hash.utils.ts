@@ -1,4 +1,5 @@
 import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
+
 import { withCryptoSlot } from "./crypto.utils";
 
 const HASH_ALGORITHM = "scrypt";

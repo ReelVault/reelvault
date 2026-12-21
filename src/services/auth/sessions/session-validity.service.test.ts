@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+
 import { insertSessions, insertUsers } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { findAuthSessionValidity } from "./session-validity.service";

@@ -39,6 +39,7 @@ import { serializeFullRowDates, serializeRowDates } from "@/repositories/shared/
 import { toMap } from "@/utils/array/array.utils";
 import type { LocalImage } from "@/utils/images/image-storage.utils";
 import { isNonEmptyString } from "@/utils/types/type.utils";
+
 import { findOrCreateByNameKey } from "./named-entity-repository.factory";
 
 /** Internal person row: the SDK relations shape with the avatar image carrying its administrator configuration flat. */

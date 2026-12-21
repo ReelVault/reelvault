@@ -1,5 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
+
 import type { PluginManifest } from "@reelvault/sdk/plugin";
+
 import { assertPluginHttpQuota } from "@/plugins/capabilities/plugin.http";
 import type { PluginScopeRuntimeContributions } from "@/plugins/lifecycle/host/plugin.scope";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
@@ -8,6 +10,7 @@ import { pluginAccessBus } from "@/system/extensions/plugin.access";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { pluginHookBus } from "@/system/extensions/plugin.hooks";
 import { pluginServicesBus } from "@/system/extensions/plugin.services";
+
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { getPluginContributions } from "./plugin-contributions.service";

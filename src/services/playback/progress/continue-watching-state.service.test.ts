@@ -1,9 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
+
 import { eq } from "drizzle-orm";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
+
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { insertMetadata, insertProfilePolicies, insertProfiles, insertUsers } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";

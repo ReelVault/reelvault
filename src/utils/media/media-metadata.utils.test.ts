@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { isValidRating } from "./media-metadata.utils";
 
 describe("isValidRating", () => {

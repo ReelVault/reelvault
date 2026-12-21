@@ -1,7 +1,9 @@
 import { rmSync } from "node:fs";
 import { mkdir, readdir, rm } from "node:fs/promises";
 import { join, sep } from "node:path";
+
 import { Glob } from "bun";
+
 import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
 import { mapConcurrent, PromiseTimeoutError } from "@/utils/async/promise.utils";
 import { MIB } from "@/utils/bytes/bytes.utils";
@@ -9,6 +11,7 @@ import { createInFlightCache, MemoryCache } from "@/utils/cache/memory.cache";
 import { isMissingFile } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { withStorageHealth } from "@/utils/storage/storage-health.ports";
+
 import { statWithTimeout } from "./file.utils";
 import {
 	type ConfinedRealPath,
@@ -521,9 +524,9 @@ export function globRelativeScan(file: string): { depth: number; normalized: boo
 /** True when the segment `file[start .. start+length)` is empty or a `.`/`..` segment. */
 function isUnnormalizedSegment(file: string, start: number, length: number): boolean {
 	if (length === 0) return true;
-	if (length === 1) return file.charCodeAt(start) === 46 /* . */;
+	if (length === 1) return file.charCodeAt(start) === 46; /* . */
 
-	return length === 2 && file.charCodeAt(start) === 46 /* . */ && file.charCodeAt(start + 1) === 46 /* . */;
+	return length === 2 && file.charCodeAt(start) === 46 /* . */ && file.charCodeAt(start + 1) === 46; /* . */
 }
 
 /** Joins one globbed relative path under the scan root (see {@link globJoinedPrefix}). */

@@ -1,6 +1,7 @@
 import { providerEntityTypes } from "@reelvault/sdk/common";
 import { sql } from "drizzle-orm";
 import { check, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+
 import { idColumn, timestampColumns } from "@/integrations/drizzle-orm/query/database-helper.utils";
 
 export const providers = sqliteTable(

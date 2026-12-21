@@ -1,12 +1,14 @@
 import { join } from "node:path";
+
 import type { ImageQuality } from "@reelvault/sdk/common";
+
 import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
 import type { PosterAndBackdropPaths } from "@/integrations/drizzle-orm/utils/poster-backdrop-paths.reader";
 import { reencodeImage } from "@/integrations/sharp/sharp.actions";
 import {
+	episodeThumbFileName,
 	EXPORTED_TITLE_BACKDROP_NAME,
 	EXPORTED_TITLE_POSTER_NAME,
-	episodeThumbFileName,
 	SEASON_POSTER_SUFFIX,
 } from "@/modules/metadata-sidecars/files/artwork.constants";
 import { writeSidecarFileIfChanged } from "@/modules/metadata-sidecars/sidecar-storage.utils";
@@ -15,6 +17,7 @@ import { MemoryCache } from "@/utils/cache/memory.cache";
 import { errorMessage } from "@/utils/errors/domain.errors";
 import { fileStatSignature, fileVersionSignature, getFileStats } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
+
 import { assertEpisodeBaseName, seasonFileName } from "./sidecar-path.policy";
 
 const JPEG_QUALITY: ImageQuality = 85;

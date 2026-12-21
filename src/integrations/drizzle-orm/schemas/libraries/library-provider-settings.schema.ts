@@ -1,5 +1,7 @@
 import { integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
+
 import { tableRef } from "@/integrations/drizzle-orm/query/database-helper.utils";
+
 import { libraries } from "./libraries.schema";
 
 /** Per-library metadata provider overrides — omitted providers keep the global order. */

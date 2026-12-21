@@ -1,9 +1,11 @@
 import type { GenreFilters, GenreSorting } from "@reelvault/sdk/common";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { filterLike } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import type { QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
+
 import { defineNamedEntityRepository } from "./named-entity-repository.factory";
 
 const genres = defineTableAccess("genres", { primaryKeyColumn: "id" });

@@ -1,5 +1,6 @@
 import type { MediaIdentity } from "@reelvault/sdk/common";
 import type { ProviderMetadataResult } from "@reelvault/sdk/plugin";
+
 import type { AggregatedMetadata, AggregatedProviderLink } from "@/plugins/capabilities/metadata-aggregator.service";
 import {
 	type CreatedProviderMetadata,
@@ -8,6 +9,7 @@ import {
 } from "@/services/catalog/metadata/providers/metadata-create.utils";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import type { ImageProcessingData } from "@/workers/definitions/images/image-processing.worker";
+
 import { processMovieMetadata, processTVShowMetadata } from "./entries.service";
 import type { MetadataProcessResult, MetadataProcessState, TvProcessOptions } from "./metadata-process.types";
 

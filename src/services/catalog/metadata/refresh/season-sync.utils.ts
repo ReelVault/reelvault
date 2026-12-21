@@ -1,4 +1,5 @@
 import type { ProviderEpisodeResult, ProviderSeasonResult } from "@reelvault/sdk/plugin";
+
 import { episodesRepository } from "@/repositories/catalog/episodes.repository";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { seasonsRepository } from "@/repositories/catalog/seasons.repository";

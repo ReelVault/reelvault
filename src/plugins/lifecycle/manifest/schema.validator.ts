@@ -5,9 +5,11 @@ import {
 	type PLUGIN_SCHEMA_NODE_TYPES,
 	type PluginUiSchemaSurface,
 } from "@reelvault/sdk/plugin";
+
 import { KIB } from "@/utils/bytes/bytes.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isRecord } from "@/utils/types/type.utils";
+
 import {
 	assertKnownDialog,
 	assertLocalizedText,

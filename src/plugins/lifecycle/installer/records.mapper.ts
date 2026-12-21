@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+
 import type { InstalledPluginRecord, PluginPreviousInstall } from "./lockfile.store";
 
 /** The admin's own choices on a plugin. They survive an upgrade's rollback point and its restore. */

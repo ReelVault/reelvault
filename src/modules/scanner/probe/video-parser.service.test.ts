@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { videoParser } from "./video-parser.service";
 
 describe("videoParser", () => {

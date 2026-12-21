@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+
 import type { SidecarFormatAdapter } from "./sidecar-format.adapter";
 import { InMemorySidecarFormatRegistry } from "./sidecar-format.registry";
 

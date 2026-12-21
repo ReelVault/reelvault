@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { providerService } from "@/plugins/capabilities/provider.service";
@@ -8,6 +9,7 @@ import { clearDefaultFacetCache, defaultFacetCache } from "@/services/catalog/me
 import { libraryWatcherService } from "@/services/libraries/watching/library-watcher.service";
 import { getCachedResponseBody, responseCacheKey, setCachedResponseBody } from "@/utils/cache/response-body.cache";
 import { currentLogLevel, setLogLevel } from "@/utils/logging/logger.utils";
+
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { insertSessions, insertUsers, selectAdminAuditLogs, selectSessions } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";

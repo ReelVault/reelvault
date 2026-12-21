@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+
 import { serverConstants } from "@/config/server/server.constants";
+
 import { SYSTEM_SETTINGS } from "./system-settings.definitions";
 
 describe("SYSTEM_SETTINGS", () => {

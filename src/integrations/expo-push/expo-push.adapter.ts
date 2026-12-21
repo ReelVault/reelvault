@@ -1,5 +1,6 @@
 import { Type } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
+
 import { DomainError } from "@/utils/errors/domain.errors";
 
 /** Expo's send endpoint. The push tokens of this server's phones are sent only here. */

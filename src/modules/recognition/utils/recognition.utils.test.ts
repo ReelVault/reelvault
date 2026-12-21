@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
+
 import type { MediaIdentity } from "@reelvault/sdk/common";
+
 import { SystemResourcesService } from "@/config/system-resources.service";
+
 import { budgetsFromMemory } from "../../../../tests/helpers/budgets.helper";
 import { checkProperty, custom } from "../../../../tests/helpers/property.helper";
 import { seededRandom } from "../../../../tests/helpers/random.helper";

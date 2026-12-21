@@ -1,4 +1,5 @@
 import { defineRelations, type ExtractTablesFromSchema, type RelationsBuilder } from "drizzle-orm";
+
 import { schema } from "./database.schema";
 
 type RelationsHelpers = RelationsBuilder<ExtractTablesFromSchema<typeof schema>>;

@@ -1,4 +1,4 @@
-import { removeTree } from "@/utils/filesystem/directory.utils";
+import { copyFile, mkdtemp } from "node:fs/promises";
 /**
  * Ingest pipeline benchmark.
  *
@@ -11,16 +11,17 @@ import { removeTree } from "@/utils/filesystem/directory.utils";
  *
  * Usage: bun run scripts/benchmark.script.ts ingest [--rows 50000] [--iterations 20]
  */
-
-import { copyFile, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { bench, benchmarkAsync, group, printMicroResults, suiteArgs, task } from "benchkit";
 import { $ } from "bun";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { ScannerService } from "@/modules/scanner/scanner.service";
 import type { MediaFileAuditRow } from "@/repositories/media/media-files/media-files.repository";
 import { auditMediaFileRow } from "@/services/media/media-files/media-file-audit.utils";
+import { removeTree } from "@/utils/filesystem/directory.utils";
 
 export const meta = { description: "Ingest pipeline (scanner diff/guard over N files, per-row audit recognition+fuzzy rank)" };
 

@@ -1,4 +1,5 @@
 import Elysia from "elysia";
+
 import { authRoutes } from "@/api/routes/v1/auth/auth.routes";
 import { setupRoutes } from "@/api/routes/v1/auth/setup.routes";
 import { twoFactorRoutes } from "@/api/routes/v1/auth/two-factor.routes";
@@ -26,13 +27,12 @@ import { castStreamRoutes } from "@/api/routes/v1/playback/cast-stream.routes";
 import { eventsRoutes } from "@/api/routes/v1/playback/events.routes";
 import { mePlaybackSessionsRoutes, playbackSessionsRoutes } from "@/api/routes/v1/playback/playback-sessions.routes";
 import { playlistsRoutes } from "@/api/routes/v1/playlists/playlists.routes";
-import { extRoutes, pluginsRoutes } from "@/api/routes/v1/plugins/plugins.routes";
 import { pluginsUiRoutes } from "@/api/routes/v1/plugins/plugins-ui.routes";
+import { extRoutes, pluginsRoutes } from "@/api/routes/v1/plugins/plugins.routes";
 import { announcementRoutes } from "@/api/routes/v1/system/announcement.routes";
 import { healthRoutes } from "@/api/routes/v1/system/health.routes";
 import { serverRoutes } from "@/api/routes/v1/system/server.routes";
 import { calendarRoutes, discoverRoutes } from "@/api/routes/v1/users/discover.routes";
-import { meRoutes } from "@/api/routes/v1/users/me.routes";
 import { meAccountRoutes } from "@/api/routes/v1/users/me-account.routes";
 import { mePreferenceResourceRoutes } from "@/api/routes/v1/users/me-preferences.resources.routes";
 import { nextUpRoutes } from "@/api/routes/v1/users/me-preferences.routes";
@@ -40,6 +40,7 @@ import { meRatingsRoutes } from "@/api/routes/v1/users/me-ratings.routes";
 import { meSeriesRoutes } from "@/api/routes/v1/users/me-series.routes";
 import { meTitleHistoryRoutes } from "@/api/routes/v1/users/me-title-history.routes";
 import { meWatchStateRoutes } from "@/api/routes/v1/users/me-watch-state.routes";
+import { meRoutes } from "@/api/routes/v1/users/me.routes";
 import { profilePoliciesRoutes } from "@/api/routes/v1/users/profile-policies.routes";
 import { meSessionRoutes, profileReferenceRoutes, profilesRoutes } from "@/api/routes/v1/users/profiles.routes";
 

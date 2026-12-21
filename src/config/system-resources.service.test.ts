@@ -1,7 +1,9 @@
 import { describe, expect, spyOn, test } from "bun:test";
+
 import type { SystemSettingKey } from "@/config/system-settings.definitions";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { SystemResourcesService, scaleTimeoutMsForFactor } from "./system-resources.service";
+
+import { scaleTimeoutMsForFactor, SystemResourcesService } from "./system-resources.service";
 
 /** Installs runtime overrides, runs the body, always restores the store. */
 function withSettings(values: Partial<Record<SystemSettingKey, unknown>>, run: () => void): void {

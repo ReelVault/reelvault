@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+
 import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
@@ -8,6 +9,7 @@ import { deleteOrphans } from "@/services/catalog/metadata/records/remove.servic
 import { CancellationError } from "@/utils/async/cancellation.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { workerService } from "@/workers/worker.service";
+
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { insertMetadata, selectMetadata } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { PluginHandlerTable } from "./plugin-handler.registry";
 
 describe("plugin handler table", () => {

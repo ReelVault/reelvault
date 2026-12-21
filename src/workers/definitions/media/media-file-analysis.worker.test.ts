@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
+
 import type { PluginMediaFile } from "@reelvault/sdk/common";
 import type { MediaAnalyzer, PluginManifest, PluginRuntime } from "@reelvault/sdk/plugin";
 import { eq } from "drizzle-orm";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { pluginMediaService } from "@/plugins/capabilities/plugin.media";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
+
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";

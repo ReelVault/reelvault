@@ -1,5 +1,6 @@
 import type { ProviderEpisodeResult, ProviderMetadataResult, ProviderSeasonResult } from "@reelvault/sdk/plugin";
 import { and, eq, inArray, ne, or } from "drizzle-orm";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -18,12 +19,13 @@ import { seasonsRepository } from "@/repositories/catalog/seasons.repository";
 import { unique } from "@/utils/array/array.utils";
 import { clamp } from "@/utils/math/math.utils";
 import { isValidRating } from "@/utils/media/media-metadata.utils";
+
 import { refreshCastOrder } from "./cast-order.writer";
-import { metadataRepository } from "./metadata.repository";
 import { metadataExternalIdsRepository } from "./metadata-external-ids.repository";
 import { metadataMergeRepository } from "./metadata-merge.repository";
 import { applyMetadataStatsChange, readMetadataStatsRow } from "./metadata-stats.repository";
 import { logger } from "./metadata-tables.utils";
+import { metadataRepository } from "./metadata.repository";
 import { refreshRatingValue } from "./rating-value.writer";
 import { findUnchangedRelations, isRelationLocked, type LockedRelation } from "./unchanged-relations.reader";
 

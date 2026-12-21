@@ -1,4 +1,5 @@
 import type { MetadataPlaybackProgress, UpdatePlaybackProgress, WatchStatus } from "@reelvault/sdk/common";
+
 import { isCompleted, normalizePlaybackPosition } from "@/modules/streaming/utils/playback-position.utils";
 
 /**

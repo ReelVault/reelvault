@@ -2,8 +2,11 @@ import { expect, test } from "bun:test";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { write } from "bun";
+
 import { removeTree } from "@/utils/filesystem/directory.utils";
+
 import { JellyfinFormatAdapter } from "./jellyfin-format.adapter";
 
 test("Jellyfin movie adapter recognizes and reads a movie document", async () => {

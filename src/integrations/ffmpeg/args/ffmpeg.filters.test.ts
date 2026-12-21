@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
+
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import { ffProbeService } from "@/integrations/ffprobe/ffprobe.service";
+
 import { useTempDir } from "../../../../tests/helpers/temp-dir.helper";
 import { buildFitPadFilter, buildNoUpscaleFitPadFilter } from "./ffmpeg.filters";
 

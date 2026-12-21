@@ -6,6 +6,7 @@ import { getFileLinkStats, getFileStats } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { clamp } from "@/utils/math/math.utils";
 import { isRecord } from "@/utils/types/type.utils";
+
 import { hasForbiddenXmlDeclaration, parseXmlDocumentInline, workerReplyDocument, type XmlDocument } from "./xml-document.parser";
 import { parseXmlInPool, XML_PARSE_WORKER_TIMEOUT_MS } from "./xml-parse.pool";
 

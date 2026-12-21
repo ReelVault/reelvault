@@ -1,5 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
+
 import { Elysia } from "elysia";
+
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
 import { auth } from "@/integrations/better-auth/better-auth.config";
@@ -7,6 +9,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { FFProbeResult } from "@/integrations/ffprobe/ffprobe.types";
 import { videoParser } from "@/modules/scanner/probe/video-parser.service";
 import { defaultDependencies } from "@/workers/definitions/media/media-file-ingest/dependencies.utils";
+
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../../tests/helpers/module-mock.helper";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";

@@ -4,6 +4,7 @@ import type {
 	ContinueWatchingSorting,
 	ContinueWatchingSortOrder,
 } from "@reelvault/sdk/common";
+
 import type { EpisodeOrdering, SpecialsPolicy } from "@/config/playback-rules.config";
 import type { ContinueWatchingData } from "@/modules/streaming/streaming.types";
 import { computeProgressPercent } from "@/modules/streaming/utils/playback-position.utils";

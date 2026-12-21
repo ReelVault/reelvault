@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { insertProfileSessionLocks, insertProfiles, insertSessions, insertUsers } from "../../../../tests/helpers/rows.fixture";
+
+import { insertProfiles, insertProfileSessionLocks, insertSessions, insertUsers } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { profileSessionLocksRepository } from "./profile-session-locks.repository";
 

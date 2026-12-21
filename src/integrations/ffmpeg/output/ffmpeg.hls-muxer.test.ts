@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { sep } from "node:path";
+
 import type { PlaybackDecision } from "@reelvault/sdk/common";
+
 import { buildDecisionStreamMapArgs, buildHlsOutputPath, buildStreamMapArgs } from "./ffmpeg.hls-muxer";
 
 function decision(audioStreamIndex?: number): PlaybackDecision {

@@ -1,4 +1,5 @@
 import type { ApiKeyScope, Session, User } from "@reelvault/sdk/common";
+
 import { env } from "@/config/env.config";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { getOrSetSession, touchCachedSession } from "@/integrations/better-auth/better-auth.session-cache";
@@ -13,6 +14,7 @@ import { getNormalizedPathname } from "@/utils/http/http.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { isProfileLocked } from "@/utils/profiles/profile-unlock.utils";
 import { isNonEmptyString } from "@/utils/types/type.utils";
+
 import { isSessionWithinPolicy, resolveSessionLimits } from "./session-policy.service";
 import { auditSessionRevocation } from "./session-revocation.service";
 

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import {
 	PLUGIN_FFMPEG_MAX_FRAME_DIMENSION,
 	PLUGIN_FFMPEG_MAX_SPRITE_FRAMES,
@@ -8,7 +9,9 @@ import {
 	PLUGIN_FFMPEG_MIN_FRAME_DIMENSION,
 } from "@reelvault/sdk/common/plugin-runtime-limits";
 import type { FrameExtractionRequest, SpriteExtractionRequest } from "@reelvault/sdk/plugin";
+
 import { serverConfig } from "@/config/server/server.config";
+
 import { assertFrameExtractionRequest, assertSpriteExtractionRequest, contentTypeFor } from "./request-validation.guard";
 
 const limits = serverConfig.plugins.ffmpeg;

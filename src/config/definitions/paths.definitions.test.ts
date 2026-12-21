@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { join, resolve } from "node:path";
+
 import { env } from "@/config/env.config";
+
 import { isSafeDataDirectoryPath } from "./paths.definitions";
 
 describe("isSafeDataDirectoryPath", () => {

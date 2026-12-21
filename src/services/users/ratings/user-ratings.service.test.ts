@@ -1,6 +1,8 @@
 // awaits: sequential-file — catalog rows are written before each rating read
 import { expect, test } from "bun:test";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+
 import {
 	insertCollections,
 	insertCompanies,

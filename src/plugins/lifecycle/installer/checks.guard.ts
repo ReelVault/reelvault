@@ -1,5 +1,7 @@
 import { resolve } from "node:path";
+
 import type { PluginManifest } from "@reelvault/sdk/plugin";
+
 import { systemResourcesService } from "@/config/system-resources.service";
 import { loadPluginManifest, resolvePluginEntry } from "@/plugins/lifecycle/plugin.manifest";
 import { DomainError } from "@/utils/errors/domain.errors";
@@ -8,6 +10,7 @@ import { getFileStats, isRegularFile } from "@/utils/filesystem/file.utils";
 import { isSubpath } from "@/utils/filesystem/path.utils";
 import { clamp } from "@/utils/math/math.utils";
 import { minServerVersionError } from "@/utils/release/semver.utils";
+
 import { calculateDirectoryIntegrityWithSymlinkCheck } from "./directory-hash.utils";
 import { LOCKFILE_NAME, type PluginLockfileStore } from "./lockfile.store";
 import { assertNoSymbolicLinks } from "./symlink.guard";

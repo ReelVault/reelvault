@@ -1,5 +1,7 @@
 import { join } from "node:path";
+
 import type { ProfilePreferenceDefaults } from "@reelvault/sdk/common";
+
 import { LOGIN_ACCOUNT_MAX_ATTEMPTS_RANGE } from "@/config/definitions/system.definitions";
 import { env } from "@/config/env.config";
 import { profileDefaultPreferences } from "@/config/profile-default-preferences.config";

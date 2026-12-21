@@ -1,11 +1,14 @@
 // awaits: sequential-file — the users, profile, device and preferences are written before each notification
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
+
 import { sleep } from "bun";
+
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { type ExpoPushMessage, type ExpoPushTicket, expoPushTransport } from "@/integrations/expo-push/expo-push.adapter";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { notificationCoalescer } from "@/services/notifications/coalescer/notification-coalescer.service";
+
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { pushDeviceSeed } from "../../../../tests/helpers/push-devices.fixture";
 import { insertProfiles, insertPushDevices, insertUsers, selectNotifications } from "../../../../tests/helpers/rows.fixture";

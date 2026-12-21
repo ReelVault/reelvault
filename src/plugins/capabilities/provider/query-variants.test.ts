@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
+
 import { pickBestMatch } from "@/utils/media/media-match/ranking.utils";
 import { scoreCandidate } from "@/utils/media/media-match/score.matcher";
+
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { type SearchCandidate, searchWithVariants } from "./query-variants.service";
 

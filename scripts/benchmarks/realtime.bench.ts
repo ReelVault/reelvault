@@ -4,16 +4,17 @@ import {
 	fmtMs,
 	group,
 	metric,
-	type ProcessSample,
 	printTable,
+	type ProcessSample,
 	readProcessRssBytes,
 	startProcessSampler,
 	suiteArgs,
 	summarizeLatencies,
-	type TaskMetrics,
 	task,
+	type TaskMetrics,
 } from "benchkit";
 import { sleep } from "bun";
+
 import {
 	MAX_REALTIME_CONNECTIONS_PER_USER,
 	STALE_SWEEP_INTERVAL_MS,
@@ -22,6 +23,7 @@ import {
 import { RealtimeService } from "@/modules/realtime/realtime.service";
 import type { RealtimeSocket } from "@/modules/realtime/realtime.types";
 import { isRecord } from "@/utils/types/type.utils";
+
 import { createPlaybackSession, deletePlaybackSession } from "./lib/playback.utils";
 import { suiteServerFixture } from "./lib/server.fixture";
 import type { ManagedServer } from "./lib/server.launcher";

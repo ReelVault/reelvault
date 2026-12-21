@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
+
 import {
 	currentPluginRequestContext,
 	type PluginRequestContext,
 	runWithPluginRequestContext,
 } from "@/plugins/lifecycle/host/plugin-request-context.store";
+
 import { pluginPlaybackBus } from "./plugin.playback";
 
 const context = { sessionId: "session-1", mediaFileId: "file-1", profileId: "profile-1", userId: "user-1" };

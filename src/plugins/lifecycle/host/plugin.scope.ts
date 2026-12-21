@@ -21,6 +21,7 @@ import {
 	type PluginUiManifest,
 	type SubtitleProvider,
 } from "@reelvault/sdk/plugin";
+
 import { serverConfig } from "@/config/server/server.config";
 import { fetchForPlugin } from "@/plugins/capabilities/plugin.http";
 import { pluginJobsService, type RegisteredPluginJobIdentity, resolveJobTriggers } from "@/plugins/capabilities/plugin.jobs";
@@ -31,8 +32,8 @@ import { closePluginRooms } from "@/plugins/runtime/plugin.rooms";
 import { pluginRoutesRegistry } from "@/plugins/runtime/plugin.routes";
 import { pluginAccessBus } from "@/system/extensions/plugin.access";
 import { type ErasedPluginHandler, pluginEventBus } from "@/system/extensions/plugin.events";
-import { type PluginCandidateHook, type PluginHookName, pluginHookBus } from "@/system/extensions/plugin.hooks";
-import { type PluginOperationRegistration, pluginOperationBus } from "@/system/extensions/plugin.operations";
+import { type PluginCandidateHook, pluginHookBus, type PluginHookName } from "@/system/extensions/plugin.hooks";
+import { pluginOperationBus, type PluginOperationRegistration } from "@/system/extensions/plugin.operations";
 import { type ErasedPluginPlaybackAuthorization, pluginPlaybackBus } from "@/system/extensions/plugin.playback";
 import { pluginServicesBus } from "@/system/extensions/plugin.services";
 import { pluginWriteBus } from "@/system/extensions/plugin.write";

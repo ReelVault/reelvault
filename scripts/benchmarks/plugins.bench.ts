@@ -2,6 +2,7 @@ import { readdirSync } from "node:fs";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import {
 	bench,
 	benchmarkAsync,
@@ -17,17 +18,19 @@ import {
 	toScenarioEntries,
 } from "benchkit";
 import { sleep } from "bun";
+
 import { serverConfig } from "@/config/server/server.config";
 import { pluginCatalogService } from "@/plugins/catalog/plugin-catalog.service";
-import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
 import { materializePluginRuntime, pluginRuntimeRoot } from "@/plugins/lifecycle/plugin-runtime.service";
 import { ensurePluginSdkShim } from "@/plugins/lifecycle/plugin-sdk-alias.utils";
+import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
 import { pluginRepositoriesRepository } from "@/repositories/plugins/plugin-repositories.repository";
 import { PluginEventBus } from "@/system/extensions/plugin.events";
 import { mapConcurrent } from "@/utils/async/promise.utils";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { getFileStats, writeFile } from "@/utils/filesystem/file.utils";
 import { isRecord } from "@/utils/types/type.utils";
+
 import { contextHeaders, rotatingIdentity, workerCookie } from "./lib/identity.utils";
 import { suiteServerFixture } from "./lib/server.fixture";
 import type { ManagedServer } from "./lib/server.launcher";

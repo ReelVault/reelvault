@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { probeBudgetForFormat } from "./ffprobe.probe-budgets";
 
 describe("probe budgets", () => {

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { maxInputPixelsForRam } from "./image-pixel-limit.utils";
 
 const GIB_KIB = 1024 * 1024;

@@ -4,7 +4,6 @@ import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.ty
 import { sidecarSyncService } from "@/modules/metadata-sidecars/sidecar-sync.service";
 import { refreshCastOrder } from "@/repositories/catalog/metadata/cast-order.writer";
 import { refreshMediaSummaries } from "@/repositories/catalog/metadata/media-summaries.writer";
-import { copyStreamPrefsToTarget, movePlaylistItems } from "@/repositories/catalog/metadata/metadata-merge.repository";
 import {
 	deleteEpisodeRows,
 	deleteMetadataRows,
@@ -20,6 +19,7 @@ import {
 	updateMediaFilesByEpisodeIds,
 	updateSeasonMetadataIds,
 } from "@/repositories/catalog/metadata/metadata-merge-split.repository";
+import { copyStreamPrefsToTarget, movePlaylistItems } from "@/repositories/catalog/metadata/metadata-merge.repository";
 import { refreshRatingValue } from "@/repositories/catalog/metadata/rating-value.writer";
 import { moviesRepository } from "@/repositories/catalog/movies.repository";
 import { transferContinueWatchingPins } from "@/repositories/users/profiles/continue-watching-pins.writer";
@@ -30,6 +30,7 @@ import type { AdminAuditContext } from "@/services/admin/audit/audit-context.typ
 import { invalidateReadCaches } from "@/services/catalog/metadata/records/read-caches.utils";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+
 import { buildMergePlan, mergeSummary } from "./metadata-merge.builder";
 import type { MergePlan, MetadataMergeInput, MetadataMergePreview, MetadataMergeResult, SourcePlan } from "./metadata-merge.types";
 

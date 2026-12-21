@@ -1,4 +1,5 @@
 import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+
 import { idColumn, nullableTableRef } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { users } from "@/integrations/drizzle-orm/schemas/auth/auth.schema";
 

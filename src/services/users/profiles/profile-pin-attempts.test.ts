@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { clearWrongPins, PIN_ATTEMPT_LIMIT, pinAttemptStatus, recordWrongPin } from "./profile-pin-attempts.limiter";
 
 describe("profile PIN attempts", () => {

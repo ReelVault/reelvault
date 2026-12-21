@@ -1,5 +1,6 @@
 import type { RealtimeEventName, SessionLifecycleState, StreamHeartbeatResponse } from "@reelvault/sdk/common";
 import type { PluginEventInput } from "@reelvault/sdk/plugin";
+
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { defaultRequireSession } from "@/modules/streaming/contracts.utils";
@@ -11,6 +12,7 @@ import { detach } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { isFiniteNumber, isNullish } from "@/utils/types/type.utils";
+
 import { type PlaybackCompletionContext, playbackProgressService } from "./playback-progress.service";
 
 /**

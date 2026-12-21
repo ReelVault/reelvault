@@ -2,11 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, readFile, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+
 import sharp from "sharp";
+
 import { SystemResourcesService } from "@/config/system-resources.service";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { MIB } from "@/utils/bytes/bytes.utils";
 import { removeTree } from "@/utils/filesystem/directory.utils";
+
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { createSidecarExportStampCache, SidecarArtworkExporter, sidecarExportStampCacheMaxSize } from "./sidecar-artwork.exporter";
 

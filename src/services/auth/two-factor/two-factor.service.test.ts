@@ -1,11 +1,14 @@
 import { afterEach, expect, test } from "bun:test";
+
 import { symmetricEncrypt } from "better-auth/crypto";
 import { sleep } from "bun";
+
 import { env } from "@/config/env.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { isRecord } from "@/utils/types/type.utils";
+
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { checkPropertyAsync, custom } from "../../../../tests/helpers/property.helper";
 import { insertTwoFactors, insertUsers, selectAdminAuditLogs } from "../../../../tests/helpers/rows.fixture";

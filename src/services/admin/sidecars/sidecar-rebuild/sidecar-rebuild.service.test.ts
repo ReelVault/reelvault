@@ -2,9 +2,11 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { fileExists } from "@/utils/filesystem/file.utils";
+
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { waitFor } from "../../../../../tests/helpers/wait.helper";
 import { sidecarRebuildService } from "./sidecar-rebuild.service";

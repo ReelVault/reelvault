@@ -2,8 +2,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import type { PluginLockfile } from "@/plugins/lifecycle/installer/lockfile.store";
 import { removeTree } from "@/utils/filesystem/directory.utils";
+
 import { resolvePluginDirectoryName } from "./plugin-directory.resolver";
 
 const temporaryDirectories: string[] = [];

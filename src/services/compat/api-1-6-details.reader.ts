@@ -1,10 +1,11 @@
 import type { ApiKeyScope, MetadataPlaybackProgress, PlaybackItemStatus, SmartPlaySuggestion } from "@reelvault/sdk/common";
+
 import { DEFAULT_NEXT_UP_RULES, type EpisodeOrdering, type NextUpRules, type SpecialsPolicy } from "@/config/playback-rules.config";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import type { SmartPlay } from "@/modules/streaming/streaming.types";
 import { collectionRepository } from "@/repositories/catalog/collections/collections.repository";
-import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import type { LocalMetadataCard } from "@/repositories/catalog/metadata.types";
+import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { playbackRepository } from "@/repositories/playback/playback.repository";
 import { playlistItemsRepository } from "@/repositories/playlists/playlist-items.repository";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
@@ -28,6 +29,7 @@ import { groupBy } from "@/utils/array/array.utils";
 import { assertFound } from "@/utils/errors/domain.errors";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { isRecord } from "@/utils/types/type.utils";
+
 import type {
 	Api16ActionDecision,
 	Api16CollectionWithRelations,

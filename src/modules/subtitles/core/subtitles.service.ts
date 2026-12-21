@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
+
 import type {
 	BulkItemResult,
 	BulkResult,
@@ -14,6 +15,7 @@ import type {
 	SubtitleSorting,
 	UpdateSubtitleRequest,
 } from "@reelvault/sdk/common";
+
 import type { DefinedPage } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { subtitleContentCache } from "@/modules/subtitles/content/subtitle-content.cache";
 import { type SubtitleContent, subtitleContentResolver } from "@/modules/subtitles/content/subtitle-content.resolver";
@@ -41,6 +43,7 @@ import { deleteFile, writeFileAtomic } from "@/utils/filesystem/file.utils";
 import { normalizePath } from "@/utils/filesystem/path.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+
 import { resolveSubtitleType, toPublicSubtitle } from "./subtitle.mapper";
 
 export class SubtitlesService {

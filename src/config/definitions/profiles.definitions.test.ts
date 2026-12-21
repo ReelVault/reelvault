@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+
 import { PROFILES_SETTINGS_DEFINITIONS } from "@/config/definitions/profiles.definitions";
 import { isProfilePreferenceKey, PROFILE_PREFERENCE_DEFINITIONS } from "@/config/profile-preferences.definitions";
 

@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
+
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { runSafely, type SafeExecuteContext } from "./safe-execute.utils";
 

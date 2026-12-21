@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+
 import { Elysia } from "elysia";
+
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { clearRateLimitBuckets, rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
@@ -8,13 +10,14 @@ import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.s
 import { sessionResolver } from "@/services/auth/sessions/session-resolver.service";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import { metadataRefreshQueueService } from "@/services/catalog/metadata/refresh/metadata-refresh-queue.service";
+
 import { stubNoProfileSessionLocks, stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
+import { ACCOUNT_REWRITES } from "./api-1-6-account.definitions";
+import { ME_REWRITES } from "./api-1-6-me.definitions";
 import { OuterBodyRequiredError } from "./api-1-6.errors";
 import { createLegacyApiRoutes } from "./api-1-6.routes";
 import { lazyRequestParts, verifyTotpTarget } from "./api-1-6.utils";
-import { ACCOUNT_REWRITES } from "./api-1-6-account.definitions";
-import { ME_REWRITES } from "./api-1-6-me.definitions";
 
 interface InnerRequest {
 	method: string;

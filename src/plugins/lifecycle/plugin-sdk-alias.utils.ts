@@ -2,6 +2,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
+
 import { resolveInstallRoot } from "@/config/install-root.config";
 import { errorMessage } from "@/utils/errors/domain.errors";
 import { writeFileIfChanged } from "@/utils/filesystem/file.utils";

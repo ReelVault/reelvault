@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { clampSeekOffsetToDuration } from "./playback-budgets.utils";
 
 describe("clampSeekOffsetToDuration", () => {

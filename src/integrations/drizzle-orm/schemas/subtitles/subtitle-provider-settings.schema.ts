@@ -1,4 +1,5 @@
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+
 import { timestampColumns } from "@/integrations/drizzle-orm/query/database-helper.utils";
 
 /** Admin switch for a registered subtitle provider; a provider without a row is on. */

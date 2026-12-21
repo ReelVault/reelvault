@@ -1,4 +1,5 @@
 import { printHttpResults, runScenarioMatrix, type ScenarioMatrixEntry, stringField, subnetIp, suiteArgs, task } from "benchkit";
+
 import { deepestAcceptedPage } from "./lib/pagination.fixture";
 
 /**

@@ -3,12 +3,14 @@ import { chmodSync, existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { removeTree } from "@/utils/filesystem/directory.utils";
+
 import { waitFor } from "../../tests/helpers/wait.helper";
 import {
 	createRestartCoordinator,
-	type RestartScheduleRequest,
 	resolveRestartStrategy,
+	type RestartScheduleRequest,
 	swapApplicationDirs,
 	swapBackApplicationDirs,
 	swapDatabase,

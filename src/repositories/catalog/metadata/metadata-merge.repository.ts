@@ -1,4 +1,5 @@
 import { and, eq, inArray } from "drizzle-orm";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -8,9 +9,9 @@ import { moviesRepository } from "@/repositories/catalog/movies.repository";
 import { seasonsRepository } from "@/repositories/catalog/seasons.repository";
 import { groupBy, toMap } from "@/utils/array/array.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
+
 import { refreshCastOrder } from "./cast-order.writer";
 import { refreshMediaSummaries } from "./media-summaries.writer";
-import { metadataRepository } from "./metadata.repository";
 import {
 	findExternalIdsByMetadata,
 	findProviderLinksByMetadata,
@@ -20,6 +21,7 @@ import {
 	insertProviderRatingRows,
 } from "./metadata-merge-split.repository";
 import { applyMetadataStats, readMetadataStatsRow } from "./metadata-stats.repository";
+import { metadataRepository } from "./metadata.repository";
 import { refreshRatingValue } from "./rating-value.writer";
 
 interface TvShowMergePlan {

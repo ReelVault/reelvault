@@ -1,4 +1,5 @@
 import { bench, suiteArgs } from "benchkit";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";

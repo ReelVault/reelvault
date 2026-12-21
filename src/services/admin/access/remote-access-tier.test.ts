@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+
 import type { RemoteAccessCheck } from "@reelvault/sdk/common";
+
 import { applyDeploymentTier, classifyDeploymentTier } from "./remote-access-tier";
 
 const ALL_CHECKS: RemoteAccessCheck[] = [

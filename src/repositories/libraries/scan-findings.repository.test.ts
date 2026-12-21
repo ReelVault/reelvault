@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { ScanFindingsRepository } from "./scan-findings.repository";
 

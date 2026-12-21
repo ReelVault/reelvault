@@ -1,4 +1,5 @@
 import type { SeekCandidate } from "@reelvault/sdk/plugin";
+
 import { assertHookChangesAllowed, hookCandidateInvalid, PLUGIN_HOOK_NAMES, pluginHookBus } from "@/system/extensions/plugin.hooks";
 import { isFiniteNumber } from "@/utils/types/type.utils";
 

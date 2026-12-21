@@ -9,6 +9,7 @@ import {
 	type ReorderPlaylistItemsRequest,
 	type SuccessResponse,
 } from "@reelvault/sdk/common";
+
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { parseCommaSeparated } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
@@ -28,10 +29,11 @@ import { resolveProfilePolicy } from "@/services/users/profiles/profile-policy.s
 import { contentRatingPolicyForProfile } from "@/services/users/ratings/content-rating.service";
 import { assertProfileId, DomainError } from "@/utils/errors/domain.errors";
 import { coerceBoolean } from "@/utils/types/type.utils";
-import { requireOwnedPlaylist } from "./playlist.access";
-import { toPlaylistItem } from "./playlist.mapper";
+
 import { planVisibleReorder } from "./playlist-reorder.utils";
 import { classifyPlaylistItem, type PlaylistItemVisibility } from "./playlist-visibility.utils";
+import { requireOwnedPlaylist } from "./playlist.access";
+import { toPlaylistItem } from "./playlist.mapper";
 
 /** Page size when a client sends no `limit`. */
 export const DEFAULT_ITEM_PAGE_LIMIT = 100;

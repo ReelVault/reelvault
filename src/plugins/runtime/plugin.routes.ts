@@ -1,6 +1,7 @@
 import {
 	matchPluginRouteSegments,
 	normalizePluginRouteRequestPath,
+	parsePluginRoutePath,
 	PLUGIN_HTTP_METHODS,
 	PLUGIN_ID_PATTERN,
 	PLUGIN_ROUTE_ACCESS_LEVEL_SET,
@@ -10,12 +11,12 @@ import {
 	type PluginHttpRoute,
 	type PluginHttpStream,
 	type PluginRoutePathSegment,
-	parsePluginRoutePath,
 	pluginRouteSegmentsConflict,
 } from "@reelvault/sdk/plugin";
 import type { TSchema } from "@sinclair/typebox";
 import { TypeCompiler } from "@sinclair/typebox/compiler";
 import { Value } from "@sinclair/typebox/value";
+
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isRecord } from "@/utils/types/type.utils";
 

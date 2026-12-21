@@ -1,6 +1,8 @@
 import { rename, unlink } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+
 import type { ErrorCode } from "@reelvault/sdk/common";
+
 import { serverConfig } from "@/config/server/server.config";
 import { sidecarSyncService } from "@/modules/metadata-sidecars/sidecar-sync.service";
 import { forgetSubtitleInfo } from "@/modules/subtitles/info/subtitle-info.cache";
@@ -15,6 +17,7 @@ import { DomainError } from "@/utils/errors/domain.errors";
 import { isRegularFile } from "@/utils/filesystem/file.utils";
 import { isSubpath, resolveConfinedRealPath, resolveWithin } from "@/utils/filesystem/path.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+
 import { refresh } from "./refresh.service";
 import { deleteOne } from "./remove.service";
 

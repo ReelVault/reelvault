@@ -1,5 +1,7 @@
 import { eq } from "drizzle-orm";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+
 import { insertMovieMediaFile } from "./media.fixture";
 import { insertWatchedHistory, type TestClient } from "./rows.fixture";
 

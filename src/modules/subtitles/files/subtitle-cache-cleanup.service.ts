@@ -1,4 +1,5 @@
 import { basename, dirname, extname, join, resolve } from "node:path";
+
 import { serverConfig } from "@/config/server/server.config";
 import { MINUTE } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
@@ -14,9 +15,10 @@ import { chunk } from "@/utils/array/array.utils";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { createLoopYielder } from "@/utils/async/event-loop.utils";
 import { mapConcurrent } from "@/utils/async/promise.utils";
-import { directoryExists, type ScannedFileEntry, scanFilesWithStats } from "@/utils/filesystem/directory.utils";
+import { directoryExists, scanFilesWithStats, type ScannedFileEntry } from "@/utils/filesystem/directory.utils";
 import { deleteFile } from "@/utils/filesystem/file.utils";
 import { getFileNameWithoutExt, isSubpath } from "@/utils/filesystem/path.utils";
+
 import { scanSubtitleTemporaryArtifacts, scanSubtitleVttArtifacts } from "./subtitle-artifact.scanner";
 import { SUBTITLE_SIDECAR_DIR, subtitleSidecarDirectory } from "./subtitle-storage.utils";
 

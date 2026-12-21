@@ -1,7 +1,7 @@
 import { systemResourcesService } from "@/config/system-resources.service";
-import type { SidecarStorageLibrary, SidecarStorageMediaFile } from "@/modules/metadata-sidecars/sidecar.types";
 import { SidecarMetadataStorageService } from "@/modules/metadata-sidecars/sidecar-metadata-storage.service";
 import { sidecarMetadataWriter } from "@/modules/metadata-sidecars/sidecar-metadata-writer.runtime";
+import type { SidecarStorageLibrary, SidecarStorageMediaFile } from "@/modules/metadata-sidecars/sidecar.types";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
@@ -12,6 +12,7 @@ import { mapConcurrent } from "@/utils/async/promise.utils";
 import { DomainError, errorMessage } from "@/utils/errors/domain.errors";
 import { fileExists, isRegularFile } from "@/utils/filesystem/file.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+
 import { sidecarRebuildLog } from "./sidecar-rebuild.logger";
 import {
 	REBUILD_BATCH_SIZE,

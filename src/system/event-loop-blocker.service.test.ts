@@ -1,5 +1,6 @@
 import jsc from "bun:jsc";
 import { describe, expect, test } from "bun:test";
+
 import { EventLoopBlockerService, type ProfilerTrace, summarizeBlock } from "./event-loop-blocker.service";
 
 function trace(name: string, line = 10): ProfilerTrace {

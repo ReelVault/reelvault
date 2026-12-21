@@ -1,4 +1,5 @@
 import { createAuthMiddleware } from "better-auth/api";
+
 import { authSession } from "./better-auth.ports";
 
 /** The slice of Better Auth's hook context the observer reads. */

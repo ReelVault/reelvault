@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+
 import type { FFProbeChapter } from "@/integrations/ffprobe/ffprobe.types";
-import { MAX_MEDIA_CHAPTERS, mapChaptersToRows } from "./chapters-to-rows.utils";
+
+import { mapChaptersToRows, MAX_MEDIA_CHAPTERS } from "./chapters-to-rows.utils";
 
 function chapter(startTime: string, endTime: string, title?: string): FFProbeChapter {
 	return {

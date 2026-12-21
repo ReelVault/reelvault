@@ -2,10 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { eq } from "drizzle-orm";
 import sharp from "sharp";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { removeTree } from "@/utils/filesystem/directory.utils";
+
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { metadataSidecarsService } from "./metadata-sidecars.service";

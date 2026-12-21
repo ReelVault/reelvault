@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { resolveSeekTimelineStart } from "./seek-timeline.utils";
 
 describe("seek timeline utils", () => {

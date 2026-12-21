@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
+
 import { SystemResourcesService } from "@/config/system-resources.service";
 import { MIB } from "@/utils/bytes/bytes.utils";
 import { cacheRegistrySnapshot } from "@/utils/cache/memory-cache/cache-registry.registry";
+
 import { checkProperty, custom } from "../../../tests/helpers/property.helper";
 import {
-	CATALOG_LIST_PATH_PREFIXES,
 	type CachedResponseBody,
+	CATALOG_LIST_PATH_PREFIXES,
 	createResponseBodyCache,
 	getCachedResponseBody,
 	invalidateProfileResponseBodies,

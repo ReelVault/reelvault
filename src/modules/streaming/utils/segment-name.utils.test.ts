@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { isSegmentFile, parseSegmentName } from "./segment-name.utils";
 
 describe("segment name utils", () => {

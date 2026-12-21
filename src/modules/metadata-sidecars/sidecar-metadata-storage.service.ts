@@ -1,4 +1,5 @@
 import { dirname } from "node:path";
+
 import { systemResourcesService } from "@/config/system-resources.service";
 import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { episodesRepository } from "@/repositories/catalog/episodes.repository";
@@ -11,7 +12,10 @@ import { createDirectory } from "@/utils/filesystem/directory.utils";
 import { getFileNameWithoutExt } from "@/utils/filesystem/path.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { isNotNullish } from "@/utils/types/type.utils";
-import { type SidecarArtworkWriter, sidecarArtworkExporter } from "./saver/sidecar-artwork.exporter";
+
+import { sidecarArtworkExporter, type SidecarArtworkWriter } from "./saver/sidecar-artwork.exporter";
+import { episodeSnapshot, seasonSnapshot } from "./sidecar-snapshot.builder";
+import { prepareStorageRoots, resolveMetadataStorageMode, resolveSeriesDirectory, usesSidecars } from "./sidecar-storage.utils";
 import type {
 	SidecarEpisodeRecord,
 	SidecarFlavor,
@@ -23,8 +27,6 @@ import type {
 	SidecarStorageMediaFile,
 	SidecarWriteResult,
 } from "./sidecar.types";
-import { episodeSnapshot, seasonSnapshot } from "./sidecar-snapshot.builder";
-import { prepareStorageRoots, resolveMetadataStorageMode, resolveSeriesDirectory, usesSidecars } from "./sidecar-storage.utils";
 
 interface MovieSaveTarget {
 	readonly mediaFile: SidecarStorageMediaFile;

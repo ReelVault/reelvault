@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+
 import { providerService } from "@/plugins/capabilities/provider.service";
 import {
 	findMetadataStatsDrift,
@@ -6,6 +7,7 @@ import {
 	rebuildMetadataStats,
 	resetCatalogMetadataStatsCache,
 } from "@/repositories/catalog/metadata/metadata-stats.repository";
+
 import { insertSeriesEpisode } from "../../../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";

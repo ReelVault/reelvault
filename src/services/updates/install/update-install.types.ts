@@ -1,4 +1,5 @@
 import type { MaintenanceAction } from "@reelvault/sdk/common";
+
 import type { ArchiveFetcher } from "@/plugins/catalog/plugin-package/download.fetcher";
 import type { UpdateComponent, UpdateFlavor, UpdateInstallType } from "@/services/updates/update-environment.utils";
 import type { createLogger } from "@/utils/logging/logger.utils";

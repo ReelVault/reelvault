@@ -1,10 +1,12 @@
 // blocks: ok-file — writes a restart script and marker payloads of a few lines just before the process exits
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+
 import { systemdNotify } from "@/config/env.config";
 import { detach } from "@/utils/async/promise.utils";
 import { restrictToOwnerSync } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
+
 import { isShutdownInProgress, requestApplicationRestart } from "./shutdown.service";
 import { detectSystemdScope, type SystemdScope } from "./systemd-scope.utils";
 

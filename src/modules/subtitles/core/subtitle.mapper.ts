@@ -1,4 +1,5 @@
 import type { CreateSubtitleRequest, Subtitle, SubtitleType } from "@reelvault/sdk/common";
+
 import { isBitmapSubtitleFormat } from "@/modules/subtitles/content/subtitle-formats.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { serializeDate } from "@/utils/time/time.utils";

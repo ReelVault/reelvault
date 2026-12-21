@@ -1,5 +1,7 @@
 import { describe, expect, it } from "bun:test";
+
 import { DomainError } from "@/utils/errors/domain.errors";
+
 import { isRestartRecommended, pluginErrorCode } from "./plugin.status";
 
 describe("pluginErrorCode", () => {

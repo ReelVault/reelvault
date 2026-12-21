@@ -2,7 +2,8 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { compileOnlyFilter, loadCompareBaseline, runDiscovery, type SuiteFile, selectSuites } from "./bench.runner";
+
+import { compileOnlyFilter, loadCompareBaseline, runDiscovery, selectSuites, type SuiteFile } from "./bench.runner";
 
 describe("compileOnlyFilter", () => {
 	test("returns undefined without a pattern", () => {

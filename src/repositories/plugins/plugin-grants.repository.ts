@@ -1,5 +1,6 @@
 import type { PluginCapabilityName } from "@reelvault/sdk/plugin";
 import { and, eq, isNull } from "drizzle-orm";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { InferTable } from "@/integrations/drizzle-orm/database.types";
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";

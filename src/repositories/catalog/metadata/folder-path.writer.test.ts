@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
+
 import { eq } from "drizzle-orm";
+
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+
 import { insertLibraryPaths, insertMediaFiles, insertMetadata } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { backfillFolderPath, findFolderPathDrift, refreshFolderPath } from "./folder-path.writer";
@@ -34,8 +37,7 @@ async function insertFile(id: string, libraryId: string, metadataId: string): Pr
 
 function storedFolder(metadataId: string): string | null {
 	const row = db.sqlite().query("SELECT folder_path AS value FROM metadata WHERE id = ?").get(metadataId) as
-		| { value: string | null }
-		| undefined;
+		{ value: string | null } | undefined;
 
 	return row?.value ?? null;
 }

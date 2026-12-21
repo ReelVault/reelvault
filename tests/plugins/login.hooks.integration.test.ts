@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
+
 import { eq } from "drizzle-orm";
+
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { usersRepository } from "@/repositories/users/users.repository";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { pluginHookBus } from "@/system/extensions/plugin.hooks";
+
 import { stubMethod } from "../helpers/method-stub.helper";
 import { selectAdminAuditLogs } from "../helpers/rows.fixture";
 import { waitFor } from "../helpers/wait.helper";

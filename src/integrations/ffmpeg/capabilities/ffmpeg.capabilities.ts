@@ -1,8 +1,10 @@
 import { readdir } from "node:fs/promises";
 import { release } from "node:os";
 import { isAbsolute, join } from "node:path";
+
 import type { ErrorCode } from "@reelvault/sdk/common";
 import { which } from "bun";
+
 import { serverConfig } from "@/config/server/server.config";
 import { FFMPEG_QUIET_ARGS } from "@/integrations/ffmpeg/args/ffmpeg.args";
 import { MIB } from "@/utils/bytes/bytes.utils";
@@ -11,6 +13,7 @@ import { createDirectory } from "@/utils/filesystem/directory.utils";
 import { getFileStats, readJsonFile, writeFileIfChanged } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { isRecord } from "@/utils/types/type.utils";
+
 import { type DetectedHwaccel, getCandidateHwaccels, SOFTWARE_HWACCEL } from "./hwaccel.utils";
 import {
 	getDetectedDriDevice,

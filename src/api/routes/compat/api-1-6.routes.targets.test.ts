@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
+
 import { apiRouter } from "@/api/routes/api.routes";
-import { lazyRequestParts, type RequestParts } from "./api-1-6.utils";
+
 import { API_1_6_REWRITES } from "./api-1-6-routes.definitions";
+import { lazyRequestParts, type RequestParts } from "./api-1-6.utils";
 
 interface Route {
 	method: string;

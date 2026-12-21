@@ -1,10 +1,12 @@
 import { type Dirent, lstatSync, readdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
+
 import { file as bunFile } from "bun";
 import { Elysia } from "elysia";
 import { NotFoundError } from "elysia/error";
+
 import { ROBOTS_TXT_PATH } from "@/api/api.constants";
-import { ROBOTS_TAG_HEADER, ROBOTS_TAG_VALUE, resolveWebUiPolicy } from "@/api/middleware/security/security-headers.utils";
+import { resolveWebUiPolicy, ROBOTS_TAG_HEADER, ROBOTS_TAG_VALUE } from "@/api/middleware/security/security-headers.utils";
 import { mergeVary } from "@/api/utils/http-response.utils";
 import { isWebApiPath } from "@/api/utils/route-classification.utils";
 import { serverConfig } from "@/config/server/server.config";
@@ -13,9 +15,10 @@ import { MemoryCache } from "@/utils/cache/memory.cache";
 import { fileCacheKey, getFileStats } from "@/utils/filesystem/file.utils";
 import { getExtension, isSubpath, resolveConfinedRealPath } from "@/utils/filesystem/path.utils";
 import { isSecureRequest } from "@/utils/http/cookie-scheme.utils";
-import { getPathname, getRequestPathname, matchesIfNoneMatch } from "@/utils/http/http.utils";
 import { byteRangeResponse } from "@/utils/http/http-range.utils";
+import { getPathname, getRequestPathname, matchesIfNoneMatch } from "@/utils/http/http.utils";
 import { contentTypeForPath, MIME_TYPES } from "@/utils/http/mime.utils";
+
 import { acceptsStaticEncoding, STATIC_ENCODING_PREFERENCE, type StaticEncoding } from "./web-static-encoding.utils";
 
 const HTML_ENTRY = "index.html";

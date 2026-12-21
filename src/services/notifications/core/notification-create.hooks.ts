@@ -1,6 +1,7 @@
 import { CreateNotificationSchema } from "@reelvault/sdk/common";
 import type { NotificationCreationCandidate } from "@reelvault/sdk/plugin";
 import { Value } from "@sinclair/typebox/value";
+
 import { assertHookChangesAllowed, hookCandidateInvalid, PLUGIN_HOOK_NAMES, pluginHookBus } from "@/system/extensions/plugin.hooks";
 
 const MUTABLE_FIELDS = ["title", "message", "data", "skip"] as const;

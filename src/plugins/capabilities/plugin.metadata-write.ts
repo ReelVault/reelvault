@@ -1,5 +1,6 @@
 import type { ErrorCode, MetadataItem } from "@reelvault/sdk/common";
 import type { PluginMetadataPatch, PluginUserRatingUpdate, PluginWatchedUpdate } from "@reelvault/sdk/plugin";
+
 import { serverConfig } from "@/config/server/server.config";
 import { currentPluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context.store";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
@@ -14,6 +15,7 @@ import { withTimeout } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { isRecord } from "@/utils/types/type.utils";
+
 import { pluginMetadataService } from "./plugin.metadata";
 
 const MAX_TAGS = 50;

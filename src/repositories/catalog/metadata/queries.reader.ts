@@ -9,6 +9,7 @@ import type {
 	ProviderEntityType,
 } from "@reelvault/sdk/common";
 import { and, asc, desc, eq, gt, inArray, isNotNull, or, type SQL, sql } from "drizzle-orm";
+
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -35,8 +36,8 @@ import {
 	buildContentRatingPolicyFilter,
 	buildWatchedStatusFilter,
 	type ContentRatingPolicyFilter,
-	type MetadataRepositoryFilters,
 	metadataQueryMap,
+	type MetadataRepositoryFilters,
 } from "@/repositories/catalog/metadata-filters.utils";
 import { loadRelations, withRelations } from "@/repositories/catalog/metadata-relations/metadata-relations.repository";
 import { loadMergedDetailRow } from "@/repositories/catalog/metadata-relations/relations.loader";
@@ -44,14 +45,15 @@ import type { LocalMetadataCard } from "@/repositories/catalog/metadata-relation
 import { withNewContentFields } from "@/repositories/catalog/new-content.mapper";
 import { toMap } from "@/utils/array/array.utils";
 import { assertPaginationMode } from "@/utils/http/pagination.utils";
+
 import { groupOrderBy, type MetadataGroupBy, readOptionalGroups } from "./grouping.reader";
 import { cursorFromRowFor, cursorRequiredFields, keysetPageResponse, type MetadataPage, resolvePageMode } from "./keyset-page.utils";
-import { type MoreLikeThisSource, getMoreLikeThis as recommendMoreLikeThis } from "./metadata-recommendations.reader";
+import { getMoreLikeThis as recommendMoreLikeThis, type MoreLikeThisSource } from "./metadata-recommendations.reader";
 import {
 	logger,
+	type metadataColumns,
 	type MetadataRootRow,
 	type MetadataSelectArgs,
-	type metadataColumns,
 	metadataTable,
 	preparedFindRootsById,
 	selectMetadata,

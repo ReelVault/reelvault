@@ -1,5 +1,7 @@
 import { freemem, loadavg, totalmem } from "node:os";
+
 import { file as bunFile } from "bun";
+
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { withTimeout } from "@/utils/async/promise.utils";
@@ -16,6 +18,7 @@ import {
 	readCgroupMemoryUsageKiB,
 } from "@/utils/memory/mem.utils";
 import { isFiniteNumber } from "@/utils/types/type.utils";
+
 import type { ResourceMetrics, ResourceSnapshot } from "./resource-allocator.types";
 
 type MemoryReading = ResourceSnapshot["memory"];

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+
 import { checkServerAlignment, contractForRelease, isSdkPinAligned } from "./check-release-alignment";
 
 const SCRIPT = resolve(import.meta.dir, "check-release-alignment.ts");

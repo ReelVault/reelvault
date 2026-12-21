@@ -1,4 +1,5 @@
 import { which } from "bun";
+
 import { DependencyError } from "./dependency.errors";
 
 /**

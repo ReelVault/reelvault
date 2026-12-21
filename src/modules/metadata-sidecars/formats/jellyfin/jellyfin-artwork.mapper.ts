@@ -1,4 +1,5 @@
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+
 import type { SidecarArtwork } from "@/modules/metadata-sidecars/sidecar.types";
 import {
 	readXmlAttr,

@@ -1,6 +1,7 @@
 import type { CreateMetadata, FieldsQuery } from "@reelvault/sdk/common";
 import type { ProviderMetadataResult } from "@reelvault/sdk/plugin";
 import { and, eq, type SQL, sql } from "drizzle-orm";
+
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -12,6 +13,7 @@ import type { LocalMetadataCard } from "@/repositories/catalog/metadata-relation
 import { providersRepository } from "@/repositories/catalog/providers.repository";
 import { hasEntry } from "@/utils/array/array.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
+
 import { applyMetadataStatsChange, applyMissingTranslationDelta, readMetadataStatsRow } from "./metadata-stats.repository";
 import { findMetadataProvider, metadataProviders, metadataTable, normalizeProviderLinks } from "./metadata-tables.utils";
 import { findById, getLockedFields } from "./queries.reader";

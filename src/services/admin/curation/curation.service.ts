@@ -9,6 +9,7 @@ import {
 	CurationSuspectSchema,
 } from "@reelvault/sdk/common";
 import { Value } from "@sinclair/typebox/value";
+
 import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { parseFileName } from "@/modules/recognition/utils/recognition.utils";
 import { providerService } from "@/plugins/capabilities/provider.service";
@@ -26,7 +27,8 @@ import { assertFound, bulkErrorCodeOf, DomainError } from "@/utils/errors/domain
 import { normalizePath } from "@/utils/filesystem/path.utils";
 import { mapLibraryType } from "@/utils/media/media-metadata.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
-import { assertMetadataForLibrary, CURATION_BULK_LIMIT, curatedIngest, getCuratedMetadata } from "./curated-match.service";
+
+import { assertMetadataForLibrary, curatedIngest, CURATION_BULK_LIMIT, getCuratedMetadata } from "./curated-match.service";
 import { curatorLog } from "./curator.logger";
 
 function tooManyIds(count: number): DomainError {

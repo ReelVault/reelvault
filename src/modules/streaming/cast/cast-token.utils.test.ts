@@ -1,5 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
+
 import { env } from "@/config/env.config";
+
 import { mintCastLink, redactCastLinkPath, verifyCastLink } from "./cast-token.utils";
 
 const NOW = 1_000_000;

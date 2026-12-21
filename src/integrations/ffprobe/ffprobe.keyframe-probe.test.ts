@@ -1,6 +1,8 @@
 import { afterAll, afterEach, describe, expect, it, mock, spyOn } from "bun:test";
+
 import { MIB } from "@/utils/bytes/bytes.utils";
 import { fileVersionSignature } from "@/utils/filesystem/file.utils";
+
 import { budgetsFromMemory } from "../../../tests/helpers/budgets.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
 import { FFProbeBuilder } from "./ffprobe.builder";

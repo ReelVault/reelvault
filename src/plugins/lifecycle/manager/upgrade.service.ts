@@ -1,7 +1,9 @@
 import type { InstallCatalogPluginResponse } from "@reelvault/sdk/common";
-import { type InstalledPluginRecord, installDirection } from "@/plugins/lifecycle/plugin.installer";
-import { pluginErrorCode } from "@/plugins/lifecycle/plugin.status";
+
 import { pluginUiSettingsService } from "@/plugins/lifecycle/plugin-ui-settings.service";
+import { installDirection, type InstalledPluginRecord } from "@/plugins/lifecycle/plugin.installer";
+import { pluginErrorCode } from "@/plugins/lifecycle/plugin.status";
+
 import { type PluginManagerState, runLifecycle } from "./state.utils";
 import { getStatus } from "./status.reader";
 

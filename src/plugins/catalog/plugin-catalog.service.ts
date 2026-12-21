@@ -10,6 +10,7 @@ import {
 	type PluginRepository,
 	type PluginValidationResult,
 } from "@reelvault/sdk/common";
+
 import { env } from "@/config/env.config";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
 import { loadPluginManifest } from "@/plugins/lifecycle/plugin.manifest";
@@ -22,18 +23,19 @@ import { consumeStreamBounded } from "@/utils/filesystem/file.utils";
 import { guardedFetch } from "@/utils/http/url-guard.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { minServerVersionError } from "@/utils/release/semver.utils";
+
 import {
 	isHttpsUrl,
 	OFFICIAL_PLUGIN_REPOSITORY,
+	parsePluginCatalogManifest,
 	PLUGIN_CATALOG_MAX_MANIFEST_BYTES,
 	type PluginCatalogManifest,
 	type PluginCatalogVersionEntry,
-	parsePluginCatalogManifest,
 	resolveCatalogCandidate,
 } from "./catalog-manifest.utils";
+import { archiveValidationFailure, validatePluginPackage } from "./plugin-package.validator";
 import { downloadArchive } from "./plugin-package/download.fetcher";
 import { withExtractedArchive, withExtractedPackageFile } from "./plugin-package/extract.extractor";
-import { archiveValidationFailure, validatePluginPackage } from "./plugin-package.validator";
 import { tokenMayAccompany } from "./repository-token.utils";
 
 const CACHE_TTL_MS = 15 * 60_000;

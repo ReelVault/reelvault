@@ -123,8 +123,7 @@ export interface LibraryScanTaskDependencies {
 	deleteCheckpoint(libraryId: string): Promise<void>;
 	/** Drops findings for files inside the scanned roots that this scan no longer sees. */
 	pruneScanFindings?:
-		| ((libraryId: string, scannedFilePaths: readonly string[], scannedRoots: readonly string[]) => Promise<void>)
-		| undefined;
+		((libraryId: string, scannedFilePaths: readonly string[], scannedRoots: readonly string[]) => Promise<void>) | undefined;
 	/** Removes curator-blocked paths from the files a scan would ingest. */
 	filterBlockedPaths?(libraryId: string, filePaths: readonly string[]): Promise<string[]>;
 	/** Persists the phase and counters on the scan's worker operation. */

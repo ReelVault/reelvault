@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
+
 import { systemSettingsStore } from "@/config/system-settings.store";
+
 import { decideSegment, decideSegments, resolveSegmentModes } from "./segment-decision.resolver";
 
 describe("per-segment-type modes", () => {

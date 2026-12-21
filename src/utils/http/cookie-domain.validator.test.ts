@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { cookieDomainIssue, isValidCookieDomain } from "./cookie-domain.validator";
 
 describe("cookie domain validation", () => {

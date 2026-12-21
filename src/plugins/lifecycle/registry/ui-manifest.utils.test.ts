@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+
 import type { PluginUiManifest } from "@reelvault/sdk/plugin";
+
 import { applySeasonalEventOverrides, filterDecorationsBySettings, filterRunningSeasonalEvents } from "./ui-manifest.utils";
 
 const manifest: PluginUiManifest = {

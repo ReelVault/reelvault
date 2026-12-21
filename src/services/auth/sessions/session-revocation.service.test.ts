@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
+
 import { getOrSetSession, invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { pushDevicesRepository } from "@/repositories/notifications/push-devices.repository";
+
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { pushDeviceSeed, pushDeviceSeedForSession } from "../../../../tests/helpers/push-devices.fixture";
 import { connectSocketDouble, unregisterSocketDoubles } from "../../../../tests/helpers/realtime-socket.helper";

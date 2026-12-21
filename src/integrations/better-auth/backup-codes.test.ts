@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
+
 import { symmetricEncrypt } from "better-auth/crypto";
+
 import { env } from "@/config/env.config";
 import { encryptSecret } from "@/utils/crypto/secret-crypto.utils";
+
 import { countEncryptedBackupCodes, openBackupCodes, sealBackupCodes } from "./backup-codes.utils";
 
 describe("countEncryptedBackupCodes", () => {

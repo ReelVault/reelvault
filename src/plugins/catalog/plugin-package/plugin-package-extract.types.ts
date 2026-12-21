@@ -1,4 +1,5 @@
 import type { ErrorCode } from "@reelvault/sdk/common";
+
 import type { DomainErrorCategory, DomainErrorParams } from "@/utils/errors/domain.errors";
 
 /** One extraction request handed to the worker thread. */

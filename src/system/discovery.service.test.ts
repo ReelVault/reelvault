@@ -1,7 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
 import type { NetworkInterfaceInfo } from "node:os";
 import { join } from "node:path";
+
 import { SERVER_DISCOVERY_PROBE } from "@reelvault/sdk/common";
+
 import { useTempDir } from "../../tests/helpers/temp-dir.helper";
 import {
 	advertisedAddressFor,

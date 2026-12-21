@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+
 import type { MetadataCandidate } from "@reelvault/sdk/common";
 import type { ProviderMetadataResult } from "@reelvault/sdk/plugin";
+
 import { applyMetadataCandidate, toMetadataCandidate, validatedProviderMetadata } from "./metadata-normalization.mapper";
 
 function providerResult(overrides: Partial<ProviderMetadataResult> = {}): ProviderMetadataResult {

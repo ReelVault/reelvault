@@ -3,11 +3,14 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { profilerFlags, spawnManagedProcess, stringField, waitForHealth } from "benchkit";
 import { makeSignature } from "better-auth/crypto";
 import { file, spawnSync } from "bun";
+
 import { DatabaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { removeTree } from "@/utils/filesystem/directory.utils";
+
 import { BENCHMARK_IMAGE_ID, seedServerCatalog, seedServerProfiles } from "./seed.utils";
 
 export interface ManagedServer {

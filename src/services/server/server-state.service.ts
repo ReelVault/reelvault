@@ -8,6 +8,7 @@ import type {
 	SetupState,
 	User,
 } from "@reelvault/sdk/common";
+
 import { API_CONTRACT_VERSION, OLDEST_SERVED_API_CONTRACT, SERVER_VERSION } from "@/config/version.constants";
 import type { ProfileRow } from "@/repositories/users/profiles/profiles.repository";
 import { firstRunSetupService } from "@/services/auth/bootstrap/setup/setup/first-run-setup.service";

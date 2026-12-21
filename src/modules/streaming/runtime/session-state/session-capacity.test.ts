@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { canReserveStreamingSession } from "@/modules/streaming/runtime/session-state/session-capacity.policy";
 
 describe("streaming session capacity", () => {

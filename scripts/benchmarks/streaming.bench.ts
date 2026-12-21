@@ -1,6 +1,7 @@
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import {
 	bench,
 	benchmarkAsync,
@@ -22,10 +23,12 @@ import {
 	toScenarioResult,
 } from "benchkit";
 import { sleep } from "bun";
+
 import { parseHlsBuffer } from "@/modules/streaming/buffer/hls-buffer.utils";
 import { playlistFileCache } from "@/modules/streaming/playlist/playlist.cache";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { getBunFile, writeFile } from "@/utils/filesystem/file.utils";
+
 import { authHeaders } from "./lib/identity.utils";
 import { createPlaybackSession, deletePlaybackSession } from "./lib/playback.utils";
 import { suiteServerFixture } from "./lib/server.fixture";

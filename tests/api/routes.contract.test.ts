@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+
 import { apiRouter } from "@/api/routes/api.routes";
 import { createLegacyApiRoutes } from "@/api/routes/compat/api-1-6.routes";
 

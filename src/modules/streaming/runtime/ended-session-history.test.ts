@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { type EndedLiveSession, EndedSessionHistory } from "./ended-session.history";
 
 function endedSession(index: number): EndedLiveSession {

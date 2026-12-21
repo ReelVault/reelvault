@@ -1,5 +1,6 @@
 import { detach } from "@/utils/async/promise.utils";
 import { DomainError, errorMessage } from "@/utils/errors/domain.errors";
+
 import { extractArchive } from "./extract.extractor";
 import type {
 	PluginPackageExtractMessage,

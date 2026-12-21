@@ -1,8 +1,10 @@
 import type { RecommendationReason, RecommendationReasonKind } from "@reelvault/sdk/common";
+
 import type { RecommendationFeatureKind } from "@/utils/recommendation/recommendation-feature.utils";
-import { RECOMMENDATION_REASON_SEED_SIMILARITY, RECOMMENDATION_THEME_SPECIFICITY } from "./recommendation.constants";
+
 import type { RecommendationScore } from "./recommendation-score.utils";
 import type { RecommendationTasteProfile } from "./recommendation-taste.builder";
+import { RECOMMENDATION_REASON_SEED_SIMILARITY, RECOMMENDATION_THEME_SPECIFICITY } from "./recommendation.constants";
 
 const REASON_KIND_OF_FEATURE: Partial<Record<RecommendationFeatureKind, RecommendationReasonKind>> = {
 	collection: "collection",

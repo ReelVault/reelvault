@@ -1,5 +1,7 @@
 import type { MetadataProviderConfiguration, MetadataProviderStatus } from "@reelvault/sdk/common";
+
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
+
 import { metadataProviderSettingsService } from "./metadata-provider-settings.service";
 import { discover, fetchImagesByProvider, fetchPerson, getGenres } from "./provider/catalog.service";
 import {

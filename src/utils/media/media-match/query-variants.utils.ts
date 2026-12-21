@@ -1,5 +1,6 @@
 import { unique } from "@/utils/array/array.utils";
 import { EDITION_NOISE } from "@/utils/release/release-tags.constants";
+
 import { LEADING_THE, WHITESPACE_COLLAPSE } from "./normalize.utils";
 
 const PUNCTUATION_COLLAPSE = /[.:_]+|\s+/g;

@@ -1,4 +1,5 @@
 import { makeSignature } from "better-auth/crypto";
+
 import { AUTH_SESSION_LIFETIME_SECONDS } from "@/config/definitions/system.definitions";
 import { env } from "@/config/env.config";
 import {
@@ -7,6 +8,7 @@ import {
 	profilePinFingerprint,
 	signProfileUnlock,
 } from "@/utils/profiles/profile-unlock.utils";
+
 import { auth } from "./better-auth.config";
 
 export interface IssuedSession {

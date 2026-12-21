@@ -1,15 +1,17 @@
 // awaits: sequential-file — the devices are written before each delivery reads them
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
+
 import { systemSettingsStore } from "@/config/system-settings.store";
 import type { ExpoPushMessage, ExpoPushTicket } from "@/integrations/expo-push/expo-push.adapter";
 import { type PushDeliveryTarget, pushDevicesRepository } from "@/repositories/notifications/push-devices.repository";
+
 import { stubExpoTransport } from "../../../../tests/helpers/expo-push.helper";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { pushDeviceSeed } from "../../../../tests/helpers/push-devices.fixture";
 import { insertProfiles, insertPushDevices, insertUsers, selectPushDevices, type TestClient } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { type PushMessageAttempt, type PushNotificationEvent, preloadPushDeliveryTargets, sendPushMessages } from "./push-delivery.service";
+import { preloadPushDeliveryTargets, type PushMessageAttempt, type PushNotificationEvent, sendPushMessages } from "./push-delivery.service";
 
 const { client } = useTestDatabase();
 

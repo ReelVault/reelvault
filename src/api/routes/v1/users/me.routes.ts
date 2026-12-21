@@ -4,9 +4,9 @@ import {
 	CreateWatchedHistorySchema,
 	IncludeQuerySchema,
 	InsightsRangeSchema,
-	METADATA_PLAYBACK_PROGRESS_INCLUDES,
 	MeNavigationSchema,
 	MePermissionsSchema,
+	METADATA_PLAYBACK_PROGRESS_INCLUDES,
 	MetadataPlaybackProgressItemSchema,
 	PageResponseSchema,
 	ProfileInsightsSchema,
@@ -22,6 +22,7 @@ import {
 	WrappedInsightsSchema,
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
+
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";

@@ -1,4 +1,5 @@
 import type { TrickplayRegenerationReport } from "@reelvault/sdk/common";
+
 import type { RegenerationOutcomeRow } from "@/repositories/trickplay/trickplay.repository";
 
 /**

@@ -1,4 +1,5 @@
 import { dirname } from "node:path";
+
 import { invalidateLocalNfoDirectoryCache } from "@/modules/metadata-sidecars/files/local-nfo.locator";
 import { invalidateSidecarDocumentCache } from "@/modules/metadata-sidecars/files/local-sidecar-document.cache";
 import type { SidecarFormatRegistry } from "@/modules/metadata-sidecars/formats/sidecar-format.registry";
@@ -11,6 +12,7 @@ import type {
 	SidecarWriteResult,
 } from "@/modules/metadata-sidecars/sidecar.types";
 import { DomainError } from "@/utils/errors/domain.errors";
+
 import { getSidecarPathPolicy } from "./sidecar-path.policy";
 
 export class RegistrySidecarMetadataWriter implements SidecarMetadataWriter {

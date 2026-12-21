@@ -2,9 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, readdir, rm, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+
 import { write } from "bun";
+
 import { clearImageVariantCache, getCachedImageVariant, rememberImageVariant } from "@/modules/images/image-variant.cache";
 import { deleteFile, getFileStats } from "@/utils/filesystem/file.utils";
+
 import { ImageCacheEviction } from "./image-cache.eviction";
 
 const CACHE_DIR = "/images/.cache";

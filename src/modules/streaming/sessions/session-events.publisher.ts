@@ -1,4 +1,5 @@
 import type { PlaybackDecision } from "@reelvault/sdk/common";
+
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 
 export interface PlaybackSessionStartedEvent {

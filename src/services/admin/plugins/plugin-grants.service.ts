@@ -1,5 +1,6 @@
 import type { ActionDecision, Permission, PluginGrantStatus, PluginGrantView } from "@reelvault/sdk/common";
 import type { PluginCapabilityName } from "@reelvault/sdk/plugin";
+
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
 import { adminLog } from "@/services/admin/admin.logger";
 import { recordUpdateAudit } from "@/services/admin/audit/admin-audit.service";

@@ -10,6 +10,7 @@
  */
 
 import { bench, group, suiteArgs } from "benchkit";
+
 import { recognitionService } from "@/modules/recognition/recognition.service";
 
 export const meta = { description: "Recognition strategies per library layout (movies/series, categorized/basic, cold/warm)" };

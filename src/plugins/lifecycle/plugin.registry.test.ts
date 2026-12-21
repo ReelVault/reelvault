@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
+
 import type {
 	ConfigDefinition,
 	MetadataProvider,
@@ -8,6 +9,7 @@ import type {
 	ReelVaultPlugin,
 	SubtitleProvider,
 } from "@reelvault/sdk/plugin";
+
 import { createProvider, createSubtitleProvider } from "../../../tests/helpers/plugin-entities.fixture";
 import { PluginRegistry } from "./plugin.registry";
 

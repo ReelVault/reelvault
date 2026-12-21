@@ -1,6 +1,8 @@
 import { cp, mkdir, rename } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
+
 import type { PluginInstallDirection } from "@reelvault/sdk/common";
+
 import { resolvePluginDirectoryName } from "@/plugins/lifecycle/host/plugin-directory.resolver";
 import { mapConcurrent } from "@/utils/async/promise.utils";
 import { DomainError, isMissingFile } from "@/utils/errors/domain.errors";
@@ -8,6 +10,7 @@ import { type DirectoryEntry, directoryExists, readDirectoryEntries, removeTree 
 import { statWithTimeout } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { isNewerVersion } from "@/utils/release/semver.utils";
+
 import { readPluginManifests } from "./host/plugin-directory.reader";
 import { activateStagedPackage } from "./installer/activate.service";
 import {

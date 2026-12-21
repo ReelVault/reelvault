@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { validatePluginCsp } from "./csp.validator";
 
 function acceptedCsp(value: unknown): string {

@@ -1,6 +1,9 @@
 import Elysia from "elysia";
+
 import { markCompatSessionReuse } from "@/api/middleware/auth/auth.middleware";
 import { markCompatRateLimitReuse } from "@/api/middleware/http/rate-limit.middleware";
+
+import { API_1_6_REWRITES } from "./api-1-6-routes.definitions";
 import { OuterBodyRequiredError } from "./api-1-6.errors";
 import {
 	type Composed,
@@ -8,13 +11,12 @@ import {
 	type LazyRequestParts,
 	lazyRequestParts,
 	NO_BYTES,
-	type Rewrite,
 	reportUse,
+	type Rewrite,
 	type Target,
 	targetRequest,
 	withDeprecation,
 } from "./api-1-6.utils";
-import { API_1_6_REWRITES } from "./api-1-6-routes.definitions";
 
 interface OuterParts {
 	source: LazyRequestParts;

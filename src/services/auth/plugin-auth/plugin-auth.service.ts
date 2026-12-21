@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+
 import type { LoginResponse, User } from "@reelvault/sdk/common";
 import type {
 	PluginAuthBeginInput,
@@ -7,6 +8,7 @@ import type {
 	PluginAuthMethod,
 	PluginAuthResult,
 } from "@reelvault/sdk/plugin";
+
 import { serverConfig } from "@/config/server/server.config";
 import { issueSession } from "@/integrations/better-auth/better-auth.session";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { bench, cleanupFixtures, collectUnits, compare, fixture, group, markCollection, task } from "./bench.registry";
 import { compareVariants } from "./compare.utils";
 import { Recorder } from "./task.recorder";

@@ -1,4 +1,5 @@
 import type { ErrorCode } from "@reelvault/sdk/common";
+
 import { SERVER_VERSION } from "@/config/version.constants";
 import { DomainError } from "@/utils/errors/domain.errors";
 

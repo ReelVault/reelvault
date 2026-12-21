@@ -1,6 +1,8 @@
 import { sql } from "drizzle-orm";
 import { check, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+
 import { idColumn, tableRef } from "@/integrations/drizzle-orm/query/database-helper.utils";
+
 import { playlists } from "./playlists.schema";
 
 /**

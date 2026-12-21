@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
+
 import { eq } from "drizzle-orm";
+
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
@@ -8,6 +10,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { usersRepository } from "@/repositories/users/users.repository";
 import { firstRunSetupService } from "@/services/auth/bootstrap/setup/setup/first-run-setup.service";
 import { sessionResolver } from "@/services/auth/sessions/session-resolver.service";
+
 import { prepareSecuritySuite } from "./security.helper";
 
 // Better Auth owns the session row, so this suite exercises the real sign-up and
