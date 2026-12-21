@@ -147,6 +147,13 @@ entry. A version heading must match a git tag or `package.json` version; release
 sections are not reworded except to correct a factual error (name the git
 evidence in the commit).
 
+**Never log a fix or optimization for functionality added in the same
+unreleased version** - fold it into that feature's entry or drop it. Write for a
+reader who does not know the codebase: one outcome per entry, 1-2 short
+sentences, result first; no root causes, benchmark-harness details or
+intermediate measurements, and a performance entry keeps only its headline
+Before → After numbers.
+
 ## Rules enforced by tools — don't work around them
 
 If one seems wrong, stop and ask the user.
