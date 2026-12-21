@@ -12,6 +12,8 @@ const PATCHED_SCHEMA = [
 	'} else if (property.anyOf && expectedProperty !== "default") {',
 ].join("\n");
 const UNPATCHED_SCHEMA = ["if (schema.anyOf)", "  return schema.anyOf.some(", "} else if (property.anyOf) {"].join("\n");
+const PATCHED_COMPOSE = 'if(r.method==="HEAD"&&!router.find("HEAD",p)){';
+const UNPATCHED_COMPOSE = 'if(r.method==="HEAD"){';
 
 const roots: string[] = [];
 
@@ -26,6 +28,8 @@ interface FixtureOptions {
 	installedVersion?: string;
 	mjs?: string;
 	js?: string;
+	composeMjs?: string;
+	composeJs?: string;
 	installed?: boolean;
 }
 
@@ -47,11 +51,13 @@ async function fixture(options?: FixtureOptions): Promise<string> {
 		"bun.lock",
 		`{\n  "packages": {\n    "elysia": ["elysia@${options?.lockedVersion ?? "1.4.32"}", "", {}, "sha512-fixture"],\n  },\n}\n`,
 	);
-	if (options?.patchFile !== false) await write(`patches/elysia@${keyVersion}.patch`, PATCHED_SCHEMA);
+	if (options?.patchFile !== false) await write(`patches/elysia@${keyVersion}.patch`, `${PATCHED_SCHEMA}\n${PATCHED_COMPOSE}\n`);
 	if (options?.installed !== false) {
 		await write("node_modules/elysia/package.json", JSON.stringify({ version: options?.installedVersion ?? keyVersion }));
 		await write("node_modules/elysia/dist/schema.mjs", options?.mjs ?? PATCHED_SCHEMA);
 		await write("node_modules/elysia/dist/schema.js", options?.js ?? PATCHED_SCHEMA);
+		await write("node_modules/elysia/dist/compose.mjs", options?.composeMjs ?? PATCHED_COMPOSE);
+		await write("node_modules/elysia/dist/compose.js", options?.composeJs ?? PATCHED_COMPOSE);
 	}
 	return root;
 }
@@ -91,6 +97,18 @@ describe("checkElysiaPatch", () => {
 		const root = await fixture({ js: UNPATCHED_SCHEMA });
 
 		expect((await checkElysiaPatch(root)).map((problem) => problem.check)).toEqual(["patch marker", "patch marker"]);
+	});
+
+	test("fails when the installed ESM compose lost the HEAD marker", async () => {
+		const root = await fixture({ composeMjs: UNPATCHED_COMPOSE });
+
+		expect((await checkElysiaPatch(root)).map((problem) => problem.check)).toEqual(["patch marker"]);
+	});
+
+	test("fails when the installed CJS compose lost the HEAD marker", async () => {
+		const root = await fixture({ composeJs: UNPATCHED_COMPOSE });
+
+		expect((await checkElysiaPatch(root)).map((problem) => problem.check)).toEqual(["patch marker"]);
 	});
 
 	test("fails when no elysia patch is declared", async () => {

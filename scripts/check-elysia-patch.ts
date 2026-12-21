@@ -6,15 +6,28 @@
  * check fails on that drift instead: every patchedDependencies key must match
  * the version locked in bun.lock, every patch file must exist, and (unless
  * `--source-only` is given) the installed Elysia must carry the patch markers
- * in both schema builds. It reads files only and never rewrites anything.
+ * in every patched build (schema and compose, ESM and CJS). It reads files only
+ * and never rewrites anything.
  *
  * Usage: bun scripts/check-elysia-patch.ts [--root <dir>] [--source-only]
  */
 import { resolve } from "node:path";
 
 const ELYSIA_PACKAGE = "elysia";
-const SCHEMA_FILES = ["dist/schema.mjs", "dist/schema.js"] as const;
-const PATCH_MARKERS = ['expectedProperty === "default"', 'expectedProperty !== "default"'] as const;
+/**
+ * Every build the patch touches: both module formats of each patched file, with
+ * the markers unique to the patch hunk that must survive in it.
+ */
+const PATCHED_BUILDS = [
+	{
+		files: ["dist/schema.mjs", "dist/schema.js"],
+		markers: ['expectedProperty === "default"', 'expectedProperty !== "default"'],
+	},
+	{
+		files: ["dist/compose.mjs", "dist/compose.js"],
+		markers: ['r.method==="HEAD"&&!router.find("HEAD",p)'],
+	},
+] as const;
 
 export interface ElysiaPatchProblem {
 	check: string;
@@ -130,23 +143,23 @@ async function checkInstalledPatch(root: string, elysiaKey: string): Promise<Ely
 		});
 	}
 
-	const schemas = await Promise.all(
-		SCHEMA_FILES.map(async (file) => {
-			const path = resolve(installedRoot, file);
-			return {
+	const builds = await Promise.all(
+		PATCHED_BUILDS.flatMap((build) =>
+			build.files.map(async (file) => ({
 				file,
-				text: await Bun.file(path)
+				markers: build.markers,
+				text: await Bun.file(resolve(installedRoot, file))
 					.text()
 					.catch(() => null),
-			};
-		}),
+			})),
+		),
 	);
-	for (const { file, text } of schemas) {
+	for (const { file, markers, text } of builds) {
 		if (text === null) {
 			problems.push({ check: "patch marker", message: `node_modules/elysia/${file} does not exist` });
 			continue;
 		}
-		for (const marker of PATCH_MARKERS) {
+		for (const marker of markers) {
 			if (!text.includes(marker)) {
 				problems.push({
 					check: "patch marker",
@@ -238,7 +251,7 @@ async function main(): Promise<0 | 1 | 2> {
 	if (parsed.sourceOnly) {
 		console.log("elysia patch source OK: patchedDependencies match bun.lock and every patch file exists");
 	} else {
-		console.log("elysia patch OK: installed elysia carries the patch markers in schema.mjs and schema.js");
+		console.log("elysia patch OK: installed elysia carries the patch markers in every patched build");
 	}
 	return 0;
 }

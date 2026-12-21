@@ -486,6 +486,7 @@
 
 ### Performance
 
+- **An explicit HEAD route no longer reads the whole GET body** - the Elysia HEAD wrapper re-dispatched to GET even when a HEAD route existed: a 64 MiB file HEAD drops 5.7-6.1 ms -> ~0.006 ms with **0 bytes pulled**, and the cached list route stops draining its body too.
 - **Worker progress batches into one write per second and enqueues commit once** - 32 executions over 60 s: 1,920 write transactions and 1,980 WAL frames -> 60 and 120 (40.1 -> 19.8 ms of write time); 1,000 single enqueues 2,000 -> 1,000 transactions (192.1 -> 114.7 ms); the admin operation-jobs count is cached for 10 s.
 - **Compressed and cached responses skip a redundant text scan** - the byte-length gate uses the code-unit length as a lower bound and only measures exactly when it matters: 512 KiB responses 31.6-33.1 -> 23.7-25.2 us in the response cache and 32.7-34.2 -> 28.7-30.2 us for compression (an oversized multibyte body pays one encode instead).
 - **Bulk queue cancellation no longer blocks the event loop** - chunked transactions cut the max stall from 156 to 7.8 ms at 16k rows (1,002 -> 14 ms at 100k) at the cost of a longer total (+20% / +80%, the price of releasing the write lock between chunks).

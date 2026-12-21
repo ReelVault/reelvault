@@ -1,3 +1,29 @@
+diff --git a/dist/compose.js b/dist/compose.js
+index eee3371b9903a3cdd75c5e3a67a87967b0d2ea41..a000fa0e50814b6a75e021e02c27dcbfbb56f2f3 100644
+--- a/dist/compose.js
++++ b/dist/compose.js
+@@ -1060,7 +1060,7 @@ c.defs=definitions
+   let findDynamicRoute = router.http.root.WS ? "const route=router.find(r.method==='GET'&&r.headers.get('upgrade')==='websocket'?'WS':r.method,p)" : "const route=router.find(r.method,p)";
+   findDynamicRoute += router.http.root.ALL ? `??router.find('ALL',p)
+ ` : `
+-`, isWebstandard && (findDynamicRoute += 'if(r.method==="HEAD"){const route=router.find("GET",p);if(route){c.params=route.params;const _res=route.store.handler?route.store.handler(c):route.store.compile()(c);if(_res)return Promise.resolve(_res).then((_res)=>{if(!_res.headers)_res.headers=new Headers();return getResponseLength(_res).then((length)=>{_res.headers.set("content-length", length);return new Response(null,{status:_res.status,statusText:_res.statusText,headers:_res.headers});})});}}');
++`, isWebstandard && (findDynamicRoute += 'if(r.method==="HEAD"&&!router.find("HEAD",p)){const route=router.find("GET",p);if(route){c.params=route.params;const _res=route.store.handler?route.store.handler(c):route.store.compile()(c);if(_res)return Promise.resolve(_res).then((_res)=>{if(!_res.headers)_res.headers=new Headers();return getResponseLength(_res).then((length)=>{_res.headers.set("content-length", length);return new Response(null,{status:_res.status,statusText:_res.statusText,headers:_res.headers});})});}}');
+   let afterResponse = `c.error=notFound
+ `;
+   if (app.event.afterResponse?.length && !app.event.error) {
+diff --git a/dist/compose.mjs b/dist/compose.mjs
+index 5bfa941075d1a36bd45e101f95dbd5aa2b02b37c..288559b0ad48faa5f645d0903cbfdea9f4cab2aa 100644
+--- a/dist/compose.mjs
++++ b/dist/compose.mjs
+@@ -1077,7 +1077,7 @@ c.defs=definitions
+   let findDynamicRoute = router.http.root.WS ? "const route=router.find(r.method==='GET'&&r.headers.get('upgrade')==='websocket'?'WS':r.method,p)" : "const route=router.find(r.method,p)";
+   findDynamicRoute += router.http.root.ALL ? `??router.find('ALL',p)
+ ` : `
+-`, isWebstandard && (findDynamicRoute += 'if(r.method==="HEAD"){const route=router.find("GET",p);if(route){c.params=route.params;const _res=route.store.handler?route.store.handler(c):route.store.compile()(c);if(_res)return Promise.resolve(_res).then((_res)=>{if(!_res.headers)_res.headers=new Headers();return getResponseLength(_res).then((length)=>{_res.headers.set("content-length", length);return new Response(null,{status:_res.status,statusText:_res.statusText,headers:_res.headers});})});}}');
++`, isWebstandard && (findDynamicRoute += 'if(r.method==="HEAD"&&!router.find("HEAD",p)){const route=router.find("GET",p);if(route){c.params=route.params;const _res=route.store.handler?route.store.handler(c):route.store.compile()(c);if(_res)return Promise.resolve(_res).then((_res)=>{if(!_res.headers)_res.headers=new Headers();return getResponseLength(_res).then((length)=>{_res.headers.set("content-length", length);return new Response(null,{status:_res.status,statusText:_res.statusText,headers:_res.headers});})});}}');
+   let afterResponse = `c.error=notFound
+ `;
+   if (app.event.afterResponse?.length && !app.event.error) {
 diff --git a/dist/schema.js b/dist/schema.js
 index ba30e39e6d7594bcc8d7d03790ba39ee59180610..72e87da1a5e01d55be0b7fc1a8a49e4337520b5a 100644
 --- a/dist/schema.js
