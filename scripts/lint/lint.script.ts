@@ -40,7 +40,7 @@ const CHECKS: readonly Check[] = [
 	{
 		name: "types",
 		description: "TypeScript",
-		cmd: ["tsc", "--noEmit"],
+		cmd: [process.execPath, "check", "--no-script"],
 	},
 	{
 		name: "deadcode",

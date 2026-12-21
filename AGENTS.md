@@ -14,7 +14,7 @@ installed, ask the operator. Never hardcode a local filesystem path in this repo
 - `bun run lint [check...]`: every static check side by side in one run
   (`scripts/lint/lint.script.ts`); it reports all failures together. **There is
   no `check-types` script** — types are `bun run lint types`. Checks: `biome`,
-  `oxlint` (type-aware), `types` (`tsc --noEmit`, TS7 native checker), `deadcode`
+  `oxlint` (type-aware), `types` (`bun check --no-script`), `deadcode`
   (knip, import cycles included), `duplicates` (jscpd; budget 1% duplicated
   lines), `tests` (test-quality gate, see **Tests**), `awaits` (adjacent awaits
   without an ordered-steps explanation), `blocking` (sync whole-file/process/
