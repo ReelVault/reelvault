@@ -177,7 +177,7 @@ export class ImageProcessingService {
 		);
 	}
 
-	async replaceMetadataImage(metadataId: string, type: CatalogImageType, url: string, signal?: AbortSignal) {
+	async replaceMetadataImage(metadataId: string, type: CatalogImageType, url: string, signal?: AbortSignal, batch?: OwnerImageBatch) {
 		return await runSafely(
 			this,
 			"replaceMetadataImage",
@@ -187,9 +187,13 @@ export class ImageProcessingService {
 					fetchTarget: () => this.dependencies.getMetadataTarget(metadataId, type),
 					// A single request-path replacement takes the sharp priority lane.
 					persist: (target) =>
-						this.dependencies.downloadAndPrepare(url, { ...target, currentLocalPath: undefined }, type, type, { signal, priority: true }),
-					replace: (persisted) => this.dependencies.replaceMetadataImage(metadataId, type, persisted),
-					collectGarbage: true,
+						this.dependencies.downloadAndPrepare(url, { ...target, currentLocalPath: undefined }, type, type, {
+							signal,
+							priority: true,
+							manifestBatch: batch?.manifest,
+						}),
+					replace: (persisted) => this.replaceOrDeferMetadataImage(batch, metadataId, type, persisted),
+					collectGarbage: batch === undefined,
 				}),
 			{ logContext: { metadataId, type } },
 		);
@@ -203,11 +207,32 @@ export class ImageProcessingService {
 	): Promise<void> {
 		if ((await this.resolveArtworkPolicyForMetadata(metadataId)) !== "download") return;
 
-		await Promise.all([
-			artwork.posterPath ? this.replaceMetadataImage(metadataId, "poster", artwork.posterPath, signal) : Promise.resolve(),
-			artwork.backdropPath ? this.replaceMetadataImage(metadataId, "backdrop", artwork.backdropPath, signal) : Promise.resolve(),
-			artwork.logoPath ? this.replaceMetadataImage(metadataId, "logo", artwork.logoPath, signal) : Promise.resolve(),
-		]);
+		// One manifest write for every provided slot; each row replace waits for it.
+		const batch: OwnerImageBatch = { manifest: new ImageManifestBatch(), replaces: [] };
+		const failures: unknown[] = [];
+		const replaceOne = async (type: CatalogImageType, url: string | null | undefined) => {
+			if (!url) return;
+			try {
+				await this.replaceMetadataImage(metadataId, type, url, signal, batch);
+			} catch (error) {
+				if (signal?.aborted) throw error;
+
+				failures.push(error);
+			}
+		};
+
+		try {
+			await Promise.all([
+				replaceOne("poster", artwork.posterPath),
+				replaceOne("backdrop", artwork.backdropPath),
+				replaceOne("logo", artwork.logoPath),
+			]);
+		} finally {
+			// The manifest names every blob before any of the deferred rows is replaced;
+			// a failure only lost its own image, as when each image replaced on its own.
+			failures.push(...(await this.flushOwnerImageBatch(metadataId, batch)));
+		}
+		if (failures.length > 0) throw failures[0];
 	}
 
 	async replaceMetadataImageWithUpload(metadataId: string, type: CatalogImageType, uploaded: UploadedImage) {
@@ -379,6 +404,22 @@ export class ImageProcessingService {
 		return await resolveArtworkPolicy(filePath);
 	}
 
+	/** Inside an open batch the row replace waits for the single manifest flush; alone it runs now. */
+	private async replaceOrDeferMetadataImage(
+		batch: OwnerImageBatch | undefined,
+		metadataId: string,
+		type: CatalogImageType,
+		persisted: PersistedImageInput,
+	): Promise<void> {
+		if (!batch) {
+			await this.dependencies.replaceMetadataImage(metadataId, type, persisted);
+
+			return;
+		}
+
+		batch.replaces.push({ imageType: type, replace: () => this.dependencies.replaceMetadataImage(metadataId, type, persisted) });
+	}
+
 	/** Fetches the owner target, persists one image and hands it to the owner
 	 * repository; `collectGarbage` mirrors the callers that tick the batch GC. */
 	private async persistOwnerImage<T>({
@@ -485,9 +526,11 @@ export class ImageProcessingService {
 		}
 	}
 
-	/** Writes the batch manifest once, then runs its deferred row replaces in completion order. */
-	private async flushOwnerImageBatch(metadataId: string, batch: OwnerImageBatch): Promise<void> {
+	/** Writes the batch manifest once, then runs its deferred row replaces in completion order.
+	 * Returns the replace failures after logging each, so a caller can still report them. */
+	private async flushOwnerImageBatch(metadataId: string, batch: OwnerImageBatch): Promise<unknown[]> {
 		await batch.manifest.flush();
+		const failures: unknown[] = [];
 		for (const pending of batch.replaces) {
 			try {
 				await pending.replace();
@@ -498,8 +541,11 @@ export class ImageProcessingService {
 					imageType: pending.imageType,
 					error: errorMessage(error),
 				});
+				failures.push(error);
 			}
 		}
+
+		return failures;
 	}
 
 	private async prepareUpload(uploaded: UploadedImage, target: ImageOwnerTarget, imageType: string): Promise<PersistedOwnerImage> {

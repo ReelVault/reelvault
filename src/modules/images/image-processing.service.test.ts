@@ -149,7 +149,7 @@ const sleep = (ms: number) =>
  * download, then runs the encode stage. */
 function createDownloadStub(
 	config: ServiceConfig,
-	spies: {
+	spies: UploadSpies & {
 		downloads: Array<{
 			url: string;
 			variant: string;
@@ -184,8 +184,13 @@ function createDownloadStub(
 
 			persisted = await runEncode(config.encodeDelayMs ?? 0);
 		}
-		// Like the real pipeline: a placed image is collected into the batch when one is open.
-		options?.manifestBatch?.record(target.ownerStableKey, imageType, persisted);
+		// Like the real pipeline: a placed image is collected into the batch when one is
+		// open, otherwise it is recorded immediately.
+		if (options?.manifestBatch) {
+			options.manifestBatch.record(target.ownerStableKey, imageType, persisted);
+		} else {
+			await recordTestManifest(config, spies, target.ownerStableKey, imageType, persisted);
+		}
 
 		return persisted;
 	};
@@ -620,6 +625,27 @@ describe("ImageProcessingService owner batching", () => {
 
 		expect(spies.seasonOwners).toEqual([seasonOwner]);
 		expect(spies.episodeOwners).toEqual([episodeOwner]);
+	});
+});
+
+describe("ImageProcessingService provider artwork batching", () => {
+	test("replaceProviderArtwork writes one manifest for poster, backdrop and logo", async () => {
+		const { service, spies } = createService();
+
+		await service.replaceProviderArtwork("provider-batch", {
+			posterPath: "https://x/poster.jpg",
+			backdropPath: "https://x/backdrop.jpg",
+			logoPath: "https://x/logo.jpg",
+		});
+
+		// Bypassing the shared batch would leave the three per-image durable writes here.
+		expect(spies.manifests).toEqual([]);
+		const stored = await readImageManifest(serverConfig.paths.images, "meta:provider-batch");
+		expect(stored?.entries.toSorted((a, b) => a.imageType.localeCompare(b.imageType))).toEqual([
+			manifestEntryFor("backdrop"),
+			manifestEntryFor("logo"),
+			manifestEntryFor("poster"),
+		]);
 	});
 });
 

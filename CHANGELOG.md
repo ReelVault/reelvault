@@ -483,6 +483,7 @@
 
 ### Performance
 
+- **Provider artwork writes its manifest once instead of three times** - poster, backdrop and logo records go through one batch flush: **3 -> 1** durable manifest writes and 6 -> 2 fsyncs for one replacement, 12.09 -> 4.11 ms on local NVMe (more on SD/NAS where an fsync is ms-scale); the final manifest bytes are identical.
 - **Playback start and the combined session include read less** - the subtitle-delay lookup reuses the title id the request already loaded (**1 -> 0** statements, 0.054 -> 0.0045 ms) and `include=transcode,diagnostics` builds both from one analysis and one duration (**6 -> 4** statements, 2 -> 1 playlist stats, 0.128 -> 0.087 ms).
 - **By-id fragments and playback start skip the existence re-read** - empty artifacts/chapters fragments no longer re-check a row the request already loaded: `GET /media-files/:id?include=artifacts,chapters` **6 -> 4** statements (0.433 -> 0.330 ms) and `POST /playback-sessions` **3 -> 2** (0.232 -> 0.202 ms); if a row vanishes between the proving read and the fragment, the empty fragment now answers `[]` instead of 404.
 - **The 1.6 playback-view refusal answers with one joined read** - identity and title rating resolve in a single statement before any content read: a refused restricted profile runs **2 -> 1** statements (median 42.1 -> 30.4 us), an allowed guard **2 -> 1** (22.6 -> 17.6 us) and the full allowed view **4 -> 3** (273.0 -> 265.8 us), with the unrestricted control unchanged; responses byte-identical.

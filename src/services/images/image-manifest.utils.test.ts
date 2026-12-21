@@ -11,6 +11,7 @@ import {
 	parseImageManifest,
 	readImageManifest,
 	recordImageManifest,
+	resolveImageManifestPath,
 	writeImageManifest,
 } from "./image-manifest.utils";
 
@@ -88,6 +89,44 @@ const POSTER_V2_ENTRY: ImageManifestEntry = {
 	height: 481,
 	fileSize: 302,
 };
+// Golden bytes for poster, backdrop then logo on one owner, captured from the per-image records.
+const GOLDEN_MANIFEST = `{
+  "version": 1,
+  "ownerStableKey": "owner-golden",
+  "entries": [
+    {
+      "imageType": "poster",
+      "stableKey": "poster-key",
+      "sourceHash": "hash-poster",
+      "localPath": "/images/posters/poster-key.webp",
+      "contentType": "image/webp",
+      "width": 320,
+      "height": 480,
+      "fileSize": 333
+    },
+    {
+      "imageType": "backdrop",
+      "stableKey": "backdrop-key",
+      "sourceHash": "hash-backdrop",
+      "localPath": "/images/backdrops/backdrop-key.webp",
+      "contentType": "image/webp",
+      "width": 1280,
+      "height": 720,
+      "fileSize": 222
+    },
+    {
+      "imageType": "logo",
+      "stableKey": "logo-key",
+      "sourceHash": "hash-logo",
+      "localPath": "/images/logos/logo-key.webp",
+      "contentType": "image/webp",
+      "width": 200,
+      "height": 100,
+      "fileSize": 44
+    }
+  ]
+}
+`;
 
 const persistedFor = (input: { type: string; key: string; hash: string; size: number; width: number; height: number }) => ({
 	localPath: `/images/${input.type}/${input.key}.webp`,
@@ -260,6 +299,26 @@ describe("image manifest batch", () => {
 			ownerStableKey: "owner-s4",
 			entries: [THUMB_ENTRY, BACKDROP_ENTRY, POSTER_V2_ENTRY],
 		});
+	});
+
+	test("batch flush writes the same golden bytes as three per-image records", async () => {
+		const perImageRoot = await mkdtemp(join(tmpdir(), "reelvault-image-manifest-per-image-"));
+		try {
+			await recordImageManifest("owner-golden", "poster", POSTER, perImageRoot);
+			await recordImageManifest("owner-golden", "backdrop", BACKDROP, perImageRoot);
+			await recordImageManifest("owner-golden", "logo", LOGO, perImageRoot);
+
+			const batch = new ImageManifestBatch(root);
+			batch.record("owner-golden", "poster", POSTER);
+			batch.record("owner-golden", "backdrop", BACKDROP);
+			batch.record("owner-golden", "logo", LOGO);
+			await batch.flush();
+
+			expect(await Bun.file(resolveImageManifestPath(perImageRoot, "owner-golden")).text()).toBe(GOLDEN_MANIFEST);
+			expect(await Bun.file(resolveImageManifestPath(root, "owner-golden")).text()).toBe(GOLDEN_MANIFEST);
+		} finally {
+			await removeTree(perImageRoot);
+		}
 	});
 });
 
