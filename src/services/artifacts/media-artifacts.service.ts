@@ -6,6 +6,7 @@ import type { ArtifactCreationCandidate } from "@reelvault/sdk/plugin";
 import { file } from "bun";
 
 import { serverConfig } from "@/config/server/server.config";
+import { MINUTE } from "@/config/server/server.constants";
 import type { InferTable } from "@/integrations/drizzle-orm/database.types";
 import { forEachChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { createLocalStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
@@ -30,6 +31,10 @@ import { getStorageHealthPort, storageUnavailableError } from "@/utils/storage/s
 type MediaArtifactRow = InferTable<"mediaArtifacts">;
 
 const VALID_ARTIFACT_KINDS: ReadonlySet<string> = new Set(playbackArtifactKinds);
+
+/** A stored artifact row never changes in place; the TTL only bounds an invalidation that was missed. */
+const ARTIFACT_ROW_CACHE_TTL_MS = 30 * MINUTE;
+const ARTIFACT_ROW_CACHE_MAX_ENTRIES = 5000;
 
 /** A `beforeArtifactCreate` hook may rename the kind, never move the artifact or change its size. */
 function assertValidArtifactCandidate(original: ArtifactCreationCandidate, candidate: ArtifactCreationCandidate): void {
@@ -105,6 +110,16 @@ class MediaArtifactsService {
 		ttlMs: 10_000,
 		maxSize: 1,
 		name: "artifact-owner-kind-counts",
+	});
+	/**
+	 * Rows served by artifact GETs. Every row mutation goes through this service
+	 * (delete, write, adoption) and drops its ids; external cleanups call
+	 * `invalidateByteTotals`, which clears this too. The TTL bounds a missed one.
+	 */
+	private readonly artifactRows = new MemoryCache<MediaArtifactRow | undefined>({
+		ttlMs: ARTIFACT_ROW_CACHE_TTL_MS,
+		maxSize: ARTIFACT_ROW_CACHE_MAX_ENTRIES,
+		name: "artifact-rows",
 	});
 	/** Per-owner write serialisation for the quota check-then-write window. */
 	private readonly writeLocks = new KeyedMutex();
@@ -277,6 +292,8 @@ class MediaArtifactsService {
 		// must not poison the cached total.
 		this.publishByteTotal(ownerId, byteTotalGeneration, bytesAfterWrite);
 		this.ownerKindCounts.clear();
+		// A regeneration reuses the id; a row cached before this insert must not survive it.
+		this.artifactRows.delete(id);
 
 		return this.toPublicArtifact(storedArtifact);
 	}
@@ -367,6 +384,7 @@ class MediaArtifactsService {
 			for (const row of rows) insertedBytes += specSizesById.get(row.id) ?? 0;
 			this.publishByteTotal(ownerId, byteTotalGeneration, baseBytes + insertedBytes);
 			this.ownerKindCounts.clear();
+			for (const spec of specs) this.artifactRows.delete(spec.id);
 
 			return rows.map((row) => this.toPublicArtifact(row));
 		});
@@ -465,6 +483,7 @@ class MediaArtifactsService {
 							artifacts.map((artifact) => artifact.id),
 							async (ids) => {
 								await mediaArtifactsRepository.delete({ ids });
+								for (const id of ids) this.artifactRows.delete(id);
 							},
 						);
 						await this.removeStorageFiles(artifacts.map((artifact) => artifact.storageKey));
@@ -481,7 +500,7 @@ class MediaArtifactsService {
 	}
 
 	async findFile(mediaFileId: string, artifactId: string): Promise<{ artifact: PlaybackArtifact; file: Blob } | null> {
-		const artifact = await mediaArtifactsRepository.findById(artifactId);
+		const artifact = await this.artifactRows.getOrSet(artifactId, async () => await mediaArtifactsRepository.findById(artifactId));
 		if (!artifact || artifact.mediaFileId !== mediaFileId) return null;
 
 		const artifactPath = this.storagePath(artifact.storageKey);
@@ -493,7 +512,7 @@ class MediaArtifactsService {
 		if (!stats?.isFile()) return null;
 		let allowedRoots: readonly string[] = [serverConfig.paths.artifacts];
 		if (isSidecarStorageKey(artifact.storageKey)) {
-			allowedRoots = (await librariesRepository.findActiveLibraryPaths()).map((libraryPath) => libraryPath.path);
+			allowedRoots = (await librariesRepository.findActiveLibraryPathsCached()).map((libraryPath) => libraryPath.path);
 		}
 		const confined = await resolveConfinedRealPath(artifactPath, allowedRoots);
 		if (confined.status !== "confined") return null;
@@ -573,8 +592,9 @@ class MediaArtifactsService {
 		}
 
 		// Every caller removes rows outside this service, so the overview's
-		// owner/kind counts moved too.
+		// owner/kind counts and the GET row cache moved too.
 		this.ownerKindCounts.clear();
+		this.artifactRows.clear();
 		if (!ownerIds) this.dropAllByteTotals();
 	}
 

@@ -11,7 +11,7 @@ import type { LocalCreateLibrary, LocalLibraryWithRelations, LocalUpdateLibrary 
 import { clearStatsCaches, libraries } from "./libraries-tables.utils";
 import type { LibraryStatsCaches } from "./libraries.types";
 import { replacePaths } from "./paths.writer";
-import { findById } from "./reads.reader";
+import { findById, invalidateActiveLibraryPaths } from "./reads.reader";
 
 export interface LibraryCreateParams<F extends string> {
 	values: LocalCreateLibrary;
@@ -58,6 +58,7 @@ export async function update(caches: LibraryStatsCaches, { primaryId, values, tx
 	});
 
 	clearStatsCaches(caches);
+	invalidateActiveLibraryPaths();
 }
 
 /**
@@ -115,6 +116,7 @@ export async function create<F extends string>(
 		});
 	});
 	clearStatsCaches(caches);
+	invalidateActiveLibraryPaths();
 
 	return result;
 }

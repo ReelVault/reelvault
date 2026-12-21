@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { Elysia } from "elysia";
 
+import { adminFragments } from "@/api/middleware/auth/auth.middleware";
 import { responseCacheMiddleware } from "@/api/middleware/cache/response-cache.middleware";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -11,6 +12,7 @@ import { profilesRepository } from "@/repositories/users/profiles/profiles.repos
 import { apiKeysService } from "@/services/admin/access/api-keys.service";
 import { mediaService } from "@/services/media/media-files/media-files.service";
 import { trickplayAdminService } from "@/services/trickplay/trickplay-admin.service";
+import { resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
 import { mediaFilesRefreshAllWorker } from "@/workers/definitions/media/media-files-refresh-all.worker";
 import { workerService } from "@/workers/worker.service";
@@ -18,6 +20,7 @@ import { workerService } from "@/workers/worker.service";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import { insertMovieMediaFile } from "../../../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../../tests/helpers/module-mock.helper";
 import { insertPlaybackProgress } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { mediaFilesRoutes } from "./media-files.routes";
@@ -35,6 +38,7 @@ beforeEach(async () => {
 
 afterEach(() => {
 	for (const stub of stubs.splice(0)) stub.restore();
+	restoreModuleMocks();
 	profilesRepository.invalidateCached("profile-1");
 });
 
@@ -522,4 +526,40 @@ test("trickplay previews are removed from the media file path", async () => {
 
 	expect(response.status).toBe(200);
 	expect(await response.json()).toEqual({ mediaFiles: 1, artifacts: 2, dryRun: false });
+});
+
+test("the list evaluates the admin fragment check once for the page, not once per row", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	for (const id of ["hoist-a", "hoist-b", "hoist-c"]) await insertMovieMediaFile(client(), `/media/${id}.mkv`, `meta-${id}`);
+	let calls = 0;
+	const realAdminFragments = adminFragments;
+	mockModuleWithRealExports("@/api/middleware/auth/auth.middleware", {
+		adminFragments: (...args: Parameters<typeof adminFragments>) => {
+			calls++;
+			return realAdminFragments(...args);
+		},
+	});
+
+	const response = await app.handle(mediaFileListRequest("?limit=10"));
+
+	expect(response.status).toBe(200);
+	expect(calls).toBe(1);
+});
+
+test("the by-id GET resolves the active profile policy once", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const mediaFileId = await insertMovieMediaFile(client(), "/media/policy-once.mkv");
+	let calls = 0;
+	const realResolveProfilePolicy = resolveProfilePolicy;
+	mockModuleWithRealExports("@/services/users/profiles/profile-policy.service", {
+		resolveProfilePolicy: async (...args: Parameters<typeof resolveProfilePolicy>) => {
+			calls++;
+			return await realResolveProfilePolicy(...args);
+		},
+	});
+
+	const response = await app.handle(mediaFileRequest(mediaFileId));
+
+	expect(response.status).toBe(200);
+	expect(calls).toBe(1);
 });

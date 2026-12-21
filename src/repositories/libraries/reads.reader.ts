@@ -19,6 +19,7 @@ import { selectManyWithFields } from "@/integrations/drizzle-orm/query/table-acc
 import { findPageWithQueryMap } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
 import type { ProjectedSelectParams } from "@/integrations/drizzle-orm/query/table-access/table-access.types";
 import { defineFindByIdForRead } from "@/repositories/shared/find-by-id-for-read.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
 import type { LocalLibraryFilters, LocalLibraryType, LocalLibraryWithRelations } from "@/utils/media/library.types";
 
 import { libraries } from "./libraries-tables.utils";
@@ -74,6 +75,17 @@ export interface LibraryPathPolicies {
 	readonly libraryNfoCaseInsensitive?: boolean | null;
 }
 
+/**
+ * The whole active path list is one value: every read wants all of it, and a
+ * write drops it. The cache's own generation keeps a load started before a
+ * write from storing its stale result after the invalidation.
+ */
+const activeLibraryPathsCache = new MemoryCache<LibraryPathPolicies[]>({
+	ttlMs: -1,
+	maxSize: 1,
+	name: "active-library-paths",
+});
+
 /** Active library paths with both path-level and library-level policy overrides. */
 export async function findActiveLibraryPaths(): Promise<LibraryPathPolicies[]> {
 	const client = databaseFactory.getClient();
@@ -108,6 +120,23 @@ export async function findActiveLibraryPaths(): Promise<LibraryPathPolicies[]> {
 		.from(schema.libraryPaths)
 		.innerJoin(schema.libraries, eq(schema.libraryPaths.libraryId, schema.libraries.id))
 		.where(eq(schema.libraryPaths.isActive, true));
+}
+
+/**
+ * The active paths for hot per-request reads (artifact GETs resolve a sidecar
+ * key against them on every request). Callers that must observe a path change
+ * the moment it is written keep the live read above; this one is dropped by
+ * every library or path write, and the cache's generation keeps a load started
+ * before that write from storing its stale result after it. The returned list
+ * is shared with other callers and must be treated as read-only.
+ */
+export async function findActiveLibraryPathsCached(): Promise<LibraryPathPolicies[]> {
+	return await activeLibraryPathsCache.getOrSet("active", findActiveLibraryPaths);
+}
+
+/** Drops the cached active paths after a library or path write committed. */
+export function invalidateActiveLibraryPaths(): void {
+	activeLibraryPathsCache.delete("active");
 }
 
 /** Ids of every library, so scan-all can queue them. */

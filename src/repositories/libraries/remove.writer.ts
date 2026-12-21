@@ -14,6 +14,7 @@ import { DomainError } from "@/utils/errors/domain.errors";
 
 import { clearStatsCaches } from "./libraries-tables.utils";
 import type { LibraryStatsCaches } from "./libraries.types";
+import { invalidateActiveLibraryPaths } from "./reads.reader";
 
 type DeleteOperation = typeof schema.libraryDeleteOperations.$inferSelect;
 
@@ -222,6 +223,7 @@ export async function* streamLibraryDeletePages(
 	await deleteLibraryRows(libraryId);
 
 	clearStatsCaches(caches);
+	invalidateActiveLibraryPaths();
 
 	return result;
 }

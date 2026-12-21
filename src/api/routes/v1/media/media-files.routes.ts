@@ -213,7 +213,9 @@ export const mediaFilesRoutes = new Elysia({
 			const [page, policy] = await Promise.all([mediaService.getAll(query, profile?.id, included), resolveProfilePolicy(profile?.id)]);
 			const context = toResourceActionContext(user, profile, serverCapabilitiesService.get(), policy, apiKey?.scope);
 			const extra = await mediaFileListFragments(page.data, included, profile?.id);
-			const data = page.data.map((row) => mediaFileListRow(row, included, context, extra, adminFragments(user, apiKey, policy)));
+			// Nothing in the check varies per row, so it runs once for the page.
+			const canSeeAdminFragments = adminFragments(user, apiKey, policy);
+			const data = page.data.map((row) => mediaFileListRow(row, included, context, extra, canSeeAdminFragments));
 			return { ...page, data };
 		},
 		{
@@ -435,10 +437,8 @@ export const mediaFilesRoutes = new Elysia({
 		"/:mediaFileId",
 		async ({ params, query, user, profile, apiKey }) => {
 			const included = parseMetadataIncludes(query.include, MEDIA_FILE_INCLUDE_NAMES);
-			const [policy] = await Promise.all([
-				resolveProfilePolicy(profile?.id),
-				assertMediaFileVisibleToProfile(profile?.id, params.mediaFileId),
-			]);
+			const policy = await resolveProfilePolicy(profile?.id);
+			await assertMediaFileVisibleToProfile(profile?.id, params.mediaFileId, policy);
 			const entity = await mediaService.getById(
 				params.mediaFileId,
 				query,

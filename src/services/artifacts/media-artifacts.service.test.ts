@@ -9,6 +9,7 @@ import { file } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { mediaArtifactsRepository } from "@/repositories/artifacts/media-artifacts.repository";
+import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { pluginHookBus } from "@/system/extensions/plugin.hooks";
 import { PromiseTimeoutError } from "@/utils/async/promise.utils";
@@ -21,7 +22,7 @@ import { mediaArtifactsService } from "./media-artifacts.service";
 
 // Artifacts are written to the migrated test database and to the test artifacts root.
 // The only stub is the event bus, so the published events can be read back in order.
-const db = useTestDatabase();
+const db = useTestDatabase({ queryStats: true });
 const stubs: MethodStub[] = [];
 
 beforeEach(async () => {
@@ -1075,6 +1076,124 @@ describe("mediaArtifactsService.findFile confinement", () => {
 			expect(await mediaArtifactsService.findFile(mediaFileId, artifactId)).toBeNull();
 		} finally {
 			await rm(directory, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("mediaArtifactsService.findFile row cache", () => {
+	async function writeChapters(mediaFileId: string) {
+		return await mediaArtifactsService.write("core", {
+			mediaFileId,
+			kind: "chapters",
+			contentType: "text/vtt",
+			content: bytes("WEBVTT\n"),
+		});
+	}
+
+	test("a repeated artifact GET executes no second row read", async () => {
+		const mediaFileId = await seedMediaFile();
+		const written = await writeChapters(mediaFileId);
+
+		db.resetStatements();
+		await mediaArtifactsService.findFile(mediaFileId, written.id);
+		const firstReads = db.statements();
+		db.resetStatements();
+		await mediaArtifactsService.findFile(mediaFileId, written.id);
+		const secondReads = db.statements();
+
+		expect(firstReads).toBe(1);
+		expect(secondReads).toBe(0);
+	});
+
+	test("a deleted artifact is not served from its cached row", async () => {
+		const mediaFileId = await seedMediaFile();
+		const written = await writeChapters(mediaFileId);
+		expect((await mediaArtifactsService.findFile(mediaFileId, written.id))?.artifact.id).toBe(written.id);
+		// The rows are deleted but the blob cleanup fails, so only a stale row cache could still serve it.
+		stubs.push(stubMethod(mediaArtifactsService, "removeStorageFiles", async () => undefined));
+
+		await mediaArtifactsService.deleteByMediaFileIdAndKind(mediaFileId, "chapters", "core");
+
+		expect(await mediaArtifactsService.findFile(mediaFileId, written.id)).toBeNull();
+	});
+
+	test("a row removed by an external cleanup is not served after its invalidation", async () => {
+		const mediaFileId = await seedMediaFile();
+		const written = await writeChapters(mediaFileId);
+		expect((await mediaArtifactsService.findFile(mediaFileId, written.id))?.artifact.id).toBe(written.id);
+		// The scanner removes rows itself, then drops the service's caches.
+		await mediaArtifactsRepository.delete({ ids: [written.id] });
+		await mediaArtifactsService.invalidateByteTotals();
+
+		expect(await mediaArtifactsService.findFile(mediaFileId, written.id)).toBeNull();
+	});
+
+	test("a regenerated artifact under the same id serves the new row", async () => {
+		const mediaFileId = await seedMediaFile();
+		const storage = { artifactId: "sprite-stable", storageKey: `${mediaFileId}/sprite-stable` };
+		const first = await mediaArtifactsService.write(
+			"core",
+			{ mediaFileId, kind: "trickplay", contentType: "image/webp", content: bytes("first") },
+			{ storage },
+		);
+		expect((await mediaArtifactsService.findFile(mediaFileId, first.id))?.artifact.contentType).toBe("image/webp");
+
+		await mediaArtifactsService.deleteByMediaFileIdAndKind(mediaFileId, "trickplay", "core");
+		const second = await mediaArtifactsService.write(
+			"core",
+			{ mediaFileId, kind: "trickplay", contentType: "text/vtt", content: bytes("WEBVTT\n") },
+			{ storage },
+		);
+
+		expect((await mediaArtifactsService.findFile(mediaFileId, second.id))?.artifact.contentType).toBe("text/vtt");
+	});
+
+	test("an artifact written under an id that was read as missing is served", async () => {
+		const mediaFileId = await seedMediaFile();
+		const storage = { artifactId: "late-sprite", storageKey: `${mediaFileId}/late-sprite` };
+		// A client asked for the id before the generation wrote it: the miss is cached too.
+		expect(await mediaArtifactsService.findFile(mediaFileId, storage.artifactId)).toBeNull();
+
+		await mediaArtifactsService.write(
+			"core",
+			{ mediaFileId, kind: "trickplay", contentType: "text/vtt", content: bytes("WEBVTT\n") },
+			{ storage },
+		);
+
+		expect((await mediaArtifactsService.findFile(mediaFileId, storage.artifactId))?.artifact.id).toBe("late-sprite");
+	});
+
+	test("a removed library path stops serving its sidecar artifact", async () => {
+		const mediaFileId = await seedMediaFile();
+		const [library] = await db.client().select({ id: schema.libraries.id }).from(schema.libraries).limit(1);
+		if (!library) throw new Error("Expected the seeded library");
+		const libraryRoot = await mkdtemp(join(tmpdir(), "reelvault-sidecar-paths-"));
+		const sidecarDir = join(libraryRoot, ".reelvault-trickplay");
+		await mkdir(sidecarDir, { recursive: true });
+		const artifactId = "sidecar-paths";
+		await writeFile(join(sidecarDir, artifactId), "WEBVTT\n");
+		await db.client().insert(schema.libraryPaths).values({ libraryId: library.id, path: libraryRoot, stableKey: "sidecar-paths" });
+		await db
+			.client()
+			.insert(schema.mediaArtifacts)
+			.values({
+				id: artifactId,
+				stableKey: `seeded-${artifactId}`,
+				mediaFileId,
+				pluginId: "core",
+				kind: "trickplay",
+				contentType: "text/vtt",
+				storageKey: `trickplay/sidecar/${Buffer.from(sidecarDir).toString("base64url")}/${artifactId}`,
+			});
+
+		try {
+			expect((await mediaArtifactsService.findFile(mediaFileId, artifactId))?.artifact.id).toBe(artifactId);
+
+			await librariesRepository.update({ primaryId: library.id, values: { paths: [] } });
+
+			expect(await mediaArtifactsService.findFile(mediaFileId, artifactId)).toBeNull();
+		} finally {
+			await rm(libraryRoot, { recursive: true, force: true });
 		}
 	});
 });

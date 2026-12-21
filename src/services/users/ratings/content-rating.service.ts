@@ -196,12 +196,17 @@ export async function mediaFileAccessRefusals(
 
 /**
  * The route-level form of {@link assertMediaFileAllowedForProfile} for reads that carry only a profile id:
- * a request without a profile has no ceiling to apply.
+ * a request without a profile has no ceiling to apply. A caller that already resolved the policy
+ * passes it in, so the same request does not resolve it twice.
  */
-export async function assertMediaFileVisibleToProfile(profileId: string | undefined, mediaFileId: string): Promise<void> {
+export async function assertMediaFileVisibleToProfile(
+	profileId: string | undefined,
+	mediaFileId: string,
+	policy?: Pick<ResolvedProfilePolicy, "allowedRatings" | "includeUnrated">,
+): Promise<void> {
 	if (profileId === undefined) return;
 
-	await assertMediaFileAllowedForProfile(profileId, mediaFileId, await resolveProfilePolicy(profileId));
+	await assertMediaFileAllowedForProfile(profileId, mediaFileId, policy ?? (await resolveProfilePolicy(profileId)));
 }
 
 /**

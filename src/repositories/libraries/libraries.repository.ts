@@ -19,6 +19,7 @@ import { writeOrder } from "./order.writer";
 import {
 	createFindByIdForRead,
 	findActiveLibraryPaths,
+	findActiveLibraryPathsCached,
 	findAllIds,
 	findById,
 	findHealthPaths,
@@ -48,6 +49,11 @@ const overrides = {
 
 	async findActiveLibraryPaths(): Promise<LibraryPathPolicies[]> {
 		return await findActiveLibraryPaths();
+	},
+
+	/** The same list for per-request hot reads, dropped on every library or path write. */
+	async findActiveLibraryPathsCached(): Promise<LibraryPathPolicies[]> {
+		return await findActiveLibraryPathsCached();
 	},
 
 	/** Ids of every library, so scan-all can queue them. */
