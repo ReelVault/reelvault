@@ -20,7 +20,13 @@
  * Plans are machine/SQLite-version specific — compare runs from the same box.
  */
 
+import type { MediaFileFilters } from "@reelvault/sdk/common";
 import { printTable, suiteArgs, task } from "benchkit";
+import type { DatabaseFactory } from "@/integrations/drizzle-orm/database.factory";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { buildOrderBy, buildWhereConditions, resolveSortOrder } from "@/integrations/drizzle-orm/query/parsing/query.parser";
+import { applySorting, withTiebreaker } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
+import { mediaFileQueryMap } from "@/repositories/media/media-files.utils";
 import { isRecord } from "@/utils/types/type.utils";
 import { benchDb } from "./lib/db.fixture";
 
@@ -36,10 +42,16 @@ export const meta = { description: "EXPLAIN QUERY PLAN audit (flags TEMP B-TREE 
 /** Pending worker jobs seeded so the claim query has a realistic backlog to scan. */
 const WORKER_ROWS = 10_000;
 
-interface QueryCase {
+/** The bench's connection, used to render real query-builder statements to SQL. */
+type BenchClient = ReturnType<DatabaseFactory["getClient"]>;
+
+/** A Drizzle statement rendered to the SQL and bind values SQLite actually receives. */
+interface BuiltQuery {
+	toSQL(): { sql: string; params: unknown[] };
+}
+
+interface QueryCaseOptions {
 	name: string;
-	sql: string;
-	params?: ReadonlyArray<string | number>;
 	/** Flag is expected and accepted (computed sort, cached consumer) — does not fail --strict. */
 	knownStructural?: boolean;
 	/** Unindexed on purpose: the write cost outweighs the rare read — does not fail --strict. */
@@ -55,6 +67,14 @@ interface QueryCase {
 	 */
 	rejectIndexWalk?: boolean;
 }
+
+/**
+ * A hand-written statement, or SQL built from the production query builders at
+ * run time. A hand-written copy can pin a plan production never sends; the
+ * built form cannot.
+ */
+type QueryCase = QueryCaseOptions &
+	({ sql: string; params?: ReadonlyArray<string | number> } | { build: (client: BenchClient) => BuiltQuery });
 
 interface PlanRow {
 	detail: string;
@@ -580,6 +600,28 @@ function buildFilterCases(rows: number, now: number, metadataColumns: string): Q
 	];
 }
 
+/**
+ * The production media-file page statement: `mediaFileQueryMap` parsed by the
+ * same where/order/tiebreaker pipeline `findPageWithQueryMap` and
+ * `findOffsetPage` run, so the plan audited here is the plan the repository
+ * sends. `MediaFileFilters` values are request-driven, exactly as on the route.
+ */
+function mediaFilePage(client: BenchClient, filters: MediaFileFilters) {
+	const where = buildWhereConditions(filters, mediaFileQueryMap.filters);
+	const orderBy = buildOrderBy(undefined, mediaFileQueryMap.orderBy, mediaFileQueryMap.defaults);
+	const tiebreakerOrder = resolveSortOrder(undefined, mediaFileQueryMap.defaults);
+	const ordered = orderBy
+		? withTiebreaker(orderBy, schema.mediaFiles.id, tiebreakerOrder)
+		: applySorting(schema.mediaFiles.id, tiebreakerOrder);
+
+	return client
+		.select({ id: schema.mediaFiles.id, fileName: schema.mediaFiles.fileName })
+		.from(schema.mediaFiles)
+		.where(where)
+		.orderBy(ordered)
+		.limit(50);
+}
+
 /** Media-file filter shapes, including the rare-value partial-index pages. */
 function buildMediaFileFilterCases(): QueryCase[] {
 	return [
@@ -598,23 +640,23 @@ function buildMediaFileFilterCases(): QueryCase[] {
 		{
 			// enabled=1 is the common value: the broad (created_at, id) index is
 			// the right plan and a partial twin would only duplicate it.
-			name: "1.4.0 media files enabled filter (common value)",
-			sql: "SELECT id, file_name FROM media_files WHERE is_enabled = 1 ORDER BY created_at DESC, id DESC LIMIT 50",
+			name: "1.4.0 media files enabled filter (real builder, common value)",
+			build: (client) => mediaFilePage(client, { isEnabled: true }),
 		},
 		{
 			// default=1 is a small subset; without the partial index the page
 			// walks the whole created_at index before the LIMIT.
-			name: "1.4.0 media files default filter (index-hardening)",
+			name: "1.4.0 media files default filter (real builder, index-hardening)",
 			requireIndex: "media_files_default_created_idx",
 			rejectIndexWalk: true,
-			sql: "SELECT id, file_name FROM media_files WHERE is_default = 1 ORDER BY created_at DESC, id DESC LIMIT 50",
+			build: (client) => mediaFilePage(client, { isDefault: true }),
 		},
 		{
 			// disabled=0 is rare; a broad index walk visits nearly every file.
-			name: "1.4.0 media files disabled filter (index-hardening)",
+			name: "1.4.0 media files disabled filter (real builder, index-hardening)",
 			requireIndex: "media_files_disabled_created_idx",
 			rejectIndexWalk: true,
-			sql: "SELECT id, file_name FROM media_files WHERE is_enabled = 0 ORDER BY created_at DESC, id DESC LIMIT 50",
+			build: (client) => mediaFilePage(client, { isEnabled: false }),
 		},
 		{
 			name: "1.4.0 media files container filter",
@@ -723,16 +765,30 @@ const database = benchDb({
 	},
 });
 
+/**
+ * Drizzle's `toSQL()` types bind values as `unknown[]`; these statements bind
+ * only strings and numbers, so anything else is rejected instead of asserted
+ * into a narrower type.
+ */
+function bindValues(params: readonly unknown[]): Array<string | number> {
+	return params.map((param) => {
+		if (typeof param === "string" || typeof param === "number") return param;
+		throw new Error(`Unsupported bind parameter: ${typeof param}`);
+	});
+}
+
 task("query-plan audit", async () => {
 	const factory = (await database()).factory;
 	const db = factory.sqlite;
+	const client = factory.getClient();
 	const cases = buildCases(args.rows, Date.now());
 	const results: PlanResult[] = [];
 
 	for (const queryCase of cases) {
+		const built = "build" in queryCase ? queryCase.build(client).toSQL() : { sql: queryCase.sql, params: queryCase.params ?? [] };
 		const planRows: PlanRow[] = db
-			.query(`EXPLAIN QUERY PLAN ${queryCase.sql}`)
-			.all(...(queryCase.params ?? []))
+			.query(`EXPLAIN QUERY PLAN ${built.sql}`)
+			.all(...bindValues(built.params))
 			.map((row) => ({ detail: isRecord(row) && typeof row.detail === "string" ? row.detail : "" }));
 		results.push({
 			name: queryCase.name,

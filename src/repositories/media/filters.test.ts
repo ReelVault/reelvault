@@ -1,8 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import type { MediaFileFilters, MediaFileSorting } from "@reelvault/sdk/common";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { buildOrderBy, buildWhereConditions, resolveSortOrder } from "@/integrations/drizzle-orm/query/parsing/query.parser";
+import { withTiebreaker } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
 import { refreshDefaultVideoHeight } from "@/repositories/media/media-files/default-video-height.writer";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
+import { mediaFileQueryMap } from "@/repositories/media/media-files.utils";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 
 const db = useTestDatabase();
@@ -108,6 +111,38 @@ async function matchingIds(query: MediaFileFilters & MediaFileSorting): Promise<
 	return page.data.map((file) => file.id);
 }
 
+/**
+ * The exact where/order the media-file page sends for one filter set, rendered
+ * as EXPLAIN output: the real query map through the same parser and tiebreaker
+ * `findPageWithQueryMap`/`findOffsetPage` apply.
+ *
+ * Bind values are passed through with their real types: EXPLAIN plans the
+ * statement for the bound values, so stringifying a numeric flag would show a
+ * plan the page never gets.
+ */
+function filterPlan(query: MediaFileFilters & MediaFileSorting): string {
+	const where = buildWhereConditions(query, mediaFileQueryMap.filters);
+	const orderBy = buildOrderBy(undefined, mediaFileQueryMap.orderBy, mediaFileQueryMap.defaults);
+	if (!orderBy) throw new Error("The media file query map has no default order");
+	const ordered = withTiebreaker(orderBy, schema.mediaFiles.id, resolveSortOrder(undefined, mediaFileQueryMap.defaults));
+	const built = db.client().select({ id: schema.mediaFiles.id }).from(schema.mediaFiles).where(where).orderBy(ordered).limit(50).toSQL();
+
+	return db
+		.sqlite()
+		.query(`EXPLAIN QUERY PLAN ${built.sql}`)
+		.all(...bindableValues(built.params))
+		.map((row) => String((row as { detail: unknown }).detail))
+		.join(" ");
+}
+
+/** Drizzle types bind values as `unknown[]`; these statements bind only scalar SQLite values. */
+function bindableValues(params: readonly unknown[]): Array<string | number | boolean | null> {
+	return params.map((param) => {
+		if (typeof param === "string" || typeof param === "number" || typeof param === "boolean" || param === null) return param;
+		throw new Error(`Unsupported bind parameter: ${typeof param}`);
+	});
+}
+
 describe("media file text and flag filters", () => {
 	test("q finds a file by a literal part of its name", async () => {
 		await seedFiles();
@@ -177,6 +212,58 @@ describe("media file text and flag filters", () => {
 		expect(await matchingIds({ isDefault: true })).toEqual(["file-a"]);
 		expect(await matchingIds({ isDefault: "false" })).toEqual(["file-b", "file-c"]);
 		expect(await matchingIds({ isEnabled: "false" })).toEqual(["file-b"]);
+	});
+});
+
+describe("media file flag filter plans", () => {
+	/**
+	 * A catalog-sized population for the flag plans: the partial index is only
+	 * preferred over the broad created-at index when the rare subset is rare.
+	 * `ANALYZE` gives the planner the statistics production maintenance does.
+	 */
+	async function seedFlagVolume(): Promise<void> {
+		await seedFiles();
+		const client = db.client();
+		const [base] = await client
+			.select({ movieId: schema.mediaFiles.movieId, metadataId: schema.mediaFiles.metadataId })
+			.from(schema.mediaFiles)
+			.limit(1);
+		if (!base?.movieId) throw new Error("The flag fixtures were not seeded");
+		await client.insert(schema.mediaFiles).values(
+			Array.from({ length: 500 }, (_, index) => ({
+				libraryId: LIBRARY_ID,
+				metadataId: base.metadataId,
+				movieId: base.movieId,
+				filePath: `/media/flag-volume-${index}.mkv`,
+				fileName: `flag-volume-${index}.mkv`,
+				isDefault: false,
+				isEnabled: true,
+				createdAt: new Date(Date.UTC(2024, 5, 1) + index * 1000),
+			})),
+		);
+		db.sqlite().run("ANALYZE");
+	}
+
+	// The rare-value filters are the reason the partial indexes exist: the page
+	// must read them, not walk the broad created-at index to the LIMIT. These
+	// build the real page statement, so a filter that stops matching its index
+	// predicate fails here instead of only in a hand-written SQL copy.
+	test("the default filter reads the default partial index instead of walking created-at", async () => {
+		await seedFlagVolume();
+
+		const plan = filterPlan({ isDefault: true });
+
+		expect(plan).toContain("media_files_default_created_idx");
+		expect(plan).not.toContain("media_files_created_at_id_idx");
+	});
+
+	test("the disabled filter reads the disabled partial index instead of walking created-at", async () => {
+		await seedFlagVolume();
+
+		const plan = filterPlan({ isEnabled: false });
+
+		expect(plan).toContain("media_files_disabled_created_idx");
+		expect(plan).not.toContain("media_files_created_at_id_idx");
 	});
 });
 
