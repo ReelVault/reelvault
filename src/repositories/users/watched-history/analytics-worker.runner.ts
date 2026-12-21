@@ -20,6 +20,12 @@ import { computeInsights, computeWrapped, type InsightsComputation, type Wrapped
 const logger = createLogger("WatchedHistoryAnalytics");
 /** Generous ceiling: the same compute runs inline without a bound, and a slow host only stretches it. */
 const ANALYTICS_WORKER_TIMEOUT_MS = 60_000;
+/**
+ * An idle worker is terminated after this long, like the discover read worker.
+ * Measured: the idle worker retains ~51 MiB RSS, while a cold spawn plus module
+ * graph costs ~75 ms on the next compute (a cached admin page, so rare).
+ */
+const ANALYTICS_WORKER_IDLE_TIMEOUT_MS = 120_000;
 
 /** The slice of `Worker` the compute drives. */
 export interface AnalyticsWorker {
@@ -34,6 +40,10 @@ export interface AnalyticsWorkerOptions {
 	/** Test seam: the database file the worker reads, when the caller's data does not live at the server's path. */
 	databasePath?: string | undefined;
 	timeoutMs?: number | undefined;
+	/** Test seam: the worker factory, so a test can count spawns; the default spawns the real analytics worker. */
+	createWorker?: (() => AnalyticsWorker) | undefined;
+	/** Test seam: the idle deadline of the shared worker. */
+	idleTimeoutMs?: number | undefined;
 }
 
 interface PendingTask {
@@ -45,13 +55,16 @@ interface PendingTask {
  * One worker for the process, reused across cache misses: a fresh worker pays
  * its whole module graph (~60 ms) on every compute, which would make a 100 ms
  * compute three times slower than inline. Tasks run one at a time, so a reply
- * always belongs to the task in flight.
+ * always belongs to the task in flight. The worker is terminated once it idles.
  */
 interface WorkerSession {
 	worker: AnalyticsWorker;
 	pending: Map<number, PendingTask>;
 	nextTaskId: number;
 	tail: Promise<void>;
+	/** Tasks waiting or in flight; the idle timer only runs while it is zero. */
+	queued: number;
+	idleTimer: ReturnType<typeof setTimeout> | null;
 }
 
 let session: WorkerSession | undefined;
@@ -74,18 +87,41 @@ function failSession(failed: WorkerSession, error: Error): void {
 	if (session !== failed) return;
 
 	session = undefined;
+	clearIdleTimer(failed);
 	failed.worker.terminate();
 	for (const pending of failed.pending.values()) pending.reject(error);
 	failed.pending.clear();
 }
 
-function getSession(): WorkerSession {
+function clearIdleTimer(current: WorkerSession): void {
+	if (!current.idleTimer) return;
+
+	clearTimeout(current.idleTimer);
+	current.idleTimer = null;
+}
+
+/** Retires the shared worker once no task is queued, so a rare compute does not retain it for the process life. */
+function scheduleIdleTermination(current: WorkerSession, idleTimeoutMs: number): void {
+	if (session !== current || current.queued > 0) return;
+
+	clearIdleTimer(current);
+	current.idleTimer = setTimeout(() => {
+		current.idleTimer = null;
+		if (session !== current || current.queued > 0) return;
+
+		session = undefined;
+		current.worker.terminate();
+	}, idleTimeoutMs);
+	current.idleTimer.unref();
+}
+
+function getSession(options: AnalyticsWorkerOptions): WorkerSession {
 	if (session) return session;
 
-	const worker = createAnalyticsWorker();
+	const worker = (options.createWorker ?? createAnalyticsWorker)();
 	// The worker must never hold the process open; an unfinished compute dies with the server.
 	worker.unref?.();
-	const created: WorkerSession = { worker, pending: new Map(), nextTaskId: 1, tail: Promise.resolve() };
+	const created: WorkerSession = { worker, pending: new Map(), nextTaskId: 1, tail: Promise.resolve(), queued: 0, idleTimer: null };
 	worker.addEventListener("message", (event) => {
 		const pending = created.pending.get(event.data.id);
 		if (!pending) return;
@@ -100,7 +136,10 @@ function getSession(): WorkerSession {
 
 /** Posts one task to the shared worker, after every earlier task settled, and waits for its reply. */
 async function runTask(task: AnalyticsWorkerTask, options: AnalyticsWorkerOptions): Promise<AnalyticsWorkerReply> {
-	const current = getSession();
+	const current = getSession(options);
+	// Queued before the timer could fire: a task that is waiting keeps the worker.
+	clearIdleTimer(current);
+	current.queued += 1;
 	const id = current.nextTaskId++;
 	const previous = current.tail;
 	const turn = Promise.withResolvers<void>();
@@ -130,6 +169,8 @@ async function runTask(task: AnalyticsWorkerTask, options: AnalyticsWorkerOption
 		throw error;
 	} finally {
 		turn.resolve();
+		current.queued -= 1;
+		scheduleIdleTermination(current, options.idleTimeoutMs ?? ANALYTICS_WORKER_IDLE_TIMEOUT_MS);
 	}
 }
 
