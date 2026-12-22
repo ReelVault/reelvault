@@ -88,7 +88,7 @@ const metadataList: RequestBuilder = (context, workerIndex, requestIndex) =>
 
 const globalSearch: RequestBuilder = (context, workerIndex, requestIndex) =>
 	new Request(
-		`${context.baseUrl}/v1/metadata/search/global?q=${encodeURIComponent(requestIndex % 2 === 0 ? "star" : "benchmark")}&limit=10`,
+		`${context.baseUrl}/v1/search?q=${encodeURIComponent(requestIndex % 2 === 0 ? "star" : "benchmark")}&limit=10`,
 		authHeaders(context, workerIndex, requestIndex),
 	);
 
@@ -96,12 +96,12 @@ const globalSearch: RequestBuilder = (context, workerIndex, requestIndex) =>
 // back to leading-wildcard LIKE + per-candidate fuzzy scoring — a distinct,
 // much heavier code path than the prefix search above.
 const typoSearch: RequestBuilder = (context, workerIndex, requestIndex) =>
-	new Request(`${context.baseUrl}/v1/metadata/search/global?q=statr&limit=10`, authHeaders(context, workerIndex, requestIndex));
+	new Request(`${context.baseUrl}/v1/search?q=statr&limit=10`, authHeaders(context, workerIndex, requestIndex));
 
 // Same fallback with a substring no title contains: the trigram probe skips
 // the full-catalog LIKE scan that this case used to pay for.
 const typoSearchNoMatch: RequestBuilder = (context, workerIndex, requestIndex) =>
-	new Request(`${context.baseUrl}/v1/metadata/search/global?q=zzzq&limit=10`, authHeaders(context, workerIndex, requestIndex));
+	new Request(`${context.baseUrl}/v1/search?q=zzzq&limit=10`, authHeaders(context, workerIndex, requestIndex));
 
 const imageServing: RequestBuilder = (context, workerIndex, requestIndex) =>
 	new Request(`${context.baseUrl}/v1/images/${context.imageId}?w=342`, authHeaders(context, workerIndex, requestIndex));
@@ -254,8 +254,8 @@ const playbackProgress: RequestBuilder = (context, workerIndex, requestIndex) =>
 const watchedWrapped: RequestBuilder = (context, workerIndex, requestIndex) =>
 	new Request(`${context.baseUrl}/v1/me/watched-history/wrapped?year=2026`, authHeaders(context, workerIndex, requestIndex, true));
 
-const adminDashboard: RequestBuilder = (context, workerIndex) =>
-	new Request(`${context.baseUrl}/v1/admin/dashboard`, adminHeaders(context, context.profileIdFor(workerIndex)));
+const adminStats: RequestBuilder = (context, workerIndex) =>
+	new Request(`${context.baseUrl}/v1/admin/stats`, adminHeaders(context, context.profileIdFor(workerIndex)));
 
 const adminAudit: RequestBuilder = (context, workerIndex) =>
 	new Request(`${context.baseUrl}/v1/admin/audit?page=1&limit=20`, adminHeaders(context, context.profileIdFor(workerIndex)));
@@ -337,9 +337,9 @@ const SCENARIOS: readonly ScenarioDefinition[] = [
 	{ name: "GET /v1/metadata?fields=... (projected browse)", builder: projectedBrowse },
 	{ name: "GET /v1/metadata?year+genre (filtered browse)", builder: filteredBrowse },
 	{ name: "GET /v1/metadata?limit=24 (deep offset at accepted ceiling)", builder: deepPage },
-	{ name: "GET /v1/metadata/search/global (FTS5 search)", builder: globalSearch },
-	{ name: "GET /v1/metadata/search/global?q=statr (typo → fuzzy fallback)", builder: typoSearch },
-	{ name: "GET /v1/metadata/search/global?q=zzzq (typo → no-match fallback)", builder: typoSearchNoMatch },
+	{ name: "GET /v1/search (FTS5 search)", builder: globalSearch },
+	{ name: "GET /v1/search?q=statr (typo → fuzzy fallback)", builder: typoSearch },
+	{ name: "GET /v1/search?q=zzzq (typo → no-match fallback)", builder: typoSearchNoMatch },
 	{ name: "GET /v1/metadata/:id (movie detail)", builder: movieDetail },
 	{ name: "GET /v1/metadata/:id (tv detail + episodes)", builder: tvDetail },
 	{ name: "GET /v1/metadata/:id/similar", builder: similarTitles },
@@ -371,7 +371,7 @@ const SCENARIOS: readonly ScenarioDefinition[] = [
 	{ name: "GET /v1/me/watchlist/statuses", builder: watchlistStatuses },
 	{ name: "GET /v1/me/playback-progress/:metadataId", builder: playbackProgress },
 	{ name: "GET /v1/me/watched-history/wrapped", builder: watchedWrapped },
-	{ name: "GET /v1/admin/dashboard (admin)", builder: adminDashboard },
+	{ name: "GET /v1/admin/stats (admin)", builder: adminStats },
 	{ name: "GET /v1/admin/audit (admin)", builder: adminAudit },
 	{ name: "GET /v1/admin/workers (admin)", builder: adminWorkers },
 	{ name: "GET /v1/admin/* breadth (admin, 9 routes)", builder: adminBreadth },
@@ -387,6 +387,20 @@ const SCENARIOS: readonly ScenarioDefinition[] = [
 		builder: mixedTraffic,
 	},
 ];
+
+/** What `--quick` keeps: one scenario per major path, so a full-process rehearsal stays minutes, not ~40. */
+const QUICK_SCENARIO_NAMES = new Set([
+	"GET /v1/health/ready (public baseline)",
+	"GET /v1/metadata?limit=24 (catalog browse)",
+	"GET /v1/metadata?fields=... (projected browse)",
+	"GET /v1/search (FTS5 search)",
+	"GET /v1/metadata/:id (movie detail)",
+	"GET /v1/me/watched-history?limit=50",
+	"GET /v1/images/:id?w=342 (Sharp image)",
+	"GET /v1/discover (personalized feed)",
+	"GET /v1/admin/stats (admin)",
+	"Mixed traffic (35% browse, 18% search, 12% image, 8% continue+detail, ...)",
+]);
 
 export const meta = { description: "HTTP API throughput & latency (browse, search, images, discover, mixed)" };
 
@@ -558,6 +572,7 @@ async function measureScenarios(
 		concurrency: runArgs.concurrency,
 		warmupMs: runArgs.warmupMs,
 		durationMs: runArgs.durationMs,
+		...(runArgs.arrivalRate === undefined ? {} : { mode: "open" as const, arrivalRate: runArgs.arrivalRate }),
 	});
 }
 
@@ -586,12 +601,17 @@ task("http: scenarios", async () => {
 	const setup: { context: ScenarioContext; managedServer?: ManagedServer } = args.baseUrl
 		? { context: makeContext(defaultSeed(args), "", args.noCache) }
 		: await managedContext(args);
-	const scenarios = args.scenario ? SCENARIOS.filter((scenario) => scenario.name.includes(args.scenario ?? "")) : SCENARIOS;
+	const quick = args.flags.quick !== undefined && args.flags.quick !== false && args.flags.quick !== "false";
+	const selected = args.scenario ? SCENARIOS.filter((scenario) => scenario.name.includes(args.scenario ?? "")) : SCENARIOS;
+	const scenarios = quick ? selected.filter((scenario) => QUICK_SCENARIO_NAMES.has(scenario.name)) : selected;
+	const quickConcurrency = quick ? args.concurrency.filter((level) => level <= 10) : args.concurrency;
+	const runArgs: BenchmarkArgs = { ...args, concurrency: quickConcurrency.length > 0 ? quickConcurrency : [1] };
 	if (setup.managedServer) await assertScenarioAccess(setup.context, scenarios);
 	if (args.baseUrl) console.log(`[http] targeting external server at ${args.baseUrl}`);
 	console.log(`[http] deep page: limit=24 page=${deepestAcceptedPage(24)} (offset ${deepestAcceptedOffset(24)})`);
+	if (quick) console.log(`[http] quick: ${scenarios.length} scenarios × concurrency ${runArgs.concurrency.join(",")}`);
 
-	const results = await measureScenarios(setup.context, scenarios, args);
+	const results = await measureScenarios(setup.context, scenarios, runArgs);
 	printHttpResults(results);
 
 	if (args.noCache && setup.managedServer) {
@@ -599,7 +619,7 @@ task("http: scenarios", async () => {
 		console.log(`[http] cold-cache integrity after measurement: 0 hits, 0 entries across ${namedCaches} named caches`);
 	}
 
-	return { ok: true, data: taskData(results, setup.context, args, setup.managedServer) };
+	return { ok: true, data: taskData(results, setup.context, runArgs, setup.managedServer) };
 });
 
 interface AcceptEncodingProbe {

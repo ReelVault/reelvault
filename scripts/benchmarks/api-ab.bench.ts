@@ -17,7 +17,11 @@
  */
 import { fmtMs, percentile, printTable, suiteArgs, task } from "benchkit";
 
-export const meta = { description: "A/B of the 1.6 API against the 1.7 API: requests, bytes, latency and equal data per screen" };
+export const meta = {
+	optIn: true,
+	audit: true,
+	description: "A/B of the 1.6 API against the 1.7 API: requests, bytes, latency and equal data per screen",
+};
 
 const args = suiteArgs();
 const ITERATIONS = Number(process.env.AB_ITERATIONS ?? 30);

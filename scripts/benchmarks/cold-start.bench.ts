@@ -156,7 +156,9 @@ function registerColdStartUnits(size: number, nextPort: () => number, keepServer
 			const managed = await startBenchmarkServer({ seedRows: size, workerCount: 1, port: nextPort() });
 			await managed.stop();
 		},
-		{ iterations: 2 },
+		// Provisioning is minutes per boot: two samples stay a diagnostic, so the
+		// unit is kept out of the baseline instead of always reporting "noisy".
+		{ iterations: 2, baseline: false },
 	);
 
 	task(`cold-start: boot-only @ ${size} rows`, async () => {
@@ -165,6 +167,10 @@ function registerColdStartUnits(size: number, nextPort: () => number, keepServer
 		try {
 			const preloadPath = join(managed.rootDir, "jit-policy.preload.ts");
 			await Bun.write(preloadPath, JIT_POLICY_PRELOAD_SOURCE);
+			// The boots below start a second server on the same data directory: the
+			// managed one must release the instance lock first. Its cookie and profile
+			// id stay valid because the session lives in the database, not the process.
+			await managed.stopServerOnly();
 
 			// One throwaway boot settles page-cache/disk effects so the measured
 			// boots reflect steady-state restarts, not the first-touch cost.

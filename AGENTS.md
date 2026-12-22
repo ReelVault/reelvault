@@ -329,6 +329,6 @@ renames are refactors: no CHANGELOG entry.
 ## Detailed rules — load only for matching work
 
 - Tests (`**/*.test.ts`, `tests/**`): `.claude/rules/testing.md` (long form of the contract above).
-- Benchmarks (`scripts/benchmarks/**`, `packages/benchkit/**`): `.claude/rules/benchmarks.md`; suites are single files registered via `task`/`compare`/`bench`, hot paths measured before/after with `--save-baseline`/`--compare-baseline --strict`.
+- Benchmarks (`scripts/benchmarks/**`, `packages/benchkit/**`): `docs/benchmarks.md`; suites are single files registered via `task`/`compare`/`bench`, hot paths measured before/after with `--save-baseline`/`--compare-baseline --strict`.
 - Parallel/multi-agent work, worktrees, gates, merge order: `docs/agent-workflow.md`.
 - Architecture tree: `docs/architecture.md`. Lifecycle ownership: `docs/lifecycle.md`.

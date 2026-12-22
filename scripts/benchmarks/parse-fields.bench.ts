@@ -18,7 +18,7 @@ import { trimAndFilter, unique } from "@/utils/array/array.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isRecord } from "@/utils/types/type.utils";
 
-export const meta = { description: "parseFields split-once / memo / parse-twice A/B on realistic field strings" };
+export const meta = { optIn: true, description: "parseFields split-once / memo / parse-twice A/B on realistic field strings" };
 
 interface LegacyFieldNode {
 	[key: string]: LegacyFieldNode | true;

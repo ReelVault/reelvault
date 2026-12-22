@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
 	benchmarkAsync,
 	fmtMs,
+	httpScenarioMetrics,
 	type HttpScenarioResult,
 	printHttpResults,
 	printMicroResults,
@@ -129,14 +130,16 @@ task("images: pipeline", async () => {
 		console.log(`  w=${width}: ${result.requestsPerSecond.toFixed(0)} req/s, p95 ${result.stats.p95Ms.toFixed(1)}ms`);
 	}
 
-	// LRU churn — far more distinct widths than the variant cache holds.
-	// Pre-existing load pattern: the width keys off the worker index.
+	// LRU churn — far more distinct widths than the variant cache holds. The width
+	// advances per request (not per worker), so the cache sees 4000 distinct keys
+	// and actually evicts instead of measuring ten warm variants.
 	const churnResult = await runRequestScenario({
 		name: "GET /v1/images/:id?w=200..4200 (LRU churn, all misses)",
 		concurrency,
 		warmupMs: args.warmupMs,
 		durationMs: args.durationMs,
-		requestFor: (workerIndex) => new Request(imageUrl(200 + (workerIndex % 4000)), { headers: adminHeaders(managed, "10.85.0.1", false) }),
+		requestFor: (workerIndex, requestIndex) =>
+			new Request(imageUrl(200 + ((workerIndex * 997 + requestIndex) % 4000)), { headers: adminHeaders(managed, "10.85.0.1", false) }),
 	});
 	results.push(churnResult);
 	console.log(`  churn: ${churnResult.requestsPerSecond.toFixed(0)} req/s, p95 ${churnResult.stats.p95Ms.toFixed(1)}ms`);
@@ -166,4 +169,6 @@ task("images: pipeline", async () => {
 	);
 
 	printHttpResults(results);
+
+	return { ok: true, data: { metrics: httpScenarioMetrics(results) } };
 });

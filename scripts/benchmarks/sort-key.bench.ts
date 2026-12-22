@@ -18,13 +18,13 @@ import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { printTable, suiteArgs, task } from "benchkit";
+import { metric, printTable, suiteArgs, task } from "benchkit";
 import { sql } from "drizzle-orm";
 import { drizzle, type SQLiteBunDatabase } from "drizzle-orm/bun-sqlite";
 
 import { titleSortKey, titleSortKeySql } from "@/integrations/drizzle-orm/utils/title-sort-key.utils";
 
-export const meta = { description: "Metadata insert cost: fold-expression indexes (OLD) vs stored title keys (NEW)" };
+export const meta = { optIn: true, description: "Metadata insert cost: fold-expression indexes (OLD) vs stored title keys (NEW)" };
 
 const args = suiteArgs();
 const ROUNDS = 5;
@@ -279,6 +279,14 @@ task("sort-key: insert OLD expression indexes vs NEW stored keys", () => {
 			newIndexBytes: newResult.indexBytes,
 			oldFileBytes: oldResult.fileBytes,
 			newFileBytes: newResult.fileBytes,
+			metrics: {
+				"insert OLD p50 ms": metric(oldMedian, false),
+				"insert NEW p50 ms": metric(newMedian, false),
+				"index bytes OLD": metric(oldResult.indexBytes, false),
+				"index bytes NEW": metric(newResult.indexBytes, false),
+				"db file bytes OLD": metric(oldResult.fileBytes, false),
+				"db file bytes NEW": metric(newResult.fileBytes, false),
+			},
 		},
 	};
 });

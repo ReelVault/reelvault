@@ -142,3 +142,69 @@ export function startProcessSampler(pid: number, intervalMs: number): () => Proc
 		return sample;
 	};
 }
+
+/** Resource cost attributed to one successful request of a measured window. */
+export interface RequestResourceMetrics {
+	/** RSS change over the window per successful request, bytes. Allocator retention keeps RSS from falling, so read it as a trend. */
+	rssDeltaBytesPerRequest?: number;
+	/** CPU milliseconds per successful request. */
+	cpuMsPerRequest?: number;
+	/** CPU microseconds per successful request (the same number, in a unit that stays readable for fast requests). */
+	cpuMicrosPerRequest?: number;
+}
+
+/**
+ * Divides one process sample by the requests that succeeded in the same window.
+ * A window with no successes has no per-request cost to report.
+ */
+export function perRequestResources(sample: ProcessSample, successes: number): RequestResourceMetrics {
+	if (successes <= 0) return {};
+
+	const result: RequestResourceMetrics = {};
+	if (sample.rss.startBytes !== undefined && sample.rss.endBytes !== undefined) {
+		result.rssDeltaBytesPerRequest = (sample.rss.endBytes - sample.rss.startBytes) / successes;
+	}
+	if (sample.cpu.deltaMs !== undefined) {
+		result.cpuMsPerRequest = sample.cpu.deltaMs / successes;
+		result.cpuMicrosPerRequest = (sample.cpu.deltaMs * 1000) / successes;
+	}
+
+	return result;
+}
+
+export interface EventLoopLagSummary {
+	samples: number;
+	meanMs: number;
+	p95Ms: number;
+	maxMs: number;
+}
+
+/**
+ * Samples how late a timer fires every `intervalMs` until stopped; lateness is
+ * the event loop being blocked. The timer is unref'd so it never keeps the
+ * process alive.
+ */
+export function startEventLoopLagSampler(intervalMs = 50): () => EventLoopLagSummary {
+	const lags: number[] = [];
+	let expectedAt = performance.now() + intervalMs;
+	const timer = setInterval(() => {
+		const now = performance.now();
+		lags.push(Math.max(0, now - expectedAt));
+		expectedAt = now + intervalMs;
+	}, intervalMs);
+	timer.unref();
+
+	return () => {
+		clearInterval(timer);
+		if (lags.length === 0) return { samples: 0, meanMs: 0, p95Ms: 0, maxMs: 0 };
+		const sorted = lags.toSorted((left, right) => left - right);
+		const total = lags.reduce((sum, value) => sum + value, 0);
+
+		return {
+			samples: lags.length,
+			meanMs: total / lags.length,
+			p95Ms: sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1)] ?? 0,
+			maxMs: sorted[sorted.length - 1] ?? 0,
+		};
+	};
+}

@@ -66,10 +66,10 @@ describe("parseBenchmarkArgs", () => {
 		});
 	});
 
-	test("unknown flags warn, request help, and mark it as an error", () => {
-		const warnings: string[] = [];
-		const spy = spyOn(console, "warn").mockImplementation((...args: unknown[]) => {
-			warnings.push(args.map(String).join(" "));
+	test("unknown flags report the error and request help", () => {
+		const errors: string[] = [];
+		const spy = spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+			errors.push(args.map(String).join(" "));
 		});
 		try {
 			withArgv(["--nope"], () => {
@@ -80,7 +80,49 @@ describe("parseBenchmarkArgs", () => {
 		} finally {
 			spy.mockRestore();
 		}
-		expect(warnings).toEqual(["Unknown flag: --nope"]);
+		expect(errors).toEqual(["[benchkit] Unknown flag: --nope"]);
+	});
+
+	test("an invalid value is a usage error instead of a silent default", () => {
+		const spy = spyOn(console, "error").mockImplementation(() => undefined);
+		try {
+			withArgv(["--duration=abc", "--concurrency=0", "--rows"], () => {
+				const args = parseBenchmarkArgs();
+				expect(args.durationMs).toBe(10_000);
+				expect(args.rows).toBe(5_000);
+				expect(args.helpError).toBe(true);
+			});
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
+	test("a boolean flag accepts an explicit false", () => {
+		withArgv(["--strict=false"], () => {
+			expect(parseBenchmarkArgs().strict).toBe(false);
+		});
+	});
+
+	test("a value flag never swallows the next flag", () => {
+		withArgv(["--only", "--strict"], () => {
+			const args = parseBenchmarkArgs();
+			expect(args.only).toBeUndefined();
+			expect(args.strict).toBe(true);
+			expect(args.helpError).toBe(true);
+		});
+	});
+
+	test("an empty path is a usage error, not a silently dropped flag", () => {
+		const spy = spyOn(console, "error").mockImplementation(() => undefined);
+		try {
+			withArgv(["--save-baseline="], () => {
+				const args = parseBenchmarkArgs();
+				expect(args.saveBaseline).toBeUndefined();
+				expect(args.helpError).toBe(true);
+			});
+		} finally {
+			spy.mockRestore();
+		}
 	});
 
 	test("an explicit help flag is not an error", () => {

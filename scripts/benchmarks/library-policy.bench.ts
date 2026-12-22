@@ -23,7 +23,7 @@ import type { LibraryPathPolicies } from "@/repositories/libraries/reads.reader"
 import { downloadsPolicyForPath } from "@/services/policies/library-policy.service";
 import { isSubpath, longestMatchingRootIndex } from "@/utils/filesystem/path.utils";
 
-export const meta = { description: "library-path policy pick: shipped loop vs original direct loop vs map+helper (BUG-017)" };
+export const meta = { optIn: true, description: "library-path policy pick: shipped loop vs original direct loop vs map+helper (BUG-017)" };
 
 type DownloadsPolicy = "inherit" | "enabled" | "disabled";
 

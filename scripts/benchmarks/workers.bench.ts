@@ -60,22 +60,35 @@ function seedBacklog(workerId: string, count: number, status: "pending" | "compl
 	// must be seconds too — milliseconds put `run_at` ~50 000 years in the future
 	// and nothing is ever claimable.
 	const nowSec = Math.floor(Date.now() / 1000);
-	db.run("BEGIN");
-	for (let index = 0; index < count; index++) {
-		const completed = status === "completed";
-		const completedAt = completed ? nowSec - index : null;
-		const createdAt = completed ? nowSec - index : nowSec + index;
-		insert.run(`${workerId}-job-${index}`, workerId, status, nowSec - index, completedAt, createdAt, nowSec + index);
-	}
+	// The spawned server's workers write to this same database. A deferred BEGIN
+	// that reads and then writes fails with SQLITE_BUSY_SNAPSHOT after their
+	// commit; BEGIN IMMEDIATE takes the write lock up front and the busy timeout
+	// waits for it. A failed seed rolls back instead of leaving the transaction
+	// open for the next task.
+	db.run("PRAGMA busy_timeout = 5000");
+	db.run("BEGIN IMMEDIATE");
+	try {
+		for (let index = 0; index < count; index++) {
+			const completed = status === "completed";
+			const completedAt = completed ? nowSec - index : null;
+			const createdAt = completed ? nowSec - index : nowSec + index;
+			insert.run(`${workerId}-job-${index}`, workerId, status, nowSec - index, completedAt, createdAt, nowSec + index);
+		}
 
-	db.run("COMMIT");
+		db.run("COMMIT");
+	} catch (error) {
+		db.run("ROLLBACK");
+		throw error;
+	}
 	// Production refreshes statistics after bulk writes (boot / scan / daily
 	// maintenance); without them the claim query sorts the whole backlog.
 	databaseFactory.analyze();
 }
 
 function clearBacklog(workerId: string): void {
-	databaseFactory.sqlite.prepare("DELETE FROM worker_jobs WHERE worker_id = ?").run(workerId);
+	const db = databaseFactory.sqlite;
+	db.run("PRAGMA busy_timeout = 5000");
+	db.prepare("DELETE FROM worker_jobs WHERE worker_id = ?").run(workerId);
 }
 
 /** Handler-visible counters for the cross-worker fairness scenarios. */
@@ -184,12 +197,19 @@ function seedBlockedJobs(parentId: string, blockedIds: readonly string[]): void 
 	const insert = db.prepare(
 		"INSERT INTO worker_jobs (id, worker_id, data, status, priority, attempts, max_attempts, run_at, completed_at, created_at, updated_at, depends_on_job_id) VALUES (?, ?, '{}', 'pending', 0, 0, 3, ?, NULL, ?, ?, ?)",
 	);
-	db.run("BEGIN");
-	insert.run(parentId, "bench-noop", nowSec + 3_600, nowSec, nowSec, null);
-	for (const [index, blockedId] of blockedIds.entries()) {
-		insert.run(blockedId, "bench-blocked", nowSec - 10, nowSec + index, nowSec + index, parentId);
+	db.run("PRAGMA busy_timeout = 5000");
+	db.run("BEGIN IMMEDIATE");
+	try {
+		insert.run(parentId, "bench-noop", nowSec + 3_600, nowSec, nowSec, null);
+		for (const [index, blockedId] of blockedIds.entries()) {
+			insert.run(blockedId, "bench-blocked", nowSec - 10, nowSec + index, nowSec + index, parentId);
+		}
+
+		db.run("COMMIT");
+	} catch (error) {
+		db.run("ROLLBACK");
+		throw error;
 	}
-	db.run("COMMIT");
 }
 
 /** Victim enqueue→handler-start per round while the blocked worker ahead of it claims nothing. */

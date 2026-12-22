@@ -1,7 +1,17 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { type HttpScenarioResult, printHttpResults, printTable, runScenarioMatrix, suiteArgs, task, toScenarioEntries } from "benchkit";
+import {
+	type HttpScenarioResult,
+	metric,
+	printHttpResults,
+	printTable,
+	runScenarioMatrix,
+	suiteArgs,
+	task,
+	type TaskMetrics,
+	toScenarioEntries,
+} from "benchkit";
 
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -220,7 +230,18 @@ task("discover-trace: in-process statements", async () => {
 		statementRows(statements),
 	);
 
-	return { ok: true, data: { statementCount: statements.length, totalMs: sumMs(statements), ids } };
+	return {
+		ok: true,
+		data: {
+			statementCount: statements.length,
+			totalMs: sumMs(statements),
+			ids,
+			metrics: {
+				"discover build statements": metric(statements.length, false),
+				"discover build total ms": metric(sumMs(statements), false),
+			},
+		},
+	};
 });
 
 task("discover-trace: http statements", async () => {
@@ -302,7 +323,18 @@ task("discover-trace: http statements", async () => {
 		`[discover-trace] artifacts written to ${dir}; active ${active.length} statements / ${sumMs(active).toFixed(3)} ms, paused ${paused.length} / ${sumMs(paused).toFixed(3)} ms`,
 	);
 
-	return { ok: true, data: { summary } };
+	return {
+		ok: true,
+		data: {
+			summary,
+			metrics: {
+				"http active statements": metric(active.length, false),
+				"http active request ms": metric(sumMs(active.filter((statement) => statement.scope === "request")), false),
+				"http paused statements": metric(paused.length, false),
+				"http-only statements": metric(httpOnly.length, false),
+			},
+		},
+	};
 });
 
 task("discover-trace: idle background statements", async () => {
@@ -325,7 +357,16 @@ task("discover-trace: idle background statements", async () => {
 			statementRows(statements),
 		);
 
-		return { ok: true, data: { statements } };
+		return {
+			ok: true,
+			data: {
+				statements,
+				metrics: {
+					"idle statements": metric(statements.length, false),
+					"idle total ms": metric(sumMs(statements), false),
+				},
+			},
+		};
 	} finally {
 		await server.stop();
 	}
@@ -363,5 +404,16 @@ task("discover-trace: request/background split", async () => {
 	});
 	printTable("Background on → paused (req/s, p50 ms, p95 ms)", ["scenario", "req/s", "p50 ms", "p95 ms"], rows);
 
-	return { ok: true, data: { splits } };
+	const metrics: TaskMetrics = {};
+	for (const active of splits.active ?? []) {
+		const paused = (splits.paused ?? []).find((entry) => entry.name === active.name);
+		metrics[`${active.name} req/s (background on)`] = metric(active.requestsPerSecond, true);
+		metrics[`${active.name} p95 ms (background on)`] = metric(active.stats.p95Ms, false);
+		if (paused) {
+			metrics[`${active.name} req/s (background paused)`] = metric(paused.requestsPerSecond, true);
+			metrics[`${active.name} p95 ms (background paused)`] = metric(paused.stats.p95Ms, false);
+		}
+	}
+
+	return { ok: true, data: { splits, metrics } };
 });

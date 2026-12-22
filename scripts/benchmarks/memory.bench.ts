@@ -5,11 +5,14 @@ import {
 	identityIndexFor,
 	metric,
 	parseSegments,
+	perRequestResources,
 	printHttpResults,
 	printTable,
+	type ProcessSample,
 	readProcessRssBytes,
 	type RssSummary,
 	runRequestScenario,
+	startEventLoopLagSampler,
 	startProcessSampler,
 	suiteArgs,
 	task,
@@ -148,25 +151,32 @@ task("memory: RSS under load", async () => {
 
 	for (const [phaseName, builder] of phases) {
 		for (const concurrency of args.concurrency) {
-			const stopSampler = startProcessSampler(server.pid, RSS_SAMPLE_INTERVAL_MS);
-
+			let stopSampler: (() => ProcessSample) | undefined;
+			const stopLagSampler = startEventLoopLagSampler();
 			const result = await runRequestScenario({
 				name: `c=${concurrency} ${phaseName}`,
 				concurrency,
 				warmupMs: args.warmupMs,
 				durationMs: args.durationMs,
 				requestFor: (workerIndex: number, requestIndex: number) => builder(server, workerIndex, requestIndex),
+				// The sampler starts where the measured window starts, not at the warmup.
+				onWarmupEnd: () => {
+					stopSampler = startProcessSampler(server.pid, RSS_SAMPLE_INTERVAL_MS);
+				},
 			});
-			const { rss: summary, cpu } = stopSampler();
+			const lag = stopLagSampler();
+			const { rss: summary, cpu } = stopSampler?.() ?? { rss: {}, cpu: {} };
+			const perRequest = perRequestResources({ rss: summary, cpu }, result.stats.count);
 			results.push(result);
 
 			const phaseKey = `c=${concurrency} ${phaseName}`;
 			metrics[`${phaseKey} req/s`] = metric(result.requestsPerSecond, true);
 			if (summary.peakBytes !== undefined) metrics[`${phaseKey} rss peak MB`] = metric(summary.peakBytes / 1024 / 1024, false);
-			if (cpu.deltaMs !== undefined) {
-				metrics[`${phaseKey} cpu ms`] = metric(cpu.deltaMs, false);
-				metrics[`${phaseKey} cpu µs/req`] = metric((cpu.deltaMs * 1000) / Math.max(result.stats.count, 1), false);
-			}
+			if (cpu.deltaMs !== undefined) metrics[`${phaseKey} cpu ms`] = metric(cpu.deltaMs, false);
+			if (perRequest.cpuMicrosPerRequest !== undefined) metrics[`${phaseKey} cpu µs/req`] = metric(perRequest.cpuMicrosPerRequest, false);
+			if (perRequest.rssDeltaBytesPerRequest !== undefined)
+				metrics[`${phaseKey} rss B/req`] = metric(perRequest.rssDeltaBytesPerRequest, false);
+			if (lag.samples > 0) metrics[`${phaseKey} loop lag p95 ms`] = metric(lag.p95Ms, false);
 
 			rssRows.push([`${phaseName} c=${concurrency}`, `${result.requestsPerSecond.toFixed(0)} req/s`, ...formatRss(summary)]);
 			console.log(

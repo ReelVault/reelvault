@@ -42,7 +42,7 @@ task("response-cache: in-process cache hit", async () => {
 				return { ok: response.status === 200 };
 			},
 		});
-		metrics[`response-cache hit c=${concurrency} req/s`] = metric(run.successes / (args.durationMs / 1000), true);
+		metrics[`response-cache hit c=${concurrency} req/s`] = metric(run.elapsedMs > 0 ? run.successes / (run.elapsedMs / 1000) : 0, true);
 	}
 
 	return { ok: true, data: { metrics } };

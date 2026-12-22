@@ -1,4 +1,13 @@
-import { printHttpResults, runScenarioMatrix, type ScenarioMatrixEntry, stringField, subnetIp, suiteArgs, task } from "benchkit";
+import {
+	httpScenarioMetrics,
+	printHttpResults,
+	runScenarioMatrix,
+	type ScenarioMatrixEntry,
+	stringField,
+	subnetIp,
+	suiteArgs,
+	task,
+} from "benchkit";
 
 import { deepestAcceptedPage } from "./lib/pagination.fixture";
 
@@ -447,7 +456,7 @@ const WRITE_SCENARIOS: ReadonlyArray<readonly [string, (context: BenchContext, r
 	],
 ];
 
-export const meta = { description: "HTTP scenarios against a REAL-data server (external --url, no fixture)" };
+export const meta = { optIn: true, description: "HTTP scenarios against a REAL-data server (external --url, no fixture)" };
 
 const args = suiteArgs();
 
@@ -500,6 +509,8 @@ if (args.baseUrl) {
 		});
 
 		printHttpResults(results);
+
+		return { ok: true, data: { metrics: httpScenarioMetrics(results) } };
 	});
 } else {
 	console.log("[real-data] skipped — pass --url http://host:port (plus RV_BENCH_COOKIE or RV_BENCH_EMAIL/PASSWORD)");

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { PlaybackDecision, TranscodeConfig } from "@reelvault/sdk/common";
-import { fmtMs, printTable, task } from "benchkit";
+import { fmtMs, metric, printTable, task, type TaskMetrics } from "benchkit";
 import { $ } from "bun";
 
 import { DirectStreamStrategy } from "@/modules/streaming/ffmpeg/strategies/direct-stream.strategy";
@@ -53,6 +53,7 @@ task("ffmpeg: strategies", async () => {
 		] as const;
 
 		const rows: string[][] = [];
+		const metrics: TaskMetrics = {};
 
 		for (const scenario of scenarios) {
 			console.log(`[ffmpeg] running ${scenario.name}...`);
@@ -77,9 +78,14 @@ task("ffmpeg: strategies", async () => {
 			const playlist = await readFile(join(outputDir, "playlist.m3u8"), "utf8");
 			const segments = countSegments(playlist);
 			rows.push([scenario.name, fmtMs(elapsedMs), `${Buffer.byteLength(playlist)} B`, String(segments)]);
+			metrics[`${scenario.name} elapsed ms`] = metric(elapsedMs, false);
+			metrics[`${scenario.name} playlist bytes`] = metric(Buffer.byteLength(playlist), false);
+			metrics[`${scenario.name} segments`] = metric(segments, true);
 		}
 
 		printTable("FFmpeg Strategy Runtime Results", ["scenario", "elapsed", "playlist size", "segments"], rows);
+
+		return { ok: true, data: { metrics } };
 	} finally {
 		await removeTree(root);
 	}

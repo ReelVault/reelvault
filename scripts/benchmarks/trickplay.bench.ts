@@ -1,4 +1,4 @@
-import { fmtMb, fmtMs, mbPerSecond, printTable, suiteArgs, summarizeLatencies, task } from "benchkit";
+import { fmtMb, fmtMs, mbPerSecond, metric, printTable, suiteArgs, summarizeLatencies, task } from "benchkit";
 import { sleep } from "bun";
 
 import { isRecord } from "@/utils/types/type.utils";
@@ -49,7 +49,7 @@ task("trickplay: phases", async () => {
 		console.error("Sample media unavailable — cannot run the trickplay benchmark");
 		process.exitCode = 1;
 
-		return;
+		return { ok: false };
 	}
 
 	const headers = adminHeaders(server, "10.83.0.1");
@@ -82,7 +82,7 @@ task("trickplay: phases", async () => {
 		console.error("[trickplay] no artifacts appeared within 120s — generation failed (check workers)");
 		process.exitCode = 1;
 
-		return;
+		return { ok: false };
 	}
 
 	printTable(
@@ -119,12 +119,13 @@ task("trickplay: phases", async () => {
 
 	const servingMs = performance.now() - servedAt;
 	const stats = summarizeLatencies(servingLatencies);
+	const requestsPerSecond = servingLatencies.length / (servingMs / 1000);
 	printTable(
 		"Trickplay artifact serving",
 		["req/s", "MB/s", "p50", "p95", "errors"],
 		[
 			[
-				(servingLatencies.length / (servingMs / 1000)).toFixed(1),
+				requestsPerSecond.toFixed(1),
 				mbPerSecond(servedBytes, servingMs).toFixed(2),
 				fmtMs(stats.p50Ms),
 				fmtMs(stats.p95Ms),
@@ -132,4 +133,21 @@ task("trickplay: phases", async () => {
 			],
 		],
 	);
+
+	return {
+		ok: true,
+		data: {
+			metrics: {
+				"trickplay generation ms": metric(generationMs, false),
+				"trickplay artifacts": metric(artifacts.length, true),
+				"trickplay artifact bytes": metric(
+					artifacts.reduce((sum, artifact) => sum + (artifact.sizeBytes ?? 0), 0),
+					true,
+				),
+				"trickplay serve req/s": metric(requestsPerSecond, true),
+				"trickplay serve p95 ms": metric(stats.p95Ms, false),
+				"trickplay serve errors": metric(servedErrors, false),
+			},
+		},
+	};
 });

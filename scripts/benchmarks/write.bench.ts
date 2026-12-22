@@ -1,5 +1,6 @@
 import {
 	fmtMs,
+	httpScenarioMetrics,
 	jsonRequest,
 	printHttpResults,
 	printTable,
@@ -182,4 +183,6 @@ task("write: endpoints", async () => {
 	printHttpResults(results);
 
 	await runNotificationMarkReadPhase(context, workerCount);
+
+	return { ok: true, data: { metrics: httpScenarioMetrics(results) } };
 });

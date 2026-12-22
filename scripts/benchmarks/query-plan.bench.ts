@@ -21,7 +21,7 @@
  */
 
 import type { MediaFileFilters } from "@reelvault/sdk/common";
-import { printTable, suiteArgs, task } from "benchkit";
+import { metric, printTable, suiteArgs, task } from "benchkit";
 
 import type { DatabaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -816,6 +816,15 @@ task("query-plan audit", async () => {
 
 	return {
 		ok: unexpected.length === 0,
-		data: { flagged: flagged.length, accepted: flagged.length - unexpected.length, total: results.length },
+		data: {
+			flagged: flagged.length,
+			accepted: flagged.length - unexpected.length,
+			total: results.length,
+			metrics: {
+				"query-plan unexpected": metric(unexpected.length, false),
+				"query-plan flagged": metric(flagged.length, false),
+				"query-plan audited": metric(results.length, true),
+			},
+		},
 	};
 });

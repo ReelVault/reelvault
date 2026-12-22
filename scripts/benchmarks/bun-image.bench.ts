@@ -26,6 +26,8 @@ import { removeTree } from "@/utils/filesystem/directory.utils";
  */
 
 export const meta = {
+	optIn: true,
+	audit: true,
 	description: "Bun.Image vs production sharp: metadata, inside-webp, cover-webp, jpeg reencode, event-loop blocking, output quality",
 };
 

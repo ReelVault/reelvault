@@ -1,19 +1,34 @@
-import { printHttpResults, runScenarioMatrix, subnetIp, suiteArgs, task } from "benchkit";
+import {
+	fmtMs,
+	httpScenarioMetrics,
+	metric,
+	printHttpResults,
+	printTable,
+	runScenarioMatrix,
+	subnetIp,
+	suiteArgs,
+	summarizeLatencies,
+	task,
+} from "benchkit";
 
 import { workerCookie } from "./lib/identity.utils";
 import { suiteServerFixture } from "./lib/server.fixture";
 import { BENCH_USER, type ManagedServer } from "./lib/server.launcher";
 
-export const meta = { description: "Auth & session validation (public vs authed derive delta, login throughput)" };
+export const meta = { description: "Auth & session validation (public vs authed derive delta, login latency within the real rate limit)" };
 
 /**
  * Auth & session-validation suite. Session validation rides along in every
  * authenticated request but was never isolated: these scenarios pin down
  *
  *  - the per-request auth derive cost, as (authed GET − public GET) delta,
- *  - login endpoint throughput, dominated by better-auth's password hashing
- *    plus a session insert (the managed server's route multiplier lifts the
- *    5 req/min production login limit).
+ *  - login latency, dominated by better-auth's password hashing plus a session
+ *    insert.
+ *
+ * The login route keeps its production budget on purpose (credential routes are
+ * deliberately not tunable), so it is measured as a short sequential sample
+ * instead of a load scenario: past the budget every request is a cheap 429 and
+ * the average would describe the limiter, not the login.
  */
 
 interface AuthScenario {
@@ -51,7 +66,7 @@ const login: AuthScenario = {
 		}),
 };
 
-const SCENARIOS: readonly AuthScenario[] = [publicHealth, authedRead, login];
+const SCENARIOS: readonly AuthScenario[] = [publicHealth, authedRead];
 
 const args = suiteArgs();
 
@@ -77,4 +92,48 @@ task("auth: scenarios", async () => {
 
 	printHttpResults(results);
 	console.log("\nSession-validation cost = (authed GET − public GET) per request, per concurrency row.");
+
+	// One identity, at most the route budget: the first rejected answer ends the sample.
+	const loginLatencies: number[] = [];
+	let loginRejected = 0;
+	let lastStatus = 0;
+	for (let attempt = 0; attempt < 10; attempt++) {
+		const startedAt = performance.now();
+		const response = await fetch(login.requestFor(server, 0, attempt));
+		await response.arrayBuffer();
+		lastStatus = response.status;
+		if (!response.ok) {
+			loginRejected++;
+			break;
+		}
+		loginLatencies.push(performance.now() - startedAt);
+	}
+
+	const loginStats = summarizeLatencies(loginLatencies);
+	printTable(
+		"Login (real rate limit, one identity)",
+		["accepted", "p50", "p95", "max", "rejected", "last status"],
+		[
+			[
+				String(loginLatencies.length),
+				fmtMs(loginStats.p50Ms),
+				fmtMs(loginStats.p95Ms),
+				fmtMs(loginStats.maxMs),
+				String(loginRejected),
+				String(lastStatus),
+			],
+		],
+	);
+
+	return {
+		ok: true,
+		data: {
+			metrics: {
+				...httpScenarioMetrics(results),
+				"login accepted p50 ms": metric(loginStats.p50Ms, false),
+				"login accepted p95 ms": metric(loginStats.p95Ms, false),
+				"login rejected": metric(loginRejected, false),
+			},
+		},
+	};
 });

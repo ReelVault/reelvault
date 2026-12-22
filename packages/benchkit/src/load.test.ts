@@ -46,7 +46,7 @@ describe("runLoadWindow", () => {
 		expect(run.latencies.length).toBe(run.requests);
 	});
 
-	test("metrics are summed post-warmup by default and from start with accumulateFromStart", async () => {
+	test("metrics are summed for counted requests only, over the achieved span", async () => {
 		const measured = await runLoadWindow({
 			concurrency: 1,
 			warmupMs: 50,
@@ -58,22 +58,92 @@ describe("runLoadWindow", () => {
 			},
 		});
 		expect(measured.metrics.bytes).toBe(measured.requests);
+		expect(measured.elapsedMs).toBeGreaterThan(0);
+		// One bucket per measured second; the counts add up to the window totals.
+		expect(measured.buckets[0]?.offsetMs).toBe(0);
+		expect(measured.buckets.reduce((total, bucket) => total + bucket.requests, 0)).toBe(measured.requests);
+		expect(measured.buckets.reduce((total, bucket) => total + bucket.failures, 0)).toBe(measured.failures);
+	});
 
-		let calls = 0;
-		const fromStart = await runLoadWindow({
+	test("a request past its deadline counts as a failed sample instead of hanging the window", async () => {
+		const run = await runLoadWindow({
 			concurrency: 1,
-			warmupMs: 50,
-			durationMs: 30,
-			accumulateFromStart: true,
+			warmupMs: 0,
+			durationMs: 50,
+			timeoutMs: 10,
 			work: async () => {
-				calls++;
-				await sleep(1);
+				await sleep(200);
 
-				return { ok: true, metrics: { bytes: 1 } };
+				return { ok: true };
 			},
 		});
-		expect(fromStart.metrics.bytes).toBe(calls);
-		expect(fromStart.metrics.bytes).toBeGreaterThan(fromStart.requests);
+		expect(run.failures).toBeGreaterThan(0);
+		expect(run.successes).toBe(0);
+	});
+
+	test("an aborted caller signal ends the request as a failed sample", async () => {
+		const controller = new AbortController();
+		setTimeout(() => controller.abort(), 10);
+		const run = await runLoadWindow({
+			concurrency: 1,
+			warmupMs: 0,
+			durationMs: 60,
+			signal: controller.signal,
+			work: async () => {
+				await sleep(200);
+
+				return { ok: true };
+			},
+		});
+		expect(run.failures).toBeGreaterThan(0);
+		expect(run.successes).toBe(0);
+	});
+
+	test("onWarmupEnd fires exactly once", async () => {
+		let calls = 0;
+		await runLoadWindow({
+			concurrency: 4,
+			warmupMs: 20,
+			durationMs: 40,
+			work: async () => {
+				await sleep(2);
+
+				return { ok: true };
+			},
+			onWarmupEnd: () => {
+				calls++;
+			},
+		});
+		expect(calls).toBe(1);
+	});
+
+	test("open-loop measures response time from the intended schedule, not from the actual start", async () => {
+		const run = await runLoadWindow({
+			concurrency: 1,
+			warmupMs: 0,
+			durationMs: 100,
+			mode: "open",
+			arrivalRate: 1000, // a request every ms, far faster than 5 ms of work
+			work: async () => {
+				await sleep(5);
+
+				return { ok: true };
+			},
+		});
+		expect(run.requests).toBeGreaterThan(0);
+		// The server cannot keep up, so queued requests must show the delay.
+		expect(run.latencies.at(-1) ?? 0).toBeGreaterThan(20);
+	});
+
+	test("open-loop refuses a missing arrival rate", async () => {
+		const run = runLoadWindow({
+			concurrency: 1,
+			warmupMs: 0,
+			durationMs: 10,
+			mode: "open",
+			work: async () => ({ ok: true }),
+		});
+		await expect(run).rejects.toThrow("arrivalRate");
 	});
 
 	test("thrown errors count as failed samples", async () => {

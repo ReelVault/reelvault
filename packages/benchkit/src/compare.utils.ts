@@ -1,3 +1,6 @@
+import { bootstrapMedianCi } from "./baseline.utils";
+import { percentile } from "./latency.utils";
+
 export interface AbVariant {
 	name: string;
 	fn: () => unknown;
@@ -7,6 +10,11 @@ export interface CompareVariantResult {
 	name: string;
 	/** Median time of one call, in nanoseconds. */
 	nsPerOp: number;
+	/** Bootstrap 95% CI of ns/op; absent for too few rounds. */
+	ciLowNs?: number;
+	ciHighNs?: number;
+	/** Raw per-round ns/op samples; the input for a baseline comparison. */
+	samplesNs?: number[];
 }
 
 export interface CompareOutcome {
@@ -31,8 +39,9 @@ const NS_PER_MS = 1_000_000;
 const WARMUP_ROUNDS = 50;
 const DEFAULT_ROUNDS = 200;
 
-function median(sortedTimes: readonly number[]): number {
-	return sortedTimes[Math.floor(sortedTimes.length / 2)] ?? 0;
+/** One median definition for the whole package (nearest-rank p50). */
+function median(times: readonly number[]): number {
+	return percentile(times, 50);
 }
 
 /** Calls every variant once and compares each output with the first; true without `equal`. */
@@ -73,13 +82,30 @@ export function compareVariants(name: string, variants: readonly AbVariant[], op
 		}
 	}
 
-	const results = variants.map((variant, index) => ({
-		name: variant.name,
-		nsPerOp: (median((times[index] ?? []).toSorted((left, right) => left - right)) / batch) * NS_PER_MS,
-	}));
-	const fastest = results.toSorted((left, right) => left.nsPerOp - right.nsPerOp)[0];
+	const results = variants.map((variant, index) => {
+		const roundTimes = times[index] ?? [];
+		const nsPerOp = (median(roundTimes) / batch) * NS_PER_MS;
+		const samplesNs = roundTimes.map((time) => (time / batch) * NS_PER_MS);
+		if (roundTimes.length < 8) return { name: variant.name, nsPerOp, samplesNs };
+		const ci = bootstrapMedianCi(roundTimes, `${name}/${variant.name}`);
 
-	return { name, winner: equalOk ? (fastest?.name ?? "") : "", equalOk, variants: results };
+		return {
+			name: variant.name,
+			nsPerOp,
+			samplesNs,
+			ciLowNs: (ci.low / batch) * NS_PER_MS,
+			ciHighNs: (ci.high / batch) * NS_PER_MS,
+		};
+	});
+	const ranked = results.toSorted((left, right) => left.nsPerOp - right.nsPerOp);
+	const [fastest, second] = ranked;
+	// A winner needs a clear gap: the fastest CI must end below the runner-up's.
+	const clearWinner =
+		fastest !== undefined &&
+		(second === undefined || fastest.ciHighNs === undefined || second.ciLowNs === undefined || fastest.ciHighNs < second.ciLowNs);
+
+	// A zero-round run has no sample to declare a winner from.
+	return { name, winner: equalOk && rounds > 0 && clearWinner ? fastest.name : "", equalOk, variants: results };
 }
 
 /** Prints one A/B section: per-variant ns/op with its factor against the fastest, then the verdict. */
@@ -88,7 +114,11 @@ export function printAbResult(outcome: CompareOutcome): void {
 	console.log(`\n${outcome.name}`);
 	for (const variant of outcome.variants) {
 		const factor = fastestNs > 0 ? `×${(variant.nsPerOp / fastestNs).toFixed(2)}` : "";
-		console.log(`  ${variant.name.padEnd(28)} ${`${variant.nsPerOp.toFixed(0)} ns`.padStart(12)}  ${factor}`);
+		const ci =
+			variant.ciLowNs === undefined || variant.ciHighNs === undefined
+				? ""
+				: ` [${variant.ciLowNs.toFixed(0)}, ${variant.ciHighNs.toFixed(0)}]`;
+		console.log(`  ${variant.name.padEnd(28)} ${`${variant.nsPerOp.toFixed(0)} ns`.padStart(12)}${ci.padEnd(16)} ${factor}`);
 	}
 
 	if (!outcome.equalOk) {
@@ -97,5 +127,5 @@ export function printAbResult(outcome: CompareOutcome): void {
 		return;
 	}
 
-	console.log(`  → winner: ${outcome.winner}`);
+	console.log(outcome.winner ? `  → winner: ${outcome.winner}` : "  → no clear winner (confidence intervals overlap)");
 }

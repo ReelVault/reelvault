@@ -149,6 +149,10 @@ async function waitForLeader(entry: InflightEntry, requestId: string | undefined
 
 		return await withFollowerRequestId(response, requestId);
 	} catch {
+		// The leader did not settle within the wait window: stop following it so the
+		// next identical request is not blocked by the same dead entry.
+		if (inflight.get(entry.key) === entry) inflight.delete(entry.key);
+
 		return undefined;
 	}
 }
@@ -294,5 +298,14 @@ export const requestDedupMiddleware = new Elysia({ name: "RequestDedup" })
 		entry.status = responseStatus(responseValue, set);
 		entry.headers = captureLeaderHeaders(set.headers);
 		settleEntry(entry);
+	})
+	// A request that ends through the error path never reaches mapResponse above.
+	// Without this hook its entry stays in `inflight` forever and every later
+	// identical request waits out the full wait timeout on a dead leader.
+	.onAfterResponse({ as: "global" }, (context) => {
+		const entry = leaderEntries.get(context);
+		if (!entry || inflight.get(entry.key) !== entry) return;
+
+		failEntry(entry, new Error("Dedup leader ended without a response"));
 	})
 	.as("global");

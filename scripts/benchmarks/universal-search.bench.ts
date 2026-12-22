@@ -19,14 +19,14 @@ import { Database } from "bun:sqlite";
 import { mock } from "bun:test";
 
 import type { UniversalSearchResponse } from "@reelvault/sdk/common";
-import { fmtMs, printTable, suiteArgs, summarizeLatencies, task } from "benchkit";
+import { fmtMs, metric, printTable, suiteArgs, summarizeLatencies, task, type TaskMetrics } from "benchkit";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 
 import { relations } from "@/integrations/drizzle-orm/relations.schema";
 import type { UniversalSearchInput } from "@/repositories/catalog/universal-search.reader";
 import { isRecord } from "@/utils/types/type.utils";
 
-export const meta = { description: "Universal search p50 on a real catalog copy, with pinned ranking" };
+export const meta = { optIn: true, description: "Universal search p50 on a real catalog copy, with pinned ranking" };
 
 interface PinnedCase {
 	name: string;
@@ -216,6 +216,7 @@ if (dbPath) {
 
 		try {
 			const rows: Array<[string, string, string, string, string, string]> = [];
+			const metrics: TaskMetrics = {};
 			for (const benchCase of CASES) {
 				const coldStart = performance.now();
 				const cold = await searchUniversal(benchCase.input);
@@ -231,6 +232,9 @@ if (dbPath) {
 				}
 				const warm = summarizeLatencies(latencies);
 				rows.push([benchCase.name, fmtMs(coldMs), fmtMs(warm.p50Ms), fmtMs(warm.p95Ms), String(cold.total), String(cold.data.length)]);
+				metrics[`${benchCase.name} cold ms`] = metric(coldMs, false);
+				metrics[`${benchCase.name} warm p50 ms`] = metric(warm.p50Ms, false);
+				metrics[`${benchCase.name} warm p95 ms`] = metric(warm.p95Ms, false);
 			}
 
 			if (goldenPath && capturing && golden) {
@@ -244,7 +248,7 @@ if (dbPath) {
 				rows,
 			);
 
-			return { ok: true, data: { cases: CASES.length, iterations: args.iterations } };
+			return { ok: true, data: { cases: CASES.length, iterations: args.iterations, metrics } };
 		} finally {
 			mock.restore();
 			sqlite.close();

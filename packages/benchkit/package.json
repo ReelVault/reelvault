@@ -1,13 +1,33 @@
 {
-	"name": "benchkit",
+	"name": "@reelvault/benchkit",
 	"version": "0.1.0",
-	"description": "Benchmarks for Bun projects: micro timings, interleaved A/B comparisons, closed-loop load windows, baselines with significance verdicts, process sampling and profiling.",
-	"private": true,
+	"description": "Benchmarks for Bun projects: micro timings, interleaved A/B comparisons, load windows, baselines with significance verdicts, process sampling and profiling.",
+	"license": "GPL-3.0-only",
 	"type": "module",
+	"sideEffects": false,
 	"exports": {
-		".": "./src/index.ts"
+		".": {
+			"types": "./src/index.ts",
+			"default": "./src/index.ts"
+		},
+		"./package.json": "./package.json"
+	},
+	"types": "./src/index.ts",
+	"files": [
+		"src",
+		"README.md"
+	],
+	"scripts": {
+		"test": "bun test",
+		"fmt": "bun fmt",
+		"lint": "bun lint --no-script",
+		"types": "bun check --no-script"
+	},
+	"devDependencies": {
+		"@types/bun": "^1.5.0",
+		"typescript": "7.1.2"
 	},
 	"engines": {
-		"bun": ">=1.4.4"
+		"bun": ">=1.5.0"
 	}
 }

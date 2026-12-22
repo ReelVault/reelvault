@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import {
 	fmtMs,
+	httpScenarioMetrics,
 	jsonRequest,
 	printHttpResults,
 	printTable,
@@ -284,4 +285,6 @@ task("write-admin: endpoints", async () => {
 
 	// LAST: generate-all floods the worker queue with per-file jobs.
 	await trickplayGenerateAllPhase(context);
+
+	return { ok: true, data: { metrics: httpScenarioMetrics(results) } };
 });

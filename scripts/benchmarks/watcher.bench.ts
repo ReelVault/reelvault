@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { fmtMs, printTable, suiteArgs, summarizeLatencies, task } from "benchkit";
+import { fmtMs, metric, printTable, suiteArgs, summarizeLatencies, task } from "benchkit";
 import { sleep } from "bun";
 
 import { systemSettingsStore } from "@/config/system-settings.store";
@@ -47,14 +47,15 @@ task("watcher: events", async () => {
 	const root = mkdtempSync(join(tmpdir(), "reelvault-benchmark-watcher-"));
 	const service = new LibraryWatcherService();
 	const scans: ScanCall[] = [];
+	// Suites can share one process (`bun run benchmark watcher matching`), so the
+	// repository patch is restored instead of leaking into the next suite.
+	const originalFindActiveLibraryPaths = librariesRepository.findActiveLibraryPaths.bind(librariesRepository);
 	try {
 		// Same seams the unit tests use: runtime settings + repository monkey-patch,
 		// so the watcher watches a throwaway tmpdir without a database.
 		systemSettingsStore.setRuntimeValue("scanning.autoWatcherEnabled", true);
 		systemSettingsStore.setRuntimeValue("scanning.autoWatcherDelaySeconds", 2);
 		systemSettingsStore.setRuntimeValue("scanning.autoWatcherCooldownSeconds", 2);
-		// Overwritten for the lifetime of this short-lived benchmark process —
-		// no restore needed (unit tests restore because they share a process).
 		librariesRepository.findActiveLibraryPaths = () =>
 			Promise.resolve([{ id: "path-bench", libraryId: "lib-bench", path: root, isActive: true }]);
 
@@ -111,8 +112,21 @@ task("watcher: events", async () => {
 				],
 			],
 		);
+
+		return {
+			ok: burstCallbacks === 1,
+			data: {
+				metrics: {
+					"single event p50 ms": metric(singleStats.p50Ms, false),
+					"single event max ms": metric(singleStats.maxMs, false),
+					"burst callbacks": metric(burstCallbacks, false),
+					"burst first callback ms": metric(burstLatency >= 0 ? burstLatency : 0, false),
+				},
+			},
+		};
 	} finally {
 		service.stopAllWatchers();
+		librariesRepository.findActiveLibraryPaths = originalFindActiveLibraryPaths;
 		removeTreeSync(root);
 	}
 });

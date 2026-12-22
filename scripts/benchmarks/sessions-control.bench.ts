@@ -1,5 +1,6 @@
 import {
 	fmtMs,
+	httpScenarioMetrics,
 	printHttpResults,
 	printTable,
 	runRequestScenario,
@@ -304,4 +305,6 @@ task("sessions-control: phases", async () => {
 			}).then((response) => response.arrayBuffer()),
 		),
 	);
+
+	return { ok: true, data: { metrics: httpScenarioMetrics(results) } };
 });

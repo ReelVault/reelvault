@@ -50,6 +50,8 @@ export interface ManagedServer {
 	readonly sampleMediaPath: string;
 	readonly sampleMediaId?: string | undefined;
 	stop(): Promise<void>;
+	/** Stops the server but keeps its data directory (for a suite that boots another process on it). */
+	stopServerOnly(): Promise<void>;
 }
 
 export interface StartServerOptions {
@@ -125,7 +127,11 @@ function prepareDatabase(rootDir: string, rows: number, pauseBackground: boolean
 		mkdirSync(imagesDir, { recursive: true });
 		const posterPath = join(imagesDir, "benchmark-poster.png");
 		writeFileSync(posterPath, Buffer.from(BENCHMARK_POSTER_PNG_BASE64, "base64"));
-		seedServerCatalog(factory.sqlite, rows, posterPath);
+		// The sample clip lives in a real library path: playback refuses a media file outside an
+		// active library, and the path list is cached at boot, so it must exist before the server starts.
+		const sampleDir = join(rootDir, "sample-media");
+		mkdirSync(sampleDir, { recursive: true });
+		seedServerCatalog(factory.sqlite, rows, posterPath, sampleDir);
 		seedBenchSettings(factory.sqlite);
 		if (pauseBackground) seedBackgroundPause(factory.sqlite);
 	} finally {
@@ -333,7 +339,7 @@ export async function startBenchmarkServer(options: StartServerOptions = {}): Pr
 
 	let sampleMediaPath = "";
 	if (options.withSampleMedia) {
-		const generated = generateSampleMedia(rootDir);
+		const generated = generateSampleMedia(join(rootDir, "sample-media"));
 		if (generated) sampleMediaPath = generated;
 	}
 
@@ -397,6 +403,10 @@ export async function startBenchmarkServer(options: StartServerOptions = {}): Pr
 			seededRows: seedRows,
 			sampleMediaPath,
 			sampleMediaId,
+			stopServerOnly: async () => {
+				await serverProcess.stop();
+				await serverProcess.logs;
+			},
 			stop: async () => {
 				if (options.keepServer) {
 					console.log(`[server] kept alive (root: ${rootDir}, log: ${join(rootDir, "server.log")})`);

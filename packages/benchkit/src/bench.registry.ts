@@ -6,7 +6,7 @@ export interface BenchUnit {
 	group: string;
 	name: string;
 	fn: (context: { iteration: number }) => unknown;
-	options: { warmup?: number; iterations?: number };
+	options: BenchOptions;
 }
 
 export interface CompareUnit {
@@ -38,6 +38,8 @@ export function group(name: string, register: () => void): void {
 export interface BenchOptions {
 	warmup?: number;
 	iterations?: number;
+	/** Set false for a diagnostic unit whose samples are too few or too costly to be a regression guard. */
+	baseline?: boolean;
 }
 
 /** Registers a micro-benchmark unit (measure/measureAsync semantics — per-iteration timing). */

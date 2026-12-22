@@ -2,6 +2,8 @@
 export interface TaskMetric {
 	value: number;
 	higherIsBetter: boolean;
+	/** Every run sample behind `value` (median) when the task ran more than once; enables a range-based verdict. */
+	samples?: number[];
 }
 
 /** Flattened metric map a task can return under `data.metrics` for baseline comparison. */
@@ -25,6 +27,11 @@ export function isTaskMetrics(value: unknown): value is TaskMetrics {
 		if (!isRecordValue(entry)) return false;
 		if (typeof entry.value !== "number" || !Number.isFinite(entry.value)) return false;
 		if (typeof entry.higherIsBetter !== "boolean") return false;
+		if (
+			entry.samples !== undefined &&
+			!(Array.isArray(entry.samples) && entry.samples.every((sample) => typeof sample === "number" && Number.isFinite(sample)))
+		)
+			return false;
 	}
 
 	return true;

@@ -1,6 +1,7 @@
 import {
 	DEFAULT_UPLOAD_SIZE_MB,
 	fmtMb,
+	httpScenarioMetrics,
 	type HttpScenarioResult,
 	mbPerSecond,
 	printHttpResults,
@@ -45,7 +46,7 @@ async function runUploads(
 	concurrency: number,
 	warmupMs: number,
 	durationMs: number,
-): Promise<{ latencies: number[]; non2xx: number; requests: number; uploadedBytes: number }> {
+): Promise<{ latencies: number[]; non2xx: number; requests: number; successes: number; uploadedBytes: number; elapsedMs: number }> {
 	const run = await runLoadWindow({
 		concurrency,
 		warmupMs,
@@ -63,14 +64,22 @@ async function runUploads(
 				const ok = response.ok;
 				await response.arrayBuffer();
 
-				return { ok, metrics: { uploadedBytes: image.size } };
+				// A failed upload transferred no accepted payload.
+				return ok ? { ok, metrics: { uploadedBytes: image.size } } : { ok };
 			} catch {
-				return { ok: false, metrics: { uploadedBytes: image.size } };
+				return { ok: false };
 			}
 		},
 	});
 
-	return { latencies: run.latencies, non2xx: run.failures, requests: run.requests, uploadedBytes: run.metrics.uploadedBytes ?? 0 };
+	return {
+		latencies: run.latencies,
+		non2xx: run.failures,
+		requests: run.requests,
+		successes: run.successes,
+		uploadedBytes: run.metrics.uploadedBytes ?? 0,
+		elapsedMs: run.elapsedMs,
+	};
 }
 
 export const meta = { description: "Image upload pipeline (multipart ingest & Sharp optimization under concurrency)" };
@@ -96,8 +105,8 @@ task("upload: pipeline", async () => {
 			toScenarioResult({
 				name: `image upload c=${concurrency}`,
 				stats,
-				throughputCount: run.requests,
-				elapsedMs: args.durationMs,
+				throughputCount: run.successes,
+				elapsedMs: run.elapsedMs > 0 ? run.elapsedMs : args.durationMs,
 				errorCount: run.non2xx,
 				total: run.requests,
 			}),
@@ -121,4 +130,6 @@ task("upload: pipeline", async () => {
 
 	console.log(`[upload] total uploaded: ${fmtMb(totalUploaded)}`);
 	printHttpResults(results);
+
+	return { ok: true, data: { metrics: httpScenarioMetrics(results) } };
 });

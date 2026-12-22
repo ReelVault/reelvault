@@ -1,4 +1,4 @@
-import { fmtMb, fmtMs, printTable, suiteArgs, summarizeLatencies, task } from "benchkit";
+import { fmtMb, fmtMs, metric, printTable, suiteArgs, summarizeLatencies, task, type TaskMetrics } from "benchkit";
 import { sleep } from "bun";
 
 import { authHeaders } from "./lib/identity.utils";
@@ -106,11 +106,12 @@ task("downloads: phases", async () => {
 		console.error("Sample media unavailable — cannot run the downloads benchmark");
 		process.exitCode = 1;
 
-		return;
+		return { ok: false };
 	}
 
 	const managed = server;
 	const cycles = Math.max(2, Math.min(6, Math.floor(args.durationMs / 2000)));
+	const metrics: TaskMetrics = {};
 	for (const concurrency of concurrencyLevels) {
 		const startedAt = performance.now();
 		const results = await Promise.all(
@@ -134,12 +135,21 @@ task("downloads: phases", async () => {
 		const completeStats = summarizeLatencies(completes.length > 0 ? completes : [0]);
 		const fileStats = summarizeLatencies(files.length > 0 ? files : [0]);
 
+		const jobsPerSecond = flat.length / (wallMs / 1000);
+		const mbPerSecond = bytes / (wallMs / 1000) / 1024 / 1024;
+		metrics[`downloads c=${concurrency} jobs/s`] = metric(jobsPerSecond, true);
+		metrics[`downloads c=${concurrency} prepare→completed p50 ms`] = metric(completeStats.p50Ms, false);
+		metrics[`downloads c=${concurrency} prepare→completed p95 ms`] = metric(completeStats.p95Ms, false);
+		metrics[`downloads c=${concurrency} file GET p50 ms`] = metric(fileStats.p50Ms, false);
+		metrics[`downloads c=${concurrency} MB/s`] = metric(mbPerSecond, true);
+		metrics[`downloads c=${concurrency} failures`] = metric(failures, false);
+
 		printTable(
 			`Download cycle c=${concurrency} (${cycles} per identity)`,
 			["jobs/s", "prepare→completed p50", "p95", "file GET p50", "MB/s served", "failures"],
 			[
 				[
-					(flat.length / (wallMs / 1000)).toFixed(2),
+					jobsPerSecond.toFixed(2),
 					fmtMs(completeStats.p50Ms),
 					fmtMs(completeStats.p95Ms),
 					fmtMs(fileStats.p50Ms),
@@ -149,4 +159,6 @@ task("downloads: phases", async () => {
 			],
 		);
 	}
+
+	return { ok: true, data: { metrics } };
 });

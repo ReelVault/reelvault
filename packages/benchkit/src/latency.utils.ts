@@ -8,11 +8,12 @@ export interface LatencyStats {
 	maxMs: number;
 }
 
-/** Nearest-rank percentile of an ascending sample. */
+/** Nearest-rank percentile of an ascending sample; p ≤ 0 is the minimum, p = 100 the maximum. */
 function rankOf(sorted: readonly number[], percent: number): number {
 	if (sorted.length === 0) return 0;
+	const rank = Math.max(0, Math.ceil((percent / 100) * sorted.length) - 1);
 
-	return sorted[Math.min(sorted.length - 1, Math.ceil((percent / 100) * sorted.length) - 1)] ?? 0;
+	return sorted[Math.min(sorted.length - 1, rank)] ?? 0;
 }
 
 /** Nearest-rank percentile of an unordered sample. */

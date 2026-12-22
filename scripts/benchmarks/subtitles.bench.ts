@@ -2,7 +2,17 @@ import { Database } from "bun:sqlite";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { fmtMs, printHttpResults, printTable, runScenarioMatrix, suiteArgs, summarizeLatencies, task } from "benchkit";
+import {
+	fmtMs,
+	httpScenarioMetrics,
+	metric,
+	printHttpResults,
+	printTable,
+	runScenarioMatrix,
+	suiteArgs,
+	summarizeLatencies,
+	task,
+} from "benchkit";
 import { $ } from "bun";
 
 import { adminHeaders } from "./lib/identity.utils";
@@ -85,7 +95,11 @@ async function prepareFixtures(server: ManagedServer): Promise<SubtitleFixture> 
 	return { externalId, embeddedId };
 }
 
-async function timedSequence(name: string, operation: () => Promise<void>, iterations: number): Promise<void> {
+async function timedSequence(
+	name: string,
+	operation: () => Promise<void>,
+	iterations: number,
+): Promise<ReturnType<typeof summarizeLatencies>> {
 	const latencies: number[] = [];
 	for (let index = 0; index < iterations; index++) {
 		const startedAt = performance.now();
@@ -95,6 +109,8 @@ async function timedSequence(name: string, operation: () => Promise<void>, itera
 
 	const stats = summarizeLatencies(latencies);
 	printTable(name, ["count", "p50", "p95", "max"], [[String(stats.count), fmtMs(stats.p50Ms), fmtMs(stats.p95Ms), fmtMs(stats.maxMs)]]);
+
+	return stats;
 }
 
 export const meta = { description: "Subtitles (list/info cache, external content stream, embedded ffmpeg extraction)" };
@@ -139,7 +155,7 @@ task("subtitles: phases", async () => {
 	// Embedded extraction: the first /content hit spawns ffmpeg into a cold
 	// cache (shows up as max), the rest measure the warm cached-.vtt read.
 	const embeddedContentUrl = `${server.baseUrl}/v1/subtitles/${fixtures.embeddedId}/content`;
-	await timedSequence(
+	const embeddedStats = await timedSequence(
 		"Embedded /content — extraction then warm reads",
 		async () => {
 			const response = await fetch(embeddedContentUrl, { headers });
@@ -147,4 +163,15 @@ task("subtitles: phases", async () => {
 		},
 		5,
 	);
+
+	return {
+		ok: true,
+		data: {
+			metrics: {
+				...httpScenarioMetrics(results),
+				"embedded extraction p50 ms": metric(embeddedStats.p50Ms, false),
+				"embedded extraction max ms": metric(embeddedStats.maxMs, false),
+			},
+		},
+	};
 });

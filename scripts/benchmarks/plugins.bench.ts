@@ -7,6 +7,7 @@ import {
 	bench,
 	benchmarkAsync,
 	fmtMs,
+	httpScenarioMetrics,
 	type NamedScenario,
 	printHttpResults,
 	printMicroResults,
@@ -482,5 +483,7 @@ if (zipPath === undefined) {
 		});
 
 		printHttpResults(results);
+
+		return { ok: true, data: { metrics: httpScenarioMetrics(results) } };
 	});
 }

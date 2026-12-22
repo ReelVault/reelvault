@@ -20,14 +20,14 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { fmtMs, printTable, suiteArgs, summarizeLatencies, task } from "benchkit";
+import { fmtMs, metric, printTable, suiteArgs, summarizeLatencies, task, type TaskMetrics } from "benchkit";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 
 import { relations } from "@/integrations/drizzle-orm/relations.schema";
 import { recommendationCensusStore } from "@/repositories/users/discover/recommendation-census.store";
 import type { RecommendationFeatureStats } from "@/utils/recommendation/recommendation-feature.utils";
 
-export const meta = { description: "Cold recommendation census on a real catalog, with pinned query plans" };
+export const meta = { optIn: true, description: "Cold recommendation census on a real catalog, with pinned query plans" };
 
 const DIRECTOR_WEIGHT = 0.9253911385153994;
 const PINNED_CREDIT_DF = 18;
@@ -117,6 +117,7 @@ if (dbPath) {
 			assertPlans(sqlite);
 
 			const timings: Array<[string, string, string, string]> = [];
+			const metrics: TaskMetrics = {};
 			for (const [name, read] of [
 				["role weights", () => reader.findCrewRoleWeights()],
 				["full census", () => reader.findRecommendationFeatureStats()],
@@ -130,10 +131,12 @@ if (dbPath) {
 				}
 				const summary = summarizeLatencies(rows);
 				timings.push([name, fmtMs(rows[0] ?? 0), fmtMs(summary.p50Ms), fmtMs(summary.p95Ms)]);
+				metrics[`${name} p50 ms`] = metric(summary.p50Ms, false);
+				metrics[`${name} p95 ms`] = metric(summary.p95Ms, false);
 			}
 
 			printTable(`Recommendation census on real catalog (${dbPath})`, ["case", "first", "p50", "p95"], timings);
-			return { ok: true, data: { iterations: args.iterations, cases: timings.length } };
+			return { ok: true, data: { iterations: args.iterations, cases: timings.length, metrics } };
 		} finally {
 			mock.restore();
 			sqlite.close();

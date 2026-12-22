@@ -399,7 +399,7 @@ const UNREAD_NOTIFICATIONS = 15;
  * non-trivial payloads — every 8th title a series with seasons and episodes, a poster on every 3rd.
  * `posterPath` is a real PNG on disk, so the image route serves real bytes.
  */
-export function seedServerCatalog(database: Database, rows: number, posterPath: string): void {
+export function seedServerCatalog(database: Database, rows: number, posterPath: string, libraryPath: string): void {
 	database.run("PRAGMA foreign_keys = OFF");
 	database.run("BEGIN");
 
@@ -409,6 +409,11 @@ export function seedServerCatalog(database: Database, rows: number, posterPath: 
 			"INSERT INTO libraries (id, name, type, metadata_storage_mode, created_at, updated_at) VALUES (?, ?, 'movies', 'database', ?, ?)",
 		)
 		.run("lib-benchmark", "Benchmark Movies", now, now);
+	database
+		.prepare(
+			"INSERT INTO library_paths (id, library_id, stable_key, path, is_active, created_at, updated_at) VALUES ('lp-benchmark', 'lib-benchmark', 'lp-benchmark', ?, 1, ?, ?)",
+		)
+		.run(libraryPath, now, now);
 
 	const inserts = prepareCatalogInserts(database);
 

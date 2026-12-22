@@ -155,3 +155,57 @@ task("notification-deliveries: terminal completes per-row vs grouped", async () 
 		},
 	};
 });
+
+/**
+ * The idle poll the worker runs between drains: `hasDue` must be cheap on an
+ * empty outbox and still true exactly when a delivery is due. Measured last,
+ * because it rewrites the seeded rows' status.
+ */
+task("notification-deliveries: idle outbox poll", async () => {
+	db.run("UPDATE notification_deliveries SET status = 'completed'");
+	const idleTimes: number[] = [];
+	for (let index = 0; index < 200; index++) {
+		const startedAt = performance.now();
+		const due = await notificationDeliveriesRepository.hasDue(NOW);
+		idleTimes.push(performance.now() - startedAt);
+		if (due) throw new Error("empty outbox reported a due delivery");
+	}
+
+	const first = entries[0];
+	if (!first) throw new Error("no seeded delivery to make due");
+	// `next_attempt_at` is a Drizzle `timestamp` (seconds), so make the row due in that unit.
+	db.prepare("UPDATE notification_deliveries SET status = 'pending', next_attempt_at = ? WHERE id = ?").run(
+		Math.floor(SEED_MS / 1000),
+		first.id,
+	);
+	const dueTimes: number[] = [];
+	for (let index = 0; index < 200; index++) {
+		const startedAt = performance.now();
+		const due = await notificationDeliveriesRepository.hasDue(NOW);
+		dueTimes.push(performance.now() - startedAt);
+		if (!due) throw new Error("due delivery not reported");
+	}
+
+	const idle = summarizeLatencies(idleTimes);
+	const due = summarizeLatencies(dueTimes);
+	printTable(
+		"Outbox poll (hasDue, 200 probes each)",
+		["state", "p50", "p95", "max"],
+		[
+			["empty", fmtMs(idle.p50Ms), fmtMs(idle.p95Ms), fmtMs(idle.maxMs)],
+			["one due row", fmtMs(due.p50Ms), fmtMs(due.p95Ms), fmtMs(due.maxMs)],
+		],
+	);
+
+	return {
+		ok: true,
+		data: {
+			metrics: {
+				"hasDue empty p50 ms": metric(idle.p50Ms, false),
+				"hasDue empty p95 ms": metric(idle.p95Ms, false),
+				"hasDue due p50 ms": metric(due.p50Ms, false),
+				"hasDue due p95 ms": metric(due.p95Ms, false),
+			},
+		},
+	};
+});

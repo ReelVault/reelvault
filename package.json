@@ -21,6 +21,7 @@
 		"coverage": "bun scripts/coverage-check.script.ts",
 		"mutation": "bun scripts/mutation-test.script.ts",
 		"benchmark": "bun scripts/benchmark.script.ts",
+		"bench": "bun scripts/benchmark.script.ts",
 		"db:generate": "drizzle-kit generate",
 		"db:studio": "drizzle-kit studio",
 		"db:seed": "bun scripts/seed.script.ts",

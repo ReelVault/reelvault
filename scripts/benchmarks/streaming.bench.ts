@@ -65,9 +65,6 @@ async function runThroughput(
 		concurrency,
 		warmupMs,
 		durationMs,
-		// Total bytes drive MB/s over the measure window only — the original
-		// loop accumulated ok-bytes from the very start (warmup included).
-		accumulateFromStart: true,
 		work: async (workerIndex, requestIndex) => {
 			// Stride segments across workers: worker w takes w, w+c, w+2c, ...
 			const segment = segments[(workerIndex + requestIndex * concurrency) % segments.length] ?? "";
@@ -94,7 +91,8 @@ async function runThroughput(
 	return {
 		name: `HLS segments${rangeHeader ? " Range" : ""} c=${concurrency}`,
 		totalBytes: run.metrics.bytes ?? 0,
-		elapsedMs: durationMs,
+		// The measured span, so MB/s and events/s share one denominator.
+		elapsedMs: run.elapsedMs > 0 ? run.elapsedMs : durationMs,
 		latencies: run.latencies,
 		non2xx: run.failures,
 	};
