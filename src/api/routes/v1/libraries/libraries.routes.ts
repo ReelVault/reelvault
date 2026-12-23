@@ -110,7 +110,11 @@ export const librariesRoutes = new Elysia({
 			const keepPaths = included.has("paths") && isAdmin;
 			const keepStats = LIBRARY_STAT_KEYS.some((key) => requested.has(key));
 			const [page, { scanByLibraryId, healthByLibraryId }] = await Promise.all([
-				librariesService.getAll(query, { skipPaths: !keepPaths, skipStats: !(keepPaths || keepStats) }),
+				librariesService.getAll(query, {
+					skipPaths: !keepPaths,
+					skipStats: !(keepPaths || keepStats),
+					configuration: included.has("configuration") && isAdmin,
+				}),
 				libraryFragmentMaps(included, isAdmin),
 			]);
 			let actions: ReturnType<typeof libraryActions> | undefined;

@@ -148,6 +148,7 @@ export function toLibraryWithRelations<F extends string>(
 	item: typeof schema.libraries.$inferSelect,
 	relations: LibraryRelations,
 	fields?: FieldsConfig<F>,
+	includeConfiguration = true,
 ): SelectFields<LocalLibraryWithRelations, F> {
 	if (excludesAllAugmentedKeys(fields)) {
 		const projected = applyFieldsToPartialRow<LocalLibraryWithRelations, F>(
@@ -155,39 +156,51 @@ export function toLibraryWithRelations<F extends string>(
 			fields,
 		);
 
-		return withLibraryConfiguration(projected, item);
+		return includeConfiguration ? withLibraryConfiguration(projected, item) : projected;
 	}
 
 	const stats = relations.stats.get(item.id) ?? { totalMediaFiles: 0, totalSize: 0 };
-
-	return withLibraryConfiguration(
-		applyFields<LocalLibraryWithRelations, F>(
-			{
-				...item,
-				createdAt: toIsoTimestamp(item.createdAt),
-				updatedAt: toIsoTimestamp(item.updatedAt),
-				totalMediaFiles: stats.totalMediaFiles,
-				totalSize: stats.totalSize,
-				mediaFileCount: stats.totalMediaFiles,
-				paths: (relations.paths.get(item.id) ?? []).map((path) => ({
-					...path,
-					createdAt: path.createdAt.toISOString(),
-					updatedAt: path.updatedAt.toISOString(),
-				})),
-				mediaFiles: (relations.mediaFiles.get(item.id) ?? []).map((file) => toWireMediaFile(file)),
-			},
-			fields,
-		),
-		item,
+	const row = applyFields<LocalLibraryWithRelations, F>(
+		{
+			...item,
+			createdAt: toIsoTimestamp(item.createdAt),
+			updatedAt: toIsoTimestamp(item.updatedAt),
+			totalMediaFiles: stats.totalMediaFiles,
+			totalSize: stats.totalSize,
+			mediaFileCount: stats.totalMediaFiles,
+			paths: (relations.paths.get(item.id) ?? []).map((path) => ({
+				...path,
+				createdAt: path.createdAt.toISOString(),
+				updatedAt: path.updatedAt.toISOString(),
+			})),
+			mediaFiles: (relations.mediaFiles.get(item.id) ?? []).map((file) => toWireMediaFile(file)),
+		},
+		fields,
 	);
+
+	return includeConfiguration ? withLibraryConfiguration(row, item) : row;
 }
 
 function withLibraryConfiguration<F extends string>(
 	row: SelectFields<LocalLibraryWithRelations, F>,
 	item: typeof schema.libraries.$inferSelect,
 ): SelectFields<LocalLibraryWithRelations, F> {
-	const result = { ...row };
-	for (const key of LIBRARY_CONFIGURATION_KEYS) Reflect.set(result, key, item[key]);
-
-	return result;
+	// Static keys keep one object shape: Reflect.set re-resolves every property
+	// per call and dominated the projected library list read.
+	return Object.assign(row, {
+		metadataStorageMode: item.metadataStorageMode,
+		sidecarFlavor: item.sidecarFlavor,
+		trickplayStorageMode: item.trickplayStorageMode,
+		trickplayAutoOnRefresh: item.trickplayAutoOnRefresh,
+		subtitleStorageMode: item.subtitleStorageMode,
+		downloadsPolicy: item.downloadsPolicy,
+		metadataRefreshPolicy: item.metadataRefreshPolicy,
+		recognitionStrategy: item.recognitionStrategy,
+		artworkPolicy: item.artworkPolicy,
+		scanIgnorePatterns: item.scanIgnorePatterns,
+		scanMaxDepth: item.scanMaxDepth,
+		nfoLookupDepth: item.nfoLookupDepth,
+		nfoCaseInsensitive: item.nfoCaseInsensitive,
+		metadataLanguage: item.metadataLanguage,
+	});
 }

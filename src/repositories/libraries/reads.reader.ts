@@ -264,7 +264,7 @@ export async function findMany<F extends string>(
 ): Promise<Array<SelectFields<LocalLibraryWithRelations, F>>> {
 	const data = await selectManyWithFields(libraries, {
 		fields,
-		required: ["id", ...LIBRARY_CONFIGURATION_KEYS],
+		required: options?.configuration ? ["id", ...LIBRARY_CONFIGURATION_KEYS] : ["id"],
 		where,
 		orderBy,
 		limit,
@@ -279,7 +279,7 @@ export async function findMany<F extends string>(
 		options,
 	);
 
-	return data.map((item) => toLibraryWithRelations(item, relations, fields));
+	return data.map((item) => toLibraryWithRelations(item, relations, fields, options?.configuration === true));
 }
 
 export async function findById<F extends string>(
