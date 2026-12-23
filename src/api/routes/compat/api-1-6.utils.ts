@@ -85,6 +85,8 @@ export interface Rewrite {
 	method: LegacyMethod;
 	/** The 1.6 path, relative to `/v1`. */
 	from: string;
+	/** Extra Elysia registration options; absent for the plain table defaults. */
+	route?: LegacyRouteOptions | undefined;
 	to: (parts: RequestParts) => Target;
 	/** Maps the 1.7 answer back to the 1.6 shape; without it the answer passes through unchanged. */
 	reply?: (response: Response, parts: RequestParts) => Response | Promise<Response>;
@@ -112,14 +114,6 @@ export function deletedOneReply(response: Response): Response {
 	if (!response.ok) return response;
 
 	return jsonResponse({ deleted: 1 });
-}
-
-export async function unreadCountReply(response: Response): Promise<Response> {
-	if (!response.ok) return response;
-	const page: unknown = await response.json();
-	const total = isRecord(page) && typeof page.total === "number" ? page.total : 0;
-
-	return jsonResponse({ count: total });
 }
 
 export async function jsonOf(response: Response): Promise<Record<string, unknown>> {

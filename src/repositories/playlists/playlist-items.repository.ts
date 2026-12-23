@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 
 import type { PlaylistCounts } from "@reelvault/sdk/common";
-import { and, asc, count, eq, exists, inArray, notExists, type SQL, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, exists, inArray, notExists, type SQL, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 
 import type { PreMigrationRepair } from "@/integrations/drizzle-orm/database-migrations.runner";
@@ -226,11 +226,11 @@ export const playlistItemsRepository = {
 	},
 
 	/**
-	 * One page of the items a profile may see, in playlist order, with the visible total and the hidden count.
-	 * Visibility is decided in SQL over the joined movie/episode title rows, so a page turn returns only the
-	 * requested page instead of classifying the whole playlist; one hidden expression is shared by every
-	 * aggregate and the page rows, and the totals aggregate carries the visible total and per-type counts
-	 * unless a catalog filter narrows the counted rows.
+	 * One page of the items a profile may see, in playlist order by default (or by save time when asked), with the
+	 * visible total and the hidden count. Visibility is decided in SQL over the joined movie/episode title rows, so a
+	 * page turn returns only the requested page instead of classifying the whole playlist; one hidden expression is
+	 * shared by every aggregate and the page rows, and the totals aggregate carries the visible total and per-type
+	 * counts unless a catalog filter narrows the counted rows.
 	 */
 	async findVisiblePage(
 		playlistId: string,
@@ -240,7 +240,16 @@ export const playlistItemsRepository = {
 			limit,
 			tx,
 			filters,
-		}: { offset: number; limit: number; tx?: DatabaseTransaction | undefined; filters?: PlaylistItemFilters | undefined },
+			sortBy,
+			sortOrder,
+		}: {
+			offset: number;
+			limit: number;
+			tx?: DatabaseTransaction | undefined;
+			filters?: PlaylistItemFilters | undefined;
+			sortBy?: "position" | "addedAt" | undefined;
+			sortOrder?: "asc" | "desc" | undefined;
+		},
 	): Promise<PlaylistItemPage> {
 		const client = databaseFactory.getClient({ tx });
 		const hidden = contentRatingPolicy ? hiddenPlaylistItem(contentRatingPolicy) : sql`0`;
@@ -278,6 +287,14 @@ export const playlistItemsRepository = {
 			return row ?? { total: 0, movie: 0, tvShow: 0 };
 		};
 
+		// The id tie-breaks in the same direction as the sort, so items saved in the same
+		// second stay stably ordered across page turns and match the 1.6 client's comparator.
+		let pageOrder: SQL[] = [asc(playlistItems.position), asc(playlistItems.id)];
+		if (sortBy === "addedAt") {
+			const bySaveTime = sortOrder === "desc" ? desc : asc;
+			pageOrder = [bySaveTime(playlistItems.addedAt), bySaveTime(playlistItems.id)];
+		}
+
 		const [totals, filtered, typeCounts, rows] = await Promise.all([
 			countVisibleAndHidden(client, playlistId, hidden, !hasOtherFilters),
 			// With no catalog filter the totals aggregate already carries the visible total and the counts.
@@ -302,7 +319,7 @@ export const playlistItemsRepository = {
 				.leftJoin(showMetadata, eq(showMetadata.id, seasons.metadataId))
 				.leftJoin(movies, eq(movies.metadataId, movieMetadata.id))
 				.where(and(...visibleConditions(false)))
-				.orderBy(asc(playlistItems.position), asc(playlistItems.id))
+				.orderBy(...pageOrder)
 				.limit(limit)
 				.offset(offset),
 		]);

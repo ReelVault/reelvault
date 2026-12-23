@@ -8,7 +8,6 @@ import {
 	pinStatusReply,
 	type Rewrite,
 	successReply,
-	unreadCountReply,
 	verifyTotpTarget,
 } from "./api-1-6.utils";
 
@@ -37,8 +36,8 @@ export const ACCOUNT_REWRITES: readonly Rewrite[] = [
 	{
 		method: "GET",
 		from: "/notifications/unread-count",
-		to: () => ({ method: "GET", path: "/me/notifications", query: { read: "false", limit: "1" } }),
-		reply: unreadCountReply,
+		// The /me count route answers `{ count }` already in the 1.6 shape.
+		to: () => ({ method: "GET", path: "/me/notifications/unread-count" }),
 	},
 	{
 		method: "PATCH",

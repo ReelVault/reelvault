@@ -83,6 +83,28 @@ test("the 1.6 watchlist list answers legacy rows newest first with per-type coun
 	expect(Object.keys(body.data[0]).toSorted()).toEqual(["createdAt", "id", "metadataId", "profileId", "updatedAt"]);
 });
 
+test("the 1.6 watchlist list pages by save time without loading the whole list", async () => {
+	await legacy("POST", "/me/watchlist", { metadataId: "movie-1" });
+	await legacy("POST", "/me/watchlist", { metadataId: "movie-2" });
+
+	const first = await (await legacy("GET", "/me/watchlist?page=1&limit=1")).json();
+	const second = await (await legacy("GET", "/me/watchlist?page=2&limit=1")).json();
+
+	expect(first.total).toBe(2);
+	expect(first.data.map((row: { metadataId: string }) => row.metadataId)).toEqual(["movie-2"]);
+	expect(second.data.map((row: { metadataId: string }) => row.metadataId)).toEqual(["movie-1"]);
+});
+
+test("the 1.6 watchlist list still sorts by title through the whole list when the metadata order is asked for", async () => {
+	await legacy("POST", "/me/watchlist", { metadataId: "movie-1" });
+	await legacy("POST", "/me/watchlist", { metadataId: "movie-2" });
+
+	// The default (save time, newest first) would lead with movie-2; the title order leads with "First".
+	const body = await (await legacy("GET", "/me/watchlist?sortBy=title&sortOrder=asc&hydrate=true")).json();
+
+	expect(body.data.map((row: { metadataId: string }) => row.metadataId)).toEqual(["movie-1", "movie-2"]);
+});
+
 test("the 1.6 watchlist toggle and removal answer the legacy shapes against the default list", async () => {
 	const first = await (await legacy("POST", "/me/watchlist/toggle", { metadataId: "movie-1" })).json();
 	const onList = await (await legacy("GET", "/me/watchlist/movie-1")).json();

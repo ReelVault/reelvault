@@ -490,6 +490,7 @@ const credentialedInner = new Elysia({ prefix: "/v1" }).use(domainErrorsMiddlewa
 			{ auth: true },
 		)
 		.get("/me/notifications", () => ({ data: [{ id: "n-1" }], total: 2 }), { auth: true })
+		.get("/me/notifications/unread-count", () => ({ count: 2 }), { auth: true })
 		.get("/server/capabilities", ({ user }) => ({ capabilities: [] as string[], userId: user?.id ?? null }))
 		.get("/me/playlists/default/items/:metadataId", ({ params }) => ({ id: params.metadataId, inDefaultList: false }), { auth: true })
 		.post("/me/playlists/default/items", ({ user }) => ({ id: "movie-1", userId: user?.id ?? null }), {

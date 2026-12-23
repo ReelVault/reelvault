@@ -271,6 +271,35 @@ test("pages the visible items only and keeps both counts on a page past the end"
 	expect(pastEnd.hiddenCount).toBe(3);
 });
 
+test("orders a page by save time when asked and keeps the id tie-break in the same direction", async () => {
+	const savedAt = (seconds: number): Date => new Date(ADDED_AT.getTime() + seconds * 1000);
+	await insertPlaylistItems(db.client(), [
+		{ id: "item-a", playlistId: "playlist-1", metadataId: "movie-a", position: 3, addedAt: savedAt(30) },
+		{ id: "item-b", playlistId: "playlist-1", metadataId: "movie-b", position: 2, addedAt: savedAt(10) },
+		{ id: "item-c", playlistId: "playlist-1", metadataId: "movie-c", position: 1, addedAt: savedAt(30) },
+		{ id: "item-d", playlistId: "playlist-1", metadataId: "movie-d", position: 0, addedAt: savedAt(20) },
+	]);
+
+	const newestFirst = await playlistItemsRepository.findVisiblePage("playlist-1", undefined, {
+		offset: 0,
+		limit: 2,
+		sortBy: "addedAt",
+		sortOrder: "desc",
+	});
+	const nextPage = await playlistItemsRepository.findVisiblePage("playlist-1", undefined, {
+		offset: 2,
+		limit: 2,
+		sortBy: "addedAt",
+		sortOrder: "desc",
+	});
+	const byPosition = await playlistItemsRepository.findVisiblePage("playlist-1", undefined, { offset: 0, limit: 4 });
+
+	// Items a and c share a save second: the larger id leads, matching the 1.6 client's comparator.
+	expect(newestFirst.items.map((entry) => entry.item.id)).toEqual(["item-c", "item-a"]);
+	expect(nextPage.items.map((entry) => entry.item.id)).toEqual(["item-d", "item-b"]);
+	expect(byPosition.items.map((entry) => entry.item.id)).toEqual(["item-d", "item-c", "item-b", "item-a"]);
+});
+
 test("keeps unrated titles visible when the policy includes them and hides nothing without a policy", async () => {
 	await seedVisiblePagePlaylist();
 

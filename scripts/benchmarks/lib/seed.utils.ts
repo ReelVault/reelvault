@@ -596,11 +596,36 @@ export function seedServerProfiles(database: Database, workerCount: number, rows
 	database.run("PRAGMA foreign_keys = ON");
 }
 
+/** 1.7 moved the watchlist into the playlist tables; 1.6 has no such tables and keeps the legacy one. */
+function hasPlaylistTables(database: Database): boolean {
+	const row = database
+		.query<{ n: number }, []>("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name IN ('playlists', 'playlist_items')")
+		.get();
+
+	return (row?.n ?? 0) === 2;
+}
+
 function prepareProfileInserts(database: Database) {
+	const playlists = hasPlaylistTables(database);
+	// The 1.7 default list is a playlist row plus its items: the same titles the legacy table gets, so
+	// the playlist endpoints measure a populated watchlist instead of an empty one.
+	let insertDefaultPlaylist: ReturnType<Database["prepare"]> | undefined;
+	let insertPlaylistItem: ReturnType<Database["prepare"]> | undefined;
+	if (playlists) {
+		insertDefaultPlaylist = database.prepare(
+			"INSERT OR IGNORE INTO playlists (id, profile_id, kind, name, description, auto_remove_watched, created_at, updated_at) VALUES (?, ?, 'watchlist', NULL, NULL, 1, ?, ?)",
+		);
+		insertPlaylistItem = database.prepare(
+			"INSERT OR IGNORE INTO playlist_items (id, playlist_id, metadata_id, position, added_at) VALUES (?, ?, ?, ?, ?)",
+		);
+	}
+
 	return {
 		insertWatchlist: database.prepare(
 			"INSERT OR IGNORE INTO watchlist (id, profile_id, metadata_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
 		),
+		insertDefaultPlaylist,
+		insertPlaylistItem,
 		insertProgress: database.prepare(
 			"INSERT OR IGNORE INTO playback_progress (id, profile_id, media_file_id, position, duration, completed, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
 		),
@@ -622,16 +647,15 @@ type ProfileInserts = ReturnType<typeof prepareProfileInserts>;
 
 function seedProfileWatchlistAndRatings(inserts: ProfileInserts, worker: number, rows: number, now: number): void {
 	const profileId = `profile-bench-${worker}`;
+	const defaultPlaylistId = `pl-bench-${worker}`;
+	inserts.insertDefaultPlaylist?.run(defaultPlaylistId, profileId, now, now);
 
 	for (let i = 0; i < WATCHLIST_PER_PROFILE; i++) {
 		const metadataIndex = (worker * 131 + i * 7) % rows;
-		inserts.insertWatchlist.run(
-			`wl-bench-${worker}-${i}`,
-			profileId,
-			`meta-${String(metadataIndex).padStart(7, "0")}`,
-			now - i * 60,
-			now - i * 60,
-		);
+		const metadataId = `meta-${String(metadataIndex).padStart(7, "0")}`;
+		inserts.insertWatchlist.run(`wl-bench-${worker}-${i}`, profileId, metadataId, now - i * 60, now - i * 60);
+		// Newest first, like the legacy rows: position 1 is the most recently added title.
+		inserts.insertPlaylistItem?.run(`pli-bench-${worker}-${i}`, defaultPlaylistId, metadataId, i + 1, now - i * 60);
 	}
 
 	for (let i = 0; i < RATINGS_PER_PROFILE; i++) {

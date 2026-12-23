@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 import { Elysia } from "elysia";
 
+import { responseCacheMiddleware } from "@/api/middleware/cache/response-cache.middleware";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
 import { apiRouter } from "@/api/routes/api.routes";
@@ -142,4 +143,31 @@ test("a 1.6 restore apply queues the restore when the preview token is sent with
 
 	expect(response.status).toBe(202);
 	expect(await response.json()).toEqual(RESTORE_RESULT);
+});
+
+test("the 1.6 dashboard view answers a repeat request from the private response cache", async () => {
+	let dispatches = 0;
+	const cachedApp = new Elysia()
+		.use(domainErrorsMiddleware)
+		.use(responseCacheMiddleware)
+		.use(
+			createLegacyApiRoutes((request) => {
+				dispatches++;
+				return apiRouter.handle(request);
+			}),
+		);
+	const dashboard = (): Request =>
+		new Request("http://localhost/v1/admin/dashboard-view", { headers: { authorization: "Bearer admin-maintenance" } });
+
+	const first = await cachedApp.handle(dashboard());
+	await first.text();
+	const dispatchedOnce = dispatches;
+	const second = await cachedApp.handle(dashboard());
+	await second.text();
+
+	expect(first.status).toBe(200);
+	expect(dispatchedOnce).toBeGreaterThan(0);
+	expect(second.status).toBe(200);
+	expect(dispatches).toBe(dispatchedOnce);
+	expect(second.headers.get("deprecation")).toBe("true");
 });

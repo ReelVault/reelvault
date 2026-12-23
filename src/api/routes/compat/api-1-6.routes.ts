@@ -3,10 +3,12 @@ import Elysia from "elysia";
 import { markCompatSessionReuse } from "@/api/middleware/auth/auth.middleware";
 import { markCompatRateLimitReuse } from "@/api/middleware/http/rate-limit.middleware";
 
+import type { LegacyResponseSet, LegacyRouteOptions } from "./api-1-6-route.types";
 import { API_1_6_REWRITES } from "./api-1-6-routes.definitions";
 import { OuterBodyRequiredError } from "./api-1-6.errors";
 import {
 	type Composed,
+	DEPRECATION_HEADER,
 	type Dispatch,
 	type LazyRequestParts,
 	lazyRequestParts,
@@ -21,9 +23,7 @@ import {
 interface OuterParts {
 	source: LazyRequestParts;
 	bytes: ArrayBuffer;
-}
-
-/**
+} /**
  * The caller's parts and bytes for a composed run (a simple rewrite builds its target byte-less first,
  * in `rewriteTarget`). A GET run never reads the caller's body, and a run that reads the body from the
  * request itself (the artwork upload's formData) must not have it read first — Bun throws on a second
@@ -37,6 +37,21 @@ async function outerParts(rewrite: Rewrite | Composed, request: Request, params:
 	if (!skipOuterBody) bytes = await request.arrayBuffer();
 
 	return { source: lazyRequestParts(params, request.url, cookie, skipOuterBody ? undefined : bytes), bytes };
+}
+
+/**
+ * The response cache stores plain bodies only, and a compat handler always answers with a
+ * Response: a cached route hands its 200 JSON answer back as a value so the macro can store
+ * it, keeping the deprecation marker on the response headers.
+ */
+async function cacheableAnswer(answer: Response, route: LegacyRouteOptions | undefined, set: LegacyResponseSet): Promise<unknown> {
+	if (route?.cache === undefined || answer.status !== 200) return answer;
+	if (!answer.headers.get("content-type")?.includes("application/json")) return answer;
+	const deprecation = answer.headers.get(DEPRECATION_HEADER);
+	if (deprecation !== null) set.headers[DEPRECATION_HEADER] = deprecation;
+	const body: unknown = await answer.json();
+
+	return body;
 }
 
 interface RewriteTarget {
@@ -87,7 +102,12 @@ async function rewriteTarget(rewrite: Rewrite, request: Request, params: Record<
  * routes sit beside it on the root app and never enter the route table the SDK contract is checked against.
  */
 export function createLegacyApiRoutes(dispatch: Dispatch): Elysia<"/v1"> {
-	const app = new Elysia({ name: "LegacyApi1_6", prefix: "/v1" });
+	const app = new Elysia({ name: "LegacyApi1_6", prefix: "/v1" })
+		// A cached legacy answer is rebuilt from its stored body, so the deprecation marker is
+		// re-applied to whatever response leaves the route instead of riding on the body.
+		.onAfterHandle(({ responseValue }) => {
+			if (responseValue instanceof Response) responseValue.headers.set(DEPRECATION_HEADER, "true");
+		});
 	const hidden = { detail: { hide: true }, parse: "none" } as const;
 	// The outer global derives already resolved this request's session and paid its global
 	// rate-limit consume; each inner dispatch target reuses both instead of paying them again.
@@ -101,7 +121,7 @@ export function createLegacyApiRoutes(dispatch: Dispatch): Elysia<"/v1"> {
 			return dispatch(target);
 		};
 	for (const rewrite of API_1_6_REWRITES) {
-		const route = "run" in rewrite ? rewrite.route : undefined;
+		const route = rewrite.route;
 		app.route(
 			rewrite.method,
 			rewrite.from,
@@ -111,21 +131,26 @@ export function createLegacyApiRoutes(dispatch: Dispatch): Elysia<"/v1"> {
 				if ("run" in rewrite) {
 					const outer = await outerParts(rewrite, request, params);
 
-					return withDeprecation(await rewrite.run(request, outer.source.parts, dispatchInner, set));
+					return await cacheableAnswer(withDeprecation(await rewrite.run(request, outer.source.parts, dispatchInner, set)), route, set);
 				}
 				const { target, outer, upload } = await rewriteTarget(rewrite, request, params);
 				const answer = await dispatchInner(
-					targetRequest(request, target, upload, { parseAnswer: rewrite.reply !== undefined, callerBody: outer.source.parsedBody }),
+					targetRequest(request, target, upload, {
+						// A cached route stores the JSON body, so the answer must arrive uncompressed.
+						parseAnswer: rewrite.reply !== undefined || route?.cache !== undefined,
+						callerBody: outer.source.parsedBody,
+					}),
 				);
-				if (!rewrite.reply) return withDeprecation(answer);
+				if (!rewrite.reply) return await cacheableAnswer(withDeprecation(answer), route, set);
 
-				return withDeprecation(await rewrite.reply(answer, outer.source.parts));
+				return await cacheableAnswer(withDeprecation(await rewrite.reply(answer, outer.source.parts)), route, set);
 			},
 			{
 				...hidden,
 				...(route?.query === undefined ? {} : { query: route.query }),
 				...(route?.params === undefined ? {} : { params: route.params }),
 				...(route?.deduplicate === true ? { deduplicate: {} } : {}),
+				...(route?.cache === undefined ? {} : { cache: route.cache }),
 				...(route?.rateLimit === undefined ? {} : { rateLimit: route.rateLimit }),
 			},
 		);

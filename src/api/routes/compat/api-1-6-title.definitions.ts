@@ -239,6 +239,8 @@ export const TITLE_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 	{
 		method: "GET",
 		from: "/me/watchlist/statuses",
+		// The 1.6 route answered from a private 10-second response cache; keep the same budget.
+		route: { cache: { maxAge: 10, private: true }, deduplicate: true },
 		to: (p) => ({ method: "GET", path: "/metadata", query: stateQuery(p.query) }),
 		reply: statusesReply((metadataId, state) => ({ metadataId, inWatchlist: state.inDefaultList === true })),
 	},

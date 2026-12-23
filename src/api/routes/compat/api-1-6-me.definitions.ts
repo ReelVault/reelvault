@@ -218,6 +218,8 @@ function toLegacyWatchlistRow(
 const watchlistList: Composed = {
 	method: "GET",
 	from: "/me/watchlist",
+	// The 1.6 route answered from a private 10-second response cache; keep the same budget.
+	route: { cache: { maxAge: 10, private: true }, deduplicate: true },
 	run: async (request, parts, dispatch: Dispatch) => {
 		const hydrate = parts.query.get("hydrate") === "true";
 		const fields = parts.query.get("fields");
@@ -231,17 +233,49 @@ const watchlistList: Composed = {
 			if (fields) query.fields = fields;
 		}
 
-		const fetched = await fetchLegacyDefaultItems(request, dispatch, query);
-		if (fetched instanceof Response) return fetched;
-		const { items, total, counts } = fetched;
-
 		const sortBy = parts.query.get("sortBy") ?? "createdAt";
 		const direction: 1 | -1 = parts.query.get("sortOrder") === "asc" ? 1 : -1;
-		items.sort((left, right) => compareLegacyItems(left, right, sortBy, direction));
-
 		const pageNumber = positiveInt(parts.query.get("page"), 1);
 		const limit = positiveInt(parts.query.get("limit"), systemSettingsStore.get("api.pagination.defaultLimit"));
-		const pageItems = items.slice((pageNumber - 1) * limit, pageNumber * limit);
+		// title/year/releaseDate read the metadata card; every other key falls back to the save time,
+		// which the server can order by, so only the requested page travels instead of the whole list.
+		const serverSort = sortBy !== "title" && sortBy !== "year" && sortBy !== "releaseDate";
+		let pageItems: LegacyDefaultItem[];
+		let total: number;
+		let counts: unknown;
+		if (serverSort) {
+			const answer = await dispatch(
+				targetRequest(
+					request,
+					{
+						method: "GET",
+						path: "/me/playlists/default/items",
+						query: {
+							...query,
+							page: String(pageNumber),
+							limit: String(limit),
+							sortBy: "addedAt",
+							sortOrder: direction === 1 ? "asc" : "desc",
+						},
+					},
+					NO_BYTES,
+					{ parseAnswer: true },
+				),
+			);
+			if (!answer.ok) return answer;
+			const body = await jsonOf(answer);
+			total = typeof body.total === "number" ? body.total : 0;
+			counts = body.counts;
+			const data = Array.isArray(body.data) ? body.data : [];
+			pageItems = data.map((row) => toLegacyDefaultItem(row)).filter((item): item is LegacyDefaultItem => item !== undefined);
+		} else {
+			const fetched = await fetchLegacyDefaultItems(request, dispatch, query);
+			if (fetched instanceof Response) return fetched;
+			total = fetched.total;
+			counts = fetched.counts;
+			fetched.items.sort((left, right) => compareLegacyItems(left, right, sortBy, direction));
+			pageItems = fetched.items.slice((pageNumber - 1) * limit, pageNumber * limit);
+		}
 		let profileId = "";
 		if (pageItems.length > 0) profileId = await activeProfileId(request, dispatch);
 
@@ -273,6 +307,8 @@ const DISCOVER_SECTIONS: ReadonlyArray<{ section: string; path: string; type?: s
 const discoverIndex: Composed = {
 	method: "GET",
 	from: "/discover",
+	// The 1.6 route answered from a private 60-second response cache; keep the same budget.
+	route: { cache: { maxAge: 60, private: true }, deduplicate: true },
 	run: async (request, parts, dispatch: Dispatch) => {
 		const wanted = parts.query.get("sections")?.split(",").filter(Boolean);
 		const common: DiscoverQuery = {};

@@ -2,6 +2,8 @@
 
 ### Features
 
+- **Unread notification count is one request** - `GET /me/notifications/unread-count` answers the caller's unread count from the existing count cache, and the 1.6 compatibility route reads it instead of paging the notification list for a total.
+- **Playlist items can be ordered by save time** - the playlist items query accepts `sortBy` (`position`, the list's own order, or `addedAt`) and `sortOrder`, and the 1.6 watchlist compatibility route asks the default list for the requested page in save-time order instead of reading the whole list.
 - **Plugins can opt into a Worker-hosted runtime** - a plugin whose manifest declares `isolation: "worker"` runs in its own killable Worker unless `plugins.isolation` is `in-process`, the plugin status reports the hosting mode, metrics expose worker-hosted counts and terminated Workers, host calls returning a Response move the body buffer to the worker instead of copying it, and worker log lines without extra metadata build no throwaway object.
 - **Plugin status shows reload pressure** - each plugin row now carries how many times it was reloaded since the server started and a server-owned hint that a restart is recommended, because every reload keeps another copy of the plugin's code in memory until the process restarts.
 - **Updates link their pre-update backup and survive interrupted swaps** - update and rollback history, the rollback preview and rollback point metadata carry the pre-update database backup name plus the previous contract/schema version and plugins that would need a newer server; rollback still never restores the database automatically. An interrupted POSIX swap is recovered from the previous files at the next boot, and a rolled-back install is no longer marked failed.

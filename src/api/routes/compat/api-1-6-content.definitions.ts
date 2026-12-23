@@ -115,9 +115,17 @@ export const CONTENT_REWRITES: readonly Rewrite[] = [
 	{
 		method: "GET",
 		from: "/me/watched-history/insights",
+		// The 1.6 route answered from a private 10-second response cache; keep the same budget.
+		route: { cache: { maxAge: 10, private: true }, deduplicate: true },
 		to: (p) => ({ method: "GET", path: "/me/insights", rawQuery: p.rawQuery }),
 	},
-	{ method: "GET", from: "/me/watched-history/wrapped", to: (p) => ({ method: "GET", path: "/me/wrapped", rawQuery: p.rawQuery }) },
+	{
+		method: "GET",
+		from: "/me/watched-history/wrapped",
+		// The 1.6 route answered from a private 10-second response cache; keep the same budget.
+		route: { cache: { maxAge: 10, private: true }, deduplicate: true },
+		to: (p) => ({ method: "GET", path: "/me/wrapped", rawQuery: p.rawQuery }),
+	},
 	// Public configuration and catalog reads.
 	{ method: "GET", from: "/setup/status", to: () => ({ method: "GET", path: "/setup" }) },
 	{ method: "GET", from: "/catalog/filter-options", to: () => ({ method: "GET", path: "/metadata/filter-options" }) },
@@ -288,6 +296,8 @@ export const CONTENT_REWRITES: readonly Rewrite[] = [
 	{
 		method: "GET",
 		from: "/notifications",
+		// The 1.6 route answered from a private 10-second response cache; keep the same budget.
+		route: { cache: { maxAge: 10, private: true }, deduplicate: true },
 		to: (p) => ({ method: "GET", path: "/me/notifications", query: notificationsQuery(p.query) }),
 		reply: arrayOfDataReply,
 	},

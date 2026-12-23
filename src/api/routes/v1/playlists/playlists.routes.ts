@@ -48,7 +48,7 @@ export const playlistsRoutes = new Elysia({ prefix: "/me/playlists", tags: ["Pla
 			operationId: "listDefaultPlaylistItems",
 			summary: "List the default list's items",
 			description:
-				"One page of the default list's items, with the same filters, cards and per-type totals as any playlist's items. `hiddenCount` counts the items the profile's rating ceiling keeps out of the list.",
+				"One page of the default list's items, with the same filters, cards and per-type totals as any playlist's items. `hiddenCount` counts the items the profile's rating ceiling keeps out of the list. `sortBy`/`sortOrder` pick the list's own order (default) or the save time.",
 		},
 	})
 	.post("/default/items", async ({ body, profile }) => await defaultListService.add(requireProfileId(profile), body.metadataId), {
@@ -208,7 +208,7 @@ export const playlistsRoutes = new Elysia({ prefix: "/me/playlists", tags: ["Pla
 				operationId: "listMePlaylistItems",
 				summary: "One page of a playlist's items in playlist order",
 				description:
-					"One page of a playlist's items in playlist order. The catalog filters (`q`, `type`, `libraryIds`, `genreIds`, `yearFrom`/`yearTo`, `watched`) narrow the items; `counts` totals the filtered items per type and `hiddenCount` is how many items the profile's rating ceiling keeps out of the list. `include=metadata` adds each title's card (`fields` projects it, `include=metadata,state` adds the profile's watch state), so a client asks once instead of per title.",
+					"One page of a playlist's items in playlist order, or in save-time order when `sortBy=addedAt` is asked for (`sortOrder` picks the direction). The catalog filters (`q`, `type`, `libraryIds`, `genreIds`, `yearFrom`/`yearTo`, `watched`) narrow the items; `counts` totals the filtered items per type and `hiddenCount` is how many items the profile's rating ceiling keeps out of the list. `include=metadata` adds each title's card (`fields` projects it, `include=metadata,state` adds the profile's watch state), so a client asks once instead of per title.",
 			},
 		},
 	)

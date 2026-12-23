@@ -178,7 +178,13 @@ export const ADMIN_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 	moved("POST", "/admin/curation/block", "/admin/curation/findings/bulk-block"),
 	moved("POST", "/admin/curation/findings/ignore", "/admin/curation/findings/bulk-ignore"),
 	moved("POST", "/admin/curation/findings/match", "/admin/curation/findings/bulk-match"),
-	{ method: "GET", from: "/admin/dashboard-view", run: (request, _parts, dispatch) => composeDashboardView(request, dispatch) },
+	// The 1.6 route answered from a private 4-second response cache; keep the same budget on the compat route.
+	{
+		method: "GET",
+		from: "/admin/dashboard-view",
+		route: { cache: { maxAge: 4, private: true }, deduplicate: true },
+		run: (request, _parts, dispatch) => composeDashboardView(request, dispatch),
+	},
 	moved("POST", "/admin/workers/purge-history", "/admin/jobs/bulk-delete"),
 	{
 		method: "DELETE",

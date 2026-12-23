@@ -17,6 +17,16 @@ const { client } = useTestDatabase();
 const stubs: MethodStub[] = [];
 
 /** Sends a request as user-1 with profile-1 active. */
+async function sendUnreadCount(): Promise<Response> {
+	return await app.handle(
+		new Request("http://localhost/me/notifications/unread-count", {
+			method: "GET",
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+}
+
+/** Sends a request as user-1 with profile-1 active. */
 async function sendTypes(): Promise<Response> {
 	return await app.handle(
 		new Request("http://localhost/me/notifications/types", {
@@ -68,4 +78,20 @@ test("answers an empty type list when the caller has no notifications", async ()
 
 	expect(response.status).toBe(200);
 	expect(await response.json()).toEqual({ types: [] });
+});
+
+test("counts only the caller's unread notifications for the active profile", async () => {
+	await insertProfiles(client(), { id: "profile-3", userId: "user-1", name: "Second" });
+	await insertNotifications(client(), [
+		{ id: "n-1", userId: "user-1", profileId: "profile-1", type: "system", title: "One", data: {} },
+		{ id: "n-2", userId: "user-1", profileId: "profile-1", type: "system", title: "Two", data: {}, readAt: new Date() },
+		{ id: "n-3", userId: "user-1", profileId: "profile-1", type: "system", title: "Three", data: {} },
+		{ id: "n-4", userId: "user-1", profileId: "profile-3", type: "system", title: "Other profile", data: {} },
+		{ id: "n-5", userId: "user-2", profileId: "profile-2", type: "system", title: "Other account", data: {} },
+	]);
+
+	const response = await sendUnreadCount();
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toEqual({ count: 2 });
 });

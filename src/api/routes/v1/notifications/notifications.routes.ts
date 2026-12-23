@@ -1,6 +1,7 @@
 import {
 	NotificationSchema,
 	NotificationTypesResponseSchema,
+	NotificationUnreadCountSchema,
 	PageResponseSchema,
 	PushDeviceListResponseSchema,
 	PushDeviceRegistrationSchema,
@@ -51,6 +52,15 @@ export const notificationsRoutes = new Elysia({ prefix: "/me/notifications", tag
 			},
 		},
 	)
+	.get("/unread-count", async ({ user, profile }) => await notificationsService.getUnreadCount(user?.id, profile?.id), {
+		response: { ...ROUTE_ERRORS.AUTH, 200: NotificationUnreadCountSchema },
+		detail: {
+			operationId: "getUnreadNotificationCount",
+			summary: "Count unread notifications",
+			description:
+				"The caller's unread notification count, scoped to the active profile like the notification list. One cached count instead of paging the list.",
+		},
+	})
 	.get("/types", async ({ user, profile }) => await notificationsService.getTypes(user?.id, profile?.id), {
 		...cached({ maxAge: 10, private: true }),
 		response: { ...ROUTE_ERRORS.AUTH, 200: NotificationTypesResponseSchema },

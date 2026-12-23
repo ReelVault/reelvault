@@ -158,6 +158,8 @@ async function listPlaylistItemsForPlaylist(
 		offset: pagination.offset,
 		limit: pagination.limit,
 		filters: playlistItemFilters(profileId, query),
+		sortBy: query.sortBy,
+		sortOrder: query.sortOrder,
 	});
 	const cards = await loadItemCards(
 		profileId,
