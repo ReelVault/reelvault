@@ -1,7 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
 
 import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
-import { clearCountCache } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
 
 import {
 	insertEpisodes,
@@ -11,6 +10,7 @@ import {
 	insertSeasons,
 	selectEpisodes,
 } from "../../../tests/helpers/rows.fixture";
+import { countPageStatements, mediaFileStatements } from "../../../tests/helpers/statement-count.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { episodesRepository } from "./episodes.repository";
 
@@ -147,32 +147,10 @@ async function seedEpisodeWithFile(): Promise<void> {
 	});
 }
 
-/** Runs one read against a fresh statement log (the page COUNT cache cleared so the count itself runs). */
-async function countStatements<T>(run: () => Promise<T>): Promise<{ result: T; statements: string[] }> {
-	clearCountCache();
-	const sqlite = db.sqlite();
-	const query = sqlite.query.bind(sqlite);
-	const statements: string[] = [];
-	const spy = spyOn(sqlite, "query").mockImplementation((sql: string) => {
-		statements.push(sql);
-
-		return query(sql);
-	});
-	try {
-		return { result: await run(), statements };
-	} finally {
-		spy.mockRestore();
-	}
-}
-
-function mediaFileStatements(statements: string[]): string[] {
-	return statements.filter((statement) => statement.includes("media_files"));
-}
-
 test("a default page loads each episode's media files in one media-files statement", async () => {
 	await seedEpisodeWithFile();
 
-	const { result: page, statements } = await countStatements(() => episodesRepository.findPage({ limit: 10 }));
+	const { result: page, statements } = await countPageStatements(db.sqlite(), () => episodesRepository.findPage({ limit: 10 }));
 
 	expect(page.data.find((row) => row.id === "e-1")?.mediaFiles?.map((file) => file.id)).toEqual(["mf-1"]);
 	expect(page.data.find((row) => row.id === "e-1")?.preferredMediaFileId).toBe("mf-1");
@@ -198,7 +176,7 @@ test("a projected episode read naming the preferred media file returns only that
 test("a page with the media-files gate off answers the episode rows without media files", async () => {
 	await seedEpisodeWithFile();
 
-	const { result: page, statements } = await countStatements(() =>
+	const { result: page, statements } = await countPageStatements(db.sqlite(), () =>
 		episodesRepository.findPage({ limit: 10 }, { includeMediaFiles: false }),
 	);
 
@@ -213,7 +191,7 @@ test("a page with the media-files gate off answers the episode rows without medi
 test("a gated-off cursor page answers the next episode without media files", async () => {
 	await seedEpisodeWithFile();
 
-	const { result: page, statements } = await countStatements(() =>
+	const { result: page, statements } = await countPageStatements(db.sqlite(), () =>
 		episodesRepository.findPage({ limit: 1, cursor: "eyJ2IjoxLCJpZCI6ImUtMSJ9" }, { includeMediaFiles: false }),
 	);
 
@@ -226,7 +204,7 @@ test("a gated-off cursor page answers the next episode without media files", asy
 test("a default episode read loads its media files from the bundled statement", async () => {
 	await seedEpisodeWithFile();
 
-	const { result: episode, statements } = await countStatements(() =>
+	const { result: episode, statements } = await countPageStatements(db.sqlite(), () =>
 		episodesRepository.findByPrimaryId({ primaryId: "e-1", fields: parseFields({}) }),
 	);
 
@@ -238,7 +216,7 @@ test("a default episode read loads its media files from the bundled statement", 
 test("an episode read with the media-files gate off answers the row without media files", async () => {
 	await seedEpisodeWithFile();
 
-	const { result: episode, statements } = await countStatements(() =>
+	const { result: episode, statements } = await countPageStatements(db.sqlite(), () =>
 		episodesRepository.findByPrimaryId({ primaryId: "e-1", fields: parseFields({}), includeMediaFiles: false }),
 	);
 

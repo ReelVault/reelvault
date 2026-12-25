@@ -36,6 +36,60 @@ function makeAppLayout(base: string, version: string): string {
 	return app;
 }
 
+function stagedApp(version: string): string {
+	const staged = tempDir("rv-update-staged-");
+	makeAppLayout(staged, version);
+
+	return join(staged, "ReelVault");
+}
+
+type RenameFn = (oldPath: string, newPath: string) => void;
+
+function failingRename(matches: (oldPath: string) => boolean, failure: Error): RenameFn {
+	return (oldPath, newPath) => {
+		if (matches(oldPath)) throw failure;
+		renameSync(oldPath, newPath);
+	};
+}
+
+function captureThrown(run: () => void): unknown {
+	try {
+		run();
+	} catch (error) {
+		return error;
+	}
+
+	return undefined;
+}
+
+function swapThenRollbackServer(root: string, currentVersion: string, nextVersion: string): string {
+	swapIntoPlace(root, stagedApp(nextVersion), "server", currentVersion);
+
+	return swapBackFromPrevious(root, "server");
+}
+
+function failingRestoreSetup(): { root: string; app: string; previous: string; failure: Error } {
+	const root = makeInstalledRoot("1.0.0", "0.1.0");
+	const staged = tempDir("rv-update-staged-");
+	const app = makeAppLayout(staged, "1.1.0");
+	const previous = join(root, ".previous");
+
+	return { root, app, previous, failure: new Error("EIO: restore failed") };
+}
+
+function expectRollbackMarkers(previous: string): void {
+	expect(existsSync(join(previous, "SERVER_VERSION"))).toBe(true);
+	expect(existsSync(join(previous, "SERVER_META.json"))).toBe(true);
+	expect(existsSync(join(previous, "SERVER_SWAP"))).toBe(true);
+}
+
+function aggregateCause(thrown: unknown): Error {
+	if (!(thrown instanceof AggregateError)) throw new Error("expected the marker failure to be kept as the cause");
+	if (!(thrown.cause instanceof Error)) throw new Error("expected the marker failure to be kept as the cause");
+
+	return thrown.cause;
+}
+
 /** An installed root with its own server and web versions, plus the settings and data an update must keep. */
 function makeInstalledRoot(serverVersion: string, webVersion: string): string {
 	const target = tempDir("rv-update-root-");
@@ -70,10 +124,7 @@ async function expectDiscardEmpty(root: string): Promise<void> {
 describe("server component swap", () => {
 	test("update moves the old server set aside, keeps web and data", () => {
 		const root = makeInstalledRoot("1.0.0", "0.1.0");
-		const staged = tempDir("rv-update-staged-");
-		makeAppLayout(staged, "1.1.0");
-
-		swapIntoPlace(root, join(staged, "ReelVault"), "server", "1.0.0");
+		swapIntoPlace(root, stagedApp("1.1.0"), "server", "1.0.0");
 
 		// New server version is live
 		expect(readFileSync(join(root, "server", "src", "index.ts"), "utf8")).toContain("1.1.0");
@@ -90,11 +141,7 @@ describe("server component swap", () => {
 
 	test("server rollback restores the server set and clears only its marker", () => {
 		const root = makeInstalledRoot("1.0.0", "0.1.0");
-		const staged = tempDir("rv-update-staged-");
-		makeAppLayout(staged, "1.1.0");
-		swapIntoPlace(root, join(staged, "ReelVault"), "server", "1.0.0");
-
-		const restored = swapBackFromPrevious(root, "server");
+		const restored = swapThenRollbackServer(root, "1.0.0", "1.1.0");
 
 		expect(restored).toBe("1.0.0");
 		expect(readFileSync(join(root, "server", "src", "index.ts"), "utf8")).toContain("1.0.0");
@@ -105,20 +152,10 @@ describe("server component swap", () => {
 
 	test("a rename that fails while the live set is moved aside restores the files already moved", () => {
 		const root = makeInstalledRoot("1.0.0", "0.1.0");
-		const staged = tempDir("rv-update-staged-");
-		makeAppLayout(staged, "1.1.0");
 		const failure = new Error("EBUSY: resource busy or locked");
-		const rename = (oldPath: string, newPath: string) => {
-			if (oldPath === join(root, "bun")) throw failure;
-			renameSync(oldPath, newPath);
-		};
+		const rename = failingRename((oldPath) => oldPath === join(root, "bun"), failure);
 
-		let thrown: unknown;
-		try {
-			swapIntoPlace(root, join(staged, "ReelVault"), "server", "1.0.0", { rename });
-		} catch (error) {
-			thrown = error;
-		}
+		const thrown = captureThrown(() => swapIntoPlace(root, stagedApp("1.1.0"), "server", "1.0.0", { rename }));
 
 		expect(thrown).toBe(failure);
 		expect(JSON.parse(readFileSync(join(root, "server", "package.json"), "utf8")).version).toBe("1.0.0");
@@ -131,17 +168,9 @@ describe("server component swap", () => {
 		const staged = tempDir("rv-update-staged-");
 		const app = makeAppLayout(staged, "1.1.0");
 		const failure = new Error("EIO: input/output error");
-		const rename = (oldPath: string, newPath: string) => {
-			if (oldPath === join(app, "bun")) throw failure;
-			renameSync(oldPath, newPath);
-		};
+		const rename = failingRename((oldPath) => oldPath === join(app, "bun"), failure);
 
-		let thrown: unknown;
-		try {
-			swapIntoPlace(root, app, "server", "1.0.0", { rename });
-		} catch (error) {
-			thrown = error;
-		}
+		const thrown = captureThrown(() => swapIntoPlace(root, app, "server", "1.0.0", { rename }));
 
 		expect(thrown).toBe(failure);
 		expect(JSON.parse(readFileSync(join(root, "server", "package.json"), "utf8")).version).toBe("1.0.0");
@@ -170,10 +199,7 @@ describe("server component swap", () => {
 		const root = makeInstalledRoot("1.0.0", "0.1.0");
 		mkdirSync(join(root, "bin"), { recursive: true });
 		writeFileSync(join(root, "bin", "ffmpeg"), "ffmpeg-binary");
-		const staged = tempDir("rv-update-staged-");
-		makeAppLayout(staged, "1.1.0");
-
-		swapIntoPlace(root, join(staged, "ReelVault"), "server", "1.0.0");
+		swapIntoPlace(root, stagedApp("1.1.0"), "server", "1.0.0");
 
 		expect(readFileSync(join(root, "bin", "ffmpeg"), "utf8")).toBe("ffmpeg-binary");
 		expect(existsSync(join(root, ".previous", "bin"))).toBe(false);
@@ -181,10 +207,8 @@ describe("server component swap", () => {
 
 	test("records contract, schema and linked backup metadata beside the version marker", () => {
 		const root = makeInstalledRoot("1.4.0", "0.1.0");
-		const staged = tempDir("rv-update-staged-");
-		makeAppLayout(staged, "1.5.0");
 
-		swapIntoPlace(root, join(staged, "ReelVault"), "server", "1.4.0", {
+		swapIntoPlace(root, stagedApp("1.5.0"), "server", "1.4.0", {
 			metadata: {
 				schemaVersion: "20261202042643_1.4.0_release",
 				backupFileName: "reelvault_backup_pre.sqlite",
@@ -207,20 +231,10 @@ describe("server component swap rollback slot safety", () => {
 		mkdirSync(join(root, ".previous", "server"), { recursive: true });
 		writeFileSync(join(root, ".previous", "server", "package.json"), JSON.stringify({ version: "1.9.0" }));
 		writeFileSync(join(root, ".previous", "SERVER_VERSION"), "1.9.0");
-		const staged = tempDir("rv-update-staged-");
-		makeAppLayout(staged, "2.1.0");
 		const failure = new Error("EIO: interrupted before first move");
-		const rename = (oldPath: string, newPath: string) => {
-			if (oldPath === join(root, "server")) throw failure;
-			renameSync(oldPath, newPath);
-		};
+		const rename = failingRename((oldPath) => oldPath === join(root, "server"), failure);
 
-		let thrown: unknown;
-		try {
-			swapIntoPlace(root, join(staged, "ReelVault"), "server", "2.0.0", { rename });
-		} catch (error) {
-			thrown = error;
-		}
+		const thrown = captureThrown(() => swapIntoPlace(root, stagedApp("2.1.0"), "server", "2.0.0", { rename }));
 
 		expect(thrown).toBe(failure);
 		expect(JSON.parse(readFileSync(join(root, "server", "package.json"), "utf8")).version).toBe("2.0.0");
@@ -231,56 +245,28 @@ describe("server component swap rollback slot safety", () => {
 	});
 
 	test("a failed restore while the live set moved aside keeps the markers for the next attempt", () => {
-		const root = makeInstalledRoot("1.0.0", "0.1.0");
-		const staged = tempDir("rv-update-staged-");
-		const app = makeAppLayout(staged, "1.1.0");
-		const previous = join(root, ".previous");
-		const failure = new Error("EIO: restore failed");
-		const rename = (oldPath: string, newPath: string) => {
-			// The live set's first tree moved aside, the next one fails, and putting the first one back fails too.
-			if (oldPath === join(root, "bun") || oldPath.startsWith(`${previous}/`)) throw failure;
-			renameSync(oldPath, newPath);
-		};
+		const { root, app, previous, failure } = failingRestoreSetup();
+		// The live set's first tree moved aside, the next one fails, and putting the first one back fails too.
+		const rename = failingRename((oldPath) => oldPath === join(root, "bun") || oldPath.startsWith(`${previous}/`), failure);
 
-		let thrown: unknown;
-		try {
-			swapIntoPlace(root, app, "server", "1.0.0", { rename });
-		} catch (error) {
-			thrown = error;
-		}
+		const thrown = captureThrown(() => swapIntoPlace(root, app, "server", "1.0.0", { rename }));
 
 		expect(thrown).toBeInstanceOf(AggregateError);
 		// The marker set is the only record of the rollback point while a tree is still displaced.
-		expect(existsSync(join(previous, "SERVER_VERSION"))).toBe(true);
-		expect(existsSync(join(previous, "SERVER_META.json"))).toBe(true);
-		expect(existsSync(join(previous, "SERVER_SWAP"))).toBe(true);
+		expectRollbackMarkers(previous);
 		// The tree that had already moved aside is still in the rollback slot, not deleted.
 		expect(existsSync(join(previous, "server"))).toBe(true);
 	});
 
 	test("a failed restore after the release partly moved in keeps the markers for the next attempt", () => {
-		const root = makeInstalledRoot("1.0.0", "0.1.0");
-		const staged = tempDir("rv-update-staged-");
-		const app = makeAppLayout(staged, "1.1.0");
-		const previous = join(root, ".previous");
-		const failure = new Error("EIO: restore failed");
-		const rename = (oldPath: string, newPath: string) => {
-			// The first release tree moved in, the next one fails, and putting the previous set back fails too.
-			if (oldPath === join(app, "bun") || oldPath.startsWith(`${previous}/`)) throw failure;
-			renameSync(oldPath, newPath);
-		};
+		const { root, app, previous, failure } = failingRestoreSetup();
+		// The first release tree moved in, the next one fails, and putting the previous set back fails too.
+		const rename = failingRename((oldPath) => oldPath === join(app, "bun") || oldPath.startsWith(`${previous}/`), failure);
 
-		let thrown: unknown;
-		try {
-			swapIntoPlace(root, app, "server", "1.0.0", { rename });
-		} catch (error) {
-			thrown = error;
-		}
+		const thrown = captureThrown(() => swapIntoPlace(root, app, "server", "1.0.0", { rename }));
 
 		expect(thrown).toBeInstanceOf(AggregateError);
-		expect(existsSync(join(previous, "SERVER_VERSION"))).toBe(true);
-		expect(existsSync(join(previous, "SERVER_META.json"))).toBe(true);
-		expect(existsSync(join(previous, "SERVER_SWAP"))).toBe(true);
+		expectRollbackMarkers(previous);
 		expect(JSON.parse(readFileSync(join(previous, "server", "package.json"), "utf8")).version).toBe("1.0.0");
 	});
 });
@@ -291,11 +277,7 @@ describe("server component rollback guards", () => {
 		mkdirSync(join(root, "bin"), { recursive: true });
 		writeFileSync(join(root, "bin", "ffmpeg"), "ffmpeg-binary");
 		writeFileSync(join(root, "bin", "ffprobe"), "ffprobe-binary");
-		const staged = tempDir("rv-update-staged-");
-		makeAppLayout(staged, "1.1.0");
-		swapIntoPlace(root, join(staged, "ReelVault"), "server", "1.0.0");
-
-		const restored = swapBackFromPrevious(root, "server");
+		const restored = swapThenRollbackServer(root, "1.0.0", "1.1.0");
 
 		expect(restored).toBe("1.0.0");
 		expect(readFileSync(join(root, "server", "src", "index.ts"), "utf8")).toContain("1.0.0");
@@ -318,14 +300,9 @@ describe("server component rollback guards", () => {
 
 	test("a rollback whose displaced tree cannot be set aside keeps the live tree and the rollback point", () => {
 		const root = makeInstalledRoot("1.0.0", "0.1.0");
-		const staged = tempDir("rv-update-staged-");
-		makeAppLayout(staged, "1.1.0");
-		swapIntoPlace(root, join(staged, "ReelVault"), "server", "1.0.0");
+		swapIntoPlace(root, stagedApp("1.1.0"), "server", "1.0.0");
 		const failure = new Error("EACCES: cannot set aside");
-		const rename = (oldPath: string, newPath: string) => {
-			if (oldPath === join(root, "server")) throw failure;
-			renameSync(oldPath, newPath);
-		};
+		const rename = failingRename((oldPath) => oldPath === join(root, "server"), failure);
 
 		expect(() => swapBackFromPrevious(root, "server", rename)).toThrow(failure);
 
@@ -336,15 +313,10 @@ describe("server component rollback guards", () => {
 
 	test("a rollback whose restore rename fails puts the displaced live tree back and keeps the rollback point", () => {
 		const root = makeInstalledRoot("1.0.0", "0.1.0");
-		const staged = tempDir("rv-update-staged-");
-		makeAppLayout(staged, "1.1.0");
-		swapIntoPlace(root, join(staged, "ReelVault"), "server", "1.0.0");
+		swapIntoPlace(root, stagedApp("1.1.0"), "server", "1.0.0");
 		const previous = join(root, ".previous");
 		const failure = new Error("EACCES: cannot restore");
-		const rename = (oldPath: string, newPath: string) => {
-			if (oldPath.startsWith(`${previous}/`)) throw failure;
-			renameSync(oldPath, newPath);
-		};
+		const rename = failingRename((oldPath) => oldPath.startsWith(`${previous}/`), failure);
 
 		expect(() => swapBackFromPrevious(root, "server", rename)).toThrow(failure);
 
@@ -366,20 +338,14 @@ describe("server component swap: marker failure", () => {
 		// The marker path is a directory, so recording the replaced version into it fails.
 		mkdirSync(join(root, ".previous", "SERVER_VERSION"), { recursive: true });
 
-		let thrown: unknown;
-		try {
-			swapIntoPlace(root, app, "server", "1.0.0");
-		} catch (error) {
-			thrown = error;
-		}
+		const thrown = captureThrown(() => swapIntoPlace(root, app, "server", "1.0.0"));
 
 		// Removing the unwritten marker fails on the directory too; the original marker
 		// failure survives as the cause instead of being replaced by the cleanup failure.
 		expect(thrown).toBeInstanceOf(AggregateError);
-		if (!(thrown instanceof AggregateError)) throw new Error("expected the marker failure to be kept as the cause");
-		expect(thrown.cause).toBeInstanceOf(Error);
-		if (!(thrown.cause instanceof Error)) throw new Error("expected the marker failure to be kept as the cause");
-		expect(thrown.cause.message).toContain("EISDIR");
+		const cause = aggregateCause(thrown);
+		expect(cause).toBeInstanceOf(Error);
+		expect(cause.message).toContain("EISDIR");
 		expect(JSON.parse(readFileSync(join(root, "server", "package.json"), "utf8")).version).toBe("1.0.0");
 		expect(readFileSync(join(root, "bun", "bun"), "utf8")).toBe("bun-1.0.0");
 		expect(readFileSync(join(root, "start.sh"), "utf8")).toContain("v1.0.0");
@@ -431,18 +397,12 @@ describe("web component swap", () => {
 		// The marker path is a directory, so recording the replaced version into it fails.
 		mkdirSync(join(root, ".previous", "WEB_VERSION"), { recursive: true });
 
-		let thrown: unknown;
-		try {
-			swapWebDirectory(root, extracted, "0.1.0");
-		} catch (error) {
-			thrown = error;
-		}
+		const thrown = captureThrown(() => swapWebDirectory(root, extracted, "0.1.0"));
 
 		expect(thrown).toBeInstanceOf(AggregateError);
-		if (!(thrown instanceof AggregateError)) throw new Error("expected the marker failure to be kept as the cause");
-		expect(thrown.cause).toBeInstanceOf(Error);
-		if (!(thrown.cause instanceof Error)) throw new Error("expected the marker failure to be kept as the cause");
-		expect(thrown.cause.message).toContain("EISDIR");
+		const cause = aggregateCause(thrown);
+		expect(cause).toBeInstanceOf(Error);
+		expect(cause.message).toContain("EISDIR");
 		expect(readFileSync(join(root, "web", "index.html"), "utf8")).toContain("v0.1.0");
 		expect(readFileSync(join(extracted, "index.html"), "utf8")).toContain("web v0.2.0");
 	});
@@ -459,14 +419,9 @@ describe("web component swap", () => {
 describe("repeated updates", () => {
 	test("a second server update discards the superseded rollback snapshot and removes it after the swap", async () => {
 		const ownRoot = makeInstalledRoot("1.0.0", "0.1.0");
-		const first = tempDir("rv-update-first-");
-		makeAppLayout(first, "1.1.0");
-		swapIntoPlace(ownRoot, join(first, "ReelVault"), "server", "1.0.0");
+		swapIntoPlace(ownRoot, stagedApp("1.1.0"), "server", "1.0.0");
 
-		const second = tempDir("rv-update-second-");
-		makeAppLayout(second, "1.2.0");
-
-		swapIntoPlace(ownRoot, join(second, "ReelVault"), "server", "1.1.0");
+		swapIntoPlace(ownRoot, stagedApp("1.2.0"), "server", "1.1.0");
 		expect(readFileSync(join(ownRoot, "server", "src", "index.ts"), "utf8")).toContain("1.2.0");
 		expect(readPreviousVersion(ownRoot, "server")).toBe("1.1.0");
 		expect(JSON.parse(readFileSync(join(ownRoot, ".previous", "server", "package.json"), "utf8")).version).toBe("1.1.0");

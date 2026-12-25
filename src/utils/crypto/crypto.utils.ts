@@ -60,8 +60,7 @@ export function assertChecksumMatches(
  * which is meaningfully faster than `node:crypto` under Bun. No Node fallback —
  * this codebase targets Bun exclusively.
  */
-export function createHash(algorithm: ConstructorParameters<typeof Bun.CryptoHasher>[0]): Hasher {
-	const hasher = new CryptoHasher(algorithm);
+function wrapHasher(hasher: CryptoHasher): Hasher {
 	const wrapper: Hasher = {
 		update(data) {
 			hasher.update(data);
@@ -76,21 +75,13 @@ export function createHash(algorithm: ConstructorParameters<typeof Bun.CryptoHas
 	return wrapper;
 }
 
+export function createHash(algorithm: ConstructorParameters<typeof Bun.CryptoHasher>[0]): Hasher {
+	return wrapHasher(new CryptoHasher(algorithm));
+}
+
 /** HMAC via the same native hasher, for signing outbound webhook payloads. */
 export function createHmac(algorithm: ConstructorParameters<typeof Bun.CryptoHasher>[0], key: string): Hasher {
-	const hasher = new CryptoHasher(algorithm, key);
-	const wrapper: Hasher = {
-		update(data) {
-			hasher.update(data);
-
-			return wrapper;
-		},
-		digest(encoding) {
-			return hasher.digest(encoding);
-		},
-	};
-
-	return wrapper;
+	return wrapHasher(new CryptoHasher(algorithm, key));
 }
 
 /**

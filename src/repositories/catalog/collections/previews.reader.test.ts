@@ -9,16 +9,24 @@ import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 
 import { collectionRepository } from "./collections.repository";
 
+function openPreviewDatabase(): { tempDir: string; factory: DatabaseFactory } {
+	const root = mkdtempSync(join(tmpdir(), "rv-collection-preview-fast-"));
+	const database = new DatabaseFactory(join(root, "test.sqlite"));
+	database.migrate();
+
+	return { tempDir: root, factory: database };
+}
+
 describe("collectionRepository poster preview fast path", () => {
-	let tempDir: string;
+	let tempDir = "";
 	let factory: DatabaseFactory;
 	const spies: Array<{ mockRestore(): void }> = [];
 
 	beforeEach(() => {
-		tempDir = mkdtempSync(join(tmpdir(), "rv-collection-preview-fast-"));
-		factory = new DatabaseFactory(join(tempDir, "test.sqlite"));
-		factory.migrate();
-		spies.push(spyOn(databaseFactory, "getClient").mockImplementation((options) => factory.getClient(options)));
+		const opened = openPreviewDatabase();
+		tempDir = opened.tempDir;
+		factory = opened.factory;
+		spies.push(spyOn(databaseFactory, "getClient").mockImplementation((options) => opened.factory.getClient(options)));
 	});
 
 	afterEach(() => {

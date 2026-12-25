@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join as joinPath } from "node:path";
 
 import { Elysia } from "elysia";
 
@@ -22,6 +22,21 @@ import type { MethodStub } from "../../../../../tests/helpers/method-stub.helper
 import { insertGenres, insertMetadata, insertProfiles, insertUsers } from "../../../../../tests/helpers/rows.fixture";
 import { metadataRoutes } from "./metadata.routes";
 
+function invalidateProfileCaches(): void {
+	profilePoliciesRepository.invalidate();
+	profilePreferencesRepository.invalidateAll();
+	profilesRepository.invalidateAllCached();
+	profileSessionLocksRepository.invalidateAll();
+}
+
+function installFactorySpies(target: DatabaseFactory): Array<{ mockRestore(): void }> {
+	return [
+		spyOn(databaseFactory, "getClient").mockImplementation((options) => target.getClient(options)),
+		spyOn(databaseFactory, "transaction").mockImplementation((callback, options) => target.transaction(callback, options)),
+		spyOn(databaseFactory, "runWrite").mockImplementation((write) => target.runWrite(write)),
+	];
+}
+
 /** Statement counts need the timing proxy enabled at construction time. */
 function useCountedTestDatabase() {
 	let factory: DatabaseFactory | undefined;
@@ -29,18 +44,11 @@ function useCountedTestDatabase() {
 	let spies: Array<{ mockRestore(): void }> = [];
 
 	beforeEach(() => {
-		tempDir = mkdtempSync(join(tmpdir(), "rv-metadata-list-"));
-		factory = new DatabaseFactory(join(tempDir, "test.sqlite"), { queryStats: true });
+		tempDir = mkdtempSync(joinPath(tmpdir(), "rv-metadata-list-"));
+		factory = new DatabaseFactory(joinPath(tempDir, "test.sqlite"), { queryStats: true });
 		factory.migrate();
-		profilePoliciesRepository.invalidate();
-		profilePreferencesRepository.invalidateAll();
-		profilesRepository.invalidateAllCached();
-		profileSessionLocksRepository.invalidateAll();
-		spies = [
-			spyOn(databaseFactory, "getClient").mockImplementation((options) => factory!.getClient(options)),
-			spyOn(databaseFactory, "transaction").mockImplementation((callback, options) => factory!.transaction(callback, options)),
-			spyOn(databaseFactory, "runWrite").mockImplementation((write) => factory!.runWrite(write)),
-		];
+		invalidateProfileCaches();
+		spies = installFactorySpies(factory);
 	});
 
 	afterEach(() => {
@@ -50,15 +58,38 @@ function useCountedTestDatabase() {
 	});
 
 	return {
-		client: () => factory!.getClient(),
-		statements: () => factory!.getQueryStats().queryCount,
-		reset: () => factory!.resetQueryStats(),
+		client() {
+			return factory!.getClient();
+		},
+		statements() {
+			return factory!.getQueryStats().queryCount;
+		},
+		reset() {
+			factory!.resetQueryStats();
+		},
 	};
 }
 
 const db = useCountedTestDatabase();
 const app = new Elysia().use(domainErrorsMiddleware).use(metadataRoutes);
 const stubs: MethodStub[] = [];
+const CORE_FIELDS = [
+	"contentRating",
+	"createdAt",
+	"id",
+	"latestMediaCreatedAt",
+	"newContent",
+	"originCountry",
+	"originalTitle",
+	"overview",
+	"releaseDate",
+	"runtimeSeconds",
+	"status",
+	"tagline",
+	"title",
+	"type",
+	"updatedAt",
+];
 
 afterAll(() => clearRateLimitBuckets());
 
@@ -112,23 +143,7 @@ test("the metadata list default request issues no relation statements", async ()
 	expect(body.total).toBe(1);
 	// The count is cached by the warmup, so only the root page select runs.
 	expect(statements).toBe(1);
-	expect(Object.keys(body.data[0] ?? {}).toSorted()).toEqual([
-		"contentRating",
-		"createdAt",
-		"id",
-		"latestMediaCreatedAt",
-		"newContent",
-		"originCountry",
-		"originalTitle",
-		"overview",
-		"releaseDate",
-		"runtimeSeconds",
-		"status",
-		"tagline",
-		"title",
-		"type",
-		"updatedAt",
-	]);
+	expect(Object.keys(body.data[0] ?? {}).toSorted()).toEqual(CORE_FIELDS);
 });
 
 test("the metadata list issues only the genres statement when genres is included", async () => {

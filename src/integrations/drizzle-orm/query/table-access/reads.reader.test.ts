@@ -38,6 +38,15 @@ async function seedGenres(): Promise<void> {
 
 const createdAt = new Date(1_700_000_000_000);
 
+function queryPage<F extends string>(query: { limit: number; page?: number; cursor?: string; fields?: F }) {
+	return findPageWithQueryMap({
+		access: genres,
+		queryMap: genreQueryMap,
+		query,
+		findMany: (params) => genres.findMany(params),
+	});
+}
+
 describe("findExistingIds", () => {
 	test("returns only the ids that exist, ignoring duplicates", async () => {
 		await client()
@@ -128,12 +137,7 @@ describe("findPageWithQueryMap", () => {
 	test("returns a first page without id and the cursor of its last row", async () => {
 		await seedGenres();
 
-		const page = await findPageWithQueryMap({
-			access: genres,
-			queryMap: genreQueryMap,
-			query: { limit: 2, page: 1, fields: "name" },
-			findMany: (params) => genres.findMany(params),
-		});
+		const page = await queryPage({ limit: 2, page: 1, fields: "name" });
 
 		expect(page).toEqual({
 			page: 1,
@@ -176,12 +180,7 @@ describe("findPageWithQueryMap", () => {
 	test("returns a deep page without id and the cursor of its last row", async () => {
 		await seedGenres();
 
-		const page = await findPageWithQueryMap({
-			access: genres,
-			queryMap: genreQueryMap,
-			query: { limit: 2, page: 4, fields: "name" },
-			findMany: (params) => genres.findMany(params),
-		});
+		const page = await queryPage({ limit: 2, page: 4, fields: "name" });
 
 		expect(page).toEqual({
 			page: 4,
@@ -199,12 +198,7 @@ describe("findPageWithQueryMap cursor pages", () => {
 	test("returns the middle cursor page with the cursor of its last row", async () => {
 		await seedGenres();
 
-		const page = await findPageWithQueryMap({
-			access: genres,
-			queryMap: genreQueryMap,
-			query: { limit: 2, cursor: "eyJ2IjoxLCJpZCI6ImcyIn0", fields: "name" },
-			findMany: (params) => genres.findMany(params),
-		});
+		const page = await queryPage({ limit: 2, cursor: "eyJ2IjoxLCJpZCI6ImcyIn0", fields: "name" });
 
 		expect(page.data.map((row) => row.name)).toEqual(["Genre 03", "Genre 04"]);
 		expect(page.total).toBe(9);
@@ -215,12 +209,7 @@ describe("findPageWithQueryMap cursor pages", () => {
 	test("returns no next cursor on the exact-boundary cursor page", async () => {
 		await seedGenres();
 
-		const page = await findPageWithQueryMap({
-			access: genres,
-			queryMap: genreQueryMap,
-			query: { limit: 2, cursor: "eyJ2IjoxLCJpZCI6Imc3In0", fields: "name" },
-			findMany: (params) => genres.findMany(params),
-		});
+		const page = await queryPage({ limit: 2, cursor: "eyJ2IjoxLCJpZCI6Imc3In0", fields: "name" });
 
 		expect(page.data.map((row) => row.name)).toEqual(["Genre 08", "Genre 09"]);
 		expect(page.total).toBe(9);
@@ -231,12 +220,7 @@ describe("findPageWithQueryMap cursor pages", () => {
 	test("returns an empty cursor page after the last row", async () => {
 		await seedGenres();
 
-		const page = await findPageWithQueryMap({
-			access: genres,
-			queryMap: genreQueryMap,
-			query: { limit: 2, cursor: "eyJ2IjoxLCJpZCI6Imc5In0", fields: "name" },
-			findMany: (params) => genres.findMany(params),
-		});
+		const page = await queryPage({ limit: 2, cursor: "eyJ2IjoxLCJpZCI6Imc5In0", fields: "name" });
 
 		expect(page.data).toEqual([]);
 		expect(page.total).toBe(9);

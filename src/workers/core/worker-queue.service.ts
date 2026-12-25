@@ -1,7 +1,8 @@
 import type { AddWorkerItemOptions, AdminWorkerJobsQuery, WorkerDefinition } from "@reelvault/sdk/common";
+
+import type { ActiveWorkerItem, EnqueueWorkerItemInput, WorkerItem } from "@/repositories/workers/worker-jobs.types";
 import type { EnqueueManyOptions } from "@/repositories/workers/worker-jobs/intake.repository";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
-import type { ActiveWorkerItem, EnqueueWorkerItemInput, WorkerItem } from "@/repositories/workers/worker-jobs.types";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import {
@@ -9,10 +10,11 @@ import {
 	unprimeCancelledMetadataRefresh,
 	unprimeCancelledMetadataRefreshes,
 } from "@/workers/utils/metadata-refresh-cancel.utils";
-import { type TerminalPurgeRequest, terminalPurgeFilter } from "@/workers/utils/worker-purge.utils";
-import { getWorkerRuntime } from "./worker.runtime";
+import { terminalPurgeFilter, type TerminalPurgeRequest } from "@/workers/utils/worker-purge.utils";
+
 import { anyAttachedToOperation, attachedToOperation, enqueueWithOperation } from "./worker-operation.service";
 import { resolveRetryDefaults } from "./worker-registry.service";
+import { getWorkerRuntime } from "./worker.runtime";
 
 export class WorkerQueueService {
 	readonly serviceName = "WorkerQueueService";

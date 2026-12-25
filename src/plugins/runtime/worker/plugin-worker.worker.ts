@@ -6,6 +6,7 @@ import { type ConfigDefinition, isConfigDefinition, type PluginConfig, type Reel
 import { isReelVaultPlugin } from "@/plugins/lifecycle/plugin-loader.utils";
 import { detach } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
+import { formatDuration } from "@/utils/logging/logger.utils";
 import { isNullish, isRecord } from "@/utils/types/type.utils";
 
 import {
@@ -94,18 +95,6 @@ const transfer: PluginWorkerValueTransfer = {
 	registerStream: (stream) => streams.sendStream(stream),
 	resolveStream: (id) => streams.receiveStream(id),
 };
-
-/** Same `m:ss.mmm` shape the main-thread logger prints; the original is module-private there. */
-function formatDuration(ms: number): string {
-	const totalSeconds = Math.floor(ms / 1000);
-	const minutes = Math.floor(totalSeconds / 60);
-	const seconds = totalSeconds % 60;
-	const millis = Math.floor(ms % 1000)
-		.toString()
-		.padStart(3, "0");
-
-	return `${minutes}:${seconds.toString().padStart(2, "0")}.${millis}`;
-}
 
 /**
  * Levels the host logger accepts, from the handshake. Undefined until then:

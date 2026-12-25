@@ -61,7 +61,6 @@ class FakeCensusWarmWorker implements CensusWarmWorker {
 			this.messageListeners.push((event) => {
 				Reflect.apply(listener, undefined, [event]);
 			});
-
 			return;
 		}
 		this.errorListeners.push((event) => {
@@ -78,6 +77,19 @@ class FakeCensusWarmWorker implements CensusWarmWorker {
 		const event = new ErrorEvent("error", { message });
 		for (const listener of this.errorListeners) listener(event);
 	}
+}
+
+function warmStoreWithFakeWorkers(workers: FakeCensusWarmWorker[]): RecommendationCensusStore {
+	return new RecommendationCensusStore({
+		directory: () => directory,
+		clock: () => NOW,
+		createWorker: () => {
+			const worker = new FakeCensusWarmWorker();
+			workers.push(worker);
+
+			return worker;
+		},
+	});
 }
 
 beforeEach(() => {
@@ -231,16 +243,7 @@ describe("recommendation census snapshot warm-up", () => {
 		await new RecommendationCensusStore({ directory: () => directory, clock: () => NOW }).save(censusStats(), NOW);
 		const stat = statSync(join(directory, FILE_NAME));
 		const workers: FakeCensusWarmWorker[] = [];
-		const store = new RecommendationCensusStore({
-			directory: () => directory,
-			clock: () => NOW,
-			createWorker: () => {
-				const worker = new FakeCensusWarmWorker();
-				workers.push(worker);
-
-				return worker;
-			},
-		});
+		const store = warmStoreWithFakeWorkers(workers);
 
 		const warmed = store.warm();
 		const worker = workers[0];
@@ -269,16 +272,7 @@ describe("recommendation census snapshot warm-up", () => {
 
 	test("joins a running warm instead of spawning a second worker", async () => {
 		const workers: FakeCensusWarmWorker[] = [];
-		const store = new RecommendationCensusStore({
-			directory: () => directory,
-			clock: () => NOW,
-			createWorker: () => {
-				const worker = new FakeCensusWarmWorker();
-				workers.push(worker);
-
-				return worker;
-			},
-		});
+		const store = warmStoreWithFakeWorkers(workers);
 
 		const first = store.warm();
 		const second = store.warm();
@@ -293,16 +287,7 @@ describe("recommendation census snapshot warm-up", () => {
 		const stats = censusStats();
 		await new RecommendationCensusStore({ directory: () => directory, clock: () => NOW }).save(stats, NOW);
 		const workers: FakeCensusWarmWorker[] = [];
-		const store = new RecommendationCensusStore({
-			directory: () => directory,
-			clock: () => NOW,
-			createWorker: () => {
-				const worker = new FakeCensusWarmWorker();
-				workers.push(worker);
-
-				return worker;
-			},
-		});
+		const store = warmStoreWithFakeWorkers(workers);
 
 		const warmed = store.warm();
 		const worker = workers[0];

@@ -31,6 +31,87 @@ import { databaseBackupService } from "./database-backup.service";
 const BACKUP_NAME_PATTERN = /^reelvault_backup_.+\.sqlite$/;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/;
 
+type BackupResult = Awaited<ReturnType<typeof databaseBackupService.createBackup>>;
+type UploadResult = Awaited<ReturnType<typeof databaseBackupService.uploadBackup>>;
+
+async function createRetentionFixture(prefix: string): Promise<{ fixtureRoot: string; backupsDir: string; source: BackupResult }> {
+	const fixtureRoot = await mkdtemp(join(tmpdir(), prefix));
+	const backupsDir = join(fixtureRoot, "backups");
+	systemSettingsStore.setRuntimeValue("paths.backups", backupsDir);
+	systemSettingsStore.setRuntimeValue("system.database.backupRetentionCount", 1);
+	systemSettingsStore.setRuntimeValue("system.database.backupUploadEnabled", true);
+	const source = await databaseBackupService.createBackup({ kind: "automated" });
+
+	return { fixtureRoot, backupsDir, source };
+}
+
+async function copyBackupWithManifest(backupsDir: string, sourceName: string, names: readonly string[]): Promise<void> {
+	for (const name of names) {
+		await copyFile(join(backupsDir, sourceName), join(backupsDir, name));
+		await copyFile(backupManifestPath(join(backupsDir, sourceName)), backupManifestPath(join(backupsDir, name)));
+	}
+}
+
+async function uploadMigratedBackup(fixtureRoot: string): Promise<UploadResult> {
+	const uploadPath = join(fixtureRoot, "upload-source.sqlite");
+	const uploadDb = new Database(uploadPath);
+	uploadDb.run("CREATE TABLE __drizzle_migrations (id INTEGER)");
+	uploadDb.close();
+
+	return await databaseBackupService.uploadBackup(new File([await Bun.file(uploadPath).arrayBuffer()], "backup.sqlite"));
+}
+
+async function setBackupTimes(backupsDir: string, sourceName: string, times: ReadonlyArray<readonly [string, Date]>): Promise<void> {
+	const sourceTime = new Date("2025-12-31T00:00:00.000Z");
+	await utimes(join(backupsDir, sourceName), sourceTime, sourceTime);
+	for (const [name, at] of times) await utimes(join(backupsDir, name), at, at);
+}
+
+async function corruptBackupBytes(path: string): Promise<void> {
+	const corruptBytes = Buffer.from(await readFile(path));
+	const last = corruptBytes.length - 1;
+	corruptBytes[last] = (corruptBytes.at(-1) ?? 0) ^ 0xff;
+	await writeFile(path, corruptBytes);
+}
+
+async function cleanupRetentionFixture(input: {
+	fixtureRoot: string;
+	source?: string | undefined;
+	copies?: readonly string[] | undefined;
+	uploaded?: UploadResult | undefined;
+}): Promise<void> {
+	if (input.source) await databaseBackupService.deleteBackup(input.source);
+	for (const name of input.copies ?? []) await databaseBackupService.deleteBackup(name);
+	if (input.uploaded) await databaseBackupService.deleteBackup(input.uploaded.fileName);
+	await rm(input.fixtureRoot, { recursive: true, force: true });
+}
+
+function expectCopiesPresent(backupsDir: string, names: readonly [string, string]): void {
+	expect(existsSync(join(backupsDir, names[0]))).toBe(true);
+	expect(existsSync(join(backupsDir, names[1]))).toBe(true);
+}
+
+async function createLatestVerifiedFixture(
+	prefix: string,
+): Promise<{ fixtureRoot: string; backupsDir: string; first: BackupResult; second: BackupResult }> {
+	const fixtureRoot = await mkdtemp(join(tmpdir(), prefix));
+	const backupsDir = join(fixtureRoot, "backups");
+	systemSettingsStore.setRuntimeValue("paths.backups", backupsDir);
+	setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+	const first = await databaseBackupService.createBackup();
+	setSystemTime(new Date("2026-01-02T00:00:00.000Z"));
+	const second = await databaseBackupService.createBackup();
+
+	return { fixtureRoot, backupsDir, first, second };
+}
+
+async function deleteBackupsAndRoot(fixtureRoot: string, backups: ReadonlyArray<BackupResult | undefined>): Promise<void> {
+	for (const backup of backups) {
+		if (backup) await databaseBackupService.deleteBackup(backup.fileName);
+	}
+	await rm(fixtureRoot, { recursive: true, force: true });
+}
+
 /** Migration folder tags shipped with this server, read from the filesystem rather than the manifest under test. */
 function shippedTags(): string[] {
 	return readdirSync(MIGRATIONS_DIR, { withFileTypes: true })
@@ -39,14 +120,14 @@ function shippedTags(): string[] {
 }
 
 const requireModule = createRequire(import.meta.url);
-const realHashBackupFile = (requireModule("@/services/admin/database/backup-file-hash.utils") as typeof import("./backup-file-hash.utils"))
-	.hashBackupFile;
-let hashCalls = 0;
+const backupHashUtils = requireModule("@/services/admin/database/backup-file-hash.utils") as typeof import("./backup-file-hash.utils");
+const realHashBackupFile = backupHashUtils.hashBackupFile;
+let hashInvocationCount = 0;
 
 // The hash is the expensive step the cache exists to avoid. Count it without changing what it computes.
 mockModuleWithRealExports("@/services/admin/database/backup-file-hash.utils", {
 	hashBackupFile: (path: string) => {
-		hashCalls++;
+		hashInvocationCount += 1;
 
 		return realHashBackupFile(path);
 	},
@@ -120,19 +201,19 @@ describe("DatabaseBackupService", () => {
 	it("reads the latest backup summary without hashing the file", async () => {
 		const backup = await databaseBackupService.createBackup();
 		const backupPath = join(serverConfig.paths.backups, backup.fileName);
-		const hashesAfterCreate = hashCalls;
+		const hashesAfterCreate = hashInvocationCount;
 
 		try {
 			const summary = await databaseBackupService.getLatestBackupSummary();
 
 			expect(summary?.status).toBe("valid");
-			expect(hashCalls).toBe(hashesAfterCreate);
+			expect(hashInvocationCount).toBe(hashesAfterCreate);
 
 			// A size that no longer matches the manifest is still caught without a checksum pass.
 			expect((await readBackupManifestSummary(backupPath)).status).toBe("valid");
 			await writeFile(backupPath, Buffer.concat([Buffer.from(await readFile(backupPath)), Buffer.from([0])]));
 			expect((await readBackupManifestSummary(backupPath)).status).toBe("invalid");
-			expect(hashCalls).toBe(hashesAfterCreate);
+			expect(hashInvocationCount).toBe(hashesAfterCreate);
 		} finally {
 			await databaseBackupService.deleteBackup(backup.fileName);
 		}
@@ -141,12 +222,12 @@ describe("DatabaseBackupService", () => {
 	it("lists backups from the manifest summary without hashing them and leaves checksum checks to downloads and restores", async () => {
 		const backup = await databaseBackupService.createBackup();
 		const backupPath = join(serverConfig.paths.backups, backup.fileName);
-		const hashesAfterCreate = hashCalls;
+		const hashesAfterCreate = hashInvocationCount;
 
 		try {
 			await databaseBackupService.listBackups();
 			await databaseBackupService.listBackups();
-			expect(hashCalls).toBe(hashesAfterCreate);
+			expect(hashInvocationCount).toBe(hashesAfterCreate);
 
 			const bytes = Buffer.from(await readFile(backupPath));
 			bytes[24] = (bytes[24] ?? 0) ^ 0x01;
@@ -157,12 +238,12 @@ describe("DatabaseBackupService", () => {
 			// Same size, same mtime-independent summary: listing does not read the file bytes.
 			const listed = (await databaseBackupService.listBackups()).find((item) => item.fileName === backup.fileName);
 			expect(listed?.manifestStatus).toBe("valid");
-			expect(hashCalls).toBe(hashesAfterCreate);
+			expect(hashInvocationCount).toBe(hashesAfterCreate);
 
 			// The download/restore lookup verifies the checksum and catches the changed byte.
 			const located = await databaseBackupService.findBackupFile(backup.fileName);
 			expect(located.manifestStatus).toBe("invalid");
-			expect(hashCalls).toBe(hashesAfterCreate + 1);
+			expect(hashInvocationCount).toBe(hashesAfterCreate + 1);
 		} finally {
 			await databaseBackupService.deleteBackup(backup.fileName);
 		}
@@ -266,7 +347,7 @@ describe("DatabaseBackupService manifest checks", () => {
 			const changedAt = new Date(Date.now() + 20_000);
 			await writeFile(backupPath, bytes);
 			await utimes(backupPath, changedAt, changedAt);
-			const hashesBefore = hashCalls;
+			const hashesBefore = hashInvocationCount;
 
 			const listings = await Promise.all([
 				databaseBackupService.listBackups(),
@@ -274,7 +355,7 @@ describe("DatabaseBackupService manifest checks", () => {
 				databaseBackupService.listBackups(),
 			]);
 
-			expect(hashCalls - hashesBefore).toBe(0);
+			expect(hashInvocationCount - hashesBefore).toBe(0);
 			for (const listing of listings) {
 				expect(listing.find((item) => item.fileName === backup.fileName)?.manifestStatus).toBe("valid");
 			}
@@ -284,14 +365,14 @@ describe("DatabaseBackupService manifest checks", () => {
 	});
 
 	it("hashes a new backup once while it is created, and not again on the listing that follows", async () => {
-		const hashesBefore = hashCalls;
+		const hashesBefore = hashInvocationCount;
 		const backup = await databaseBackupService.createBackup();
 
 		try {
 			// The manifest write hashes the file once; listing reads only the sidecar summary.
-			expect(hashCalls - hashesBefore).toBe(1);
+			expect(hashInvocationCount - hashesBefore).toBe(1);
 			expect((await databaseBackupService.listBackups()).find((item) => item.fileName === backup.fileName)?.manifestStatus).toBe("valid");
-			expect(hashCalls - hashesBefore).toBe(1);
+			expect(hashInvocationCount - hashesBefore).toBe(1);
 		} finally {
 			await databaseBackupService.deleteBackup(backup.fileName);
 		}
@@ -825,47 +906,27 @@ describe("DatabaseBackupService retention pools", () => {
 	});
 
 	it("protects the newest verified automated backup when a newer copy has an invalid manifest", async () => {
-		const fixtureRoot = await mkdtemp(join(tmpdir(), "rv-retention-protect-"));
-		const backupsDir = join(fixtureRoot, "backups");
-		systemSettingsStore.setRuntimeValue("paths.backups", backupsDir);
-		systemSettingsStore.setRuntimeValue("system.database.backupRetentionCount", 1);
-		systemSettingsStore.setRuntimeValue("system.database.backupUploadEnabled", true);
-		const source = await databaseBackupService.createBackup({ kind: "automated" });
+		const { fixtureRoot, backupsDir, source } = await createRetentionFixture("rv-retention-protect-");
 		const oldest = "reelvault_backup_2026-01-01_00-00-00-000.sqlite";
 		const middle = "reelvault_backup_2026-01-02_00-00-00-000.sqlite";
 		const newestInvalid = "reelvault_backup_2026-01-03_00-00-00-000.sqlite";
 		const copies = [oldest, middle, newestInvalid];
-		let uploaded: Awaited<ReturnType<typeof databaseBackupService.uploadBackup>> | undefined;
+		let uploaded: UploadResult | undefined;
 		try {
-			for (const name of copies) {
-				await copyFile(join(backupsDir, source.fileName), join(backupsDir, name));
-				await copyFile(backupManifestPath(join(backupsDir, source.fileName)), backupManifestPath(join(backupsDir, name)));
-			}
-			const times = [
+			await copyBackupWithManifest(backupsDir, source.fileName, copies);
+			await setBackupTimes(backupsDir, source.fileName, [
 				[oldest, new Date("2026-01-01T00:00:00.000Z")],
 				[middle, new Date("2026-01-02T00:00:00.000Z")],
 				[newestInvalid, new Date("2026-01-03T00:00:00.000Z")],
-			] as const;
-			const sourceTime = new Date("2025-12-31T00:00:00.000Z");
-			await utimes(join(backupsDir, source.fileName), sourceTime, sourceTime);
-			for (const [name, at] of times) await utimes(join(backupsDir, name), at, at);
+			]);
 			await writeFile(backupManifestPath(join(backupsDir, newestInvalid)), "{broken");
-
-			const uploadPath = join(fixtureRoot, "upload-source.sqlite");
-			const uploadDb = new Database(uploadPath);
-			uploadDb.run("CREATE TABLE __drizzle_migrations (id INTEGER)");
-			uploadDb.close();
-			uploaded = await databaseBackupService.uploadBackup(new File([await Bun.file(uploadPath).arrayBuffer()], "backup.sqlite"));
+			uploaded = await uploadMigratedBackup(fixtureRoot);
 
 			expect(existsSync(join(backupsDir, oldest))).toBe(false);
-			expect(existsSync(join(backupsDir, middle))).toBe(true);
-			expect(existsSync(join(backupsDir, newestInvalid))).toBe(true);
+			expectCopiesPresent(backupsDir, [middle, newestInvalid]);
 			expect(existsSync(join(backupsDir, uploaded.fileName))).toBe(true);
 		} finally {
-			await databaseBackupService.deleteBackup(source.fileName);
-			for (const name of copies) await databaseBackupService.deleteBackup(name);
-			if (uploaded) await databaseBackupService.deleteBackup(uploaded.fileName);
-			await rm(fixtureRoot, { recursive: true, force: true });
+			await cleanupRetentionFixture({ fixtureRoot, source: source.fileName, copies, uploaded });
 		}
 	});
 });
@@ -881,52 +942,28 @@ describe("DatabaseBackupService retention checksum and history protection", () =
 	});
 
 	it("does not protect a same-size checksum-corrupted newest copy and keeps the newest valid copy", async () => {
-		const fixtureRoot = await mkdtemp(join(tmpdir(), "rv-retention-checksum-"));
-		const backupsDir = join(fixtureRoot, "backups");
-		systemSettingsStore.setRuntimeValue("paths.backups", backupsDir);
-		systemSettingsStore.setRuntimeValue("system.database.backupRetentionCount", 1);
-		systemSettingsStore.setRuntimeValue("system.database.backupUploadEnabled", true);
-		const source = await databaseBackupService.createBackup({ kind: "automated" });
+		const { fixtureRoot, backupsDir, source } = await createRetentionFixture("rv-retention-checksum-");
 		const oldest = "reelvault_backup_2026-01-01_00-00-00-000.sqlite";
 		const middle = "reelvault_backup_2026-01-02_00-00-00-000.sqlite";
 		const newestCorrupt = "reelvault_backup_2026-01-03_00-00-00-000.sqlite";
 		const copies = [oldest, middle, newestCorrupt];
-		let uploaded: Awaited<ReturnType<typeof databaseBackupService.uploadBackup>> | undefined;
+		let uploaded: UploadResult | undefined;
 		try {
-			for (const name of copies) {
-				await copyFile(join(backupsDir, source.fileName), join(backupsDir, name));
-				await copyFile(backupManifestPath(join(backupsDir, source.fileName)), backupManifestPath(join(backupsDir, name)));
-			}
+			await copyBackupWithManifest(backupsDir, source.fileName, copies);
 			// Same byte length, different content: the cheap manifest summary still looks valid, only the checksum catches it.
-			const corruptPath = join(backupsDir, newestCorrupt);
-			const corruptBytes = Buffer.from(await readFile(corruptPath));
-			const last = corruptBytes.length - 1;
-			corruptBytes[last] = (corruptBytes.at(-1) ?? 0) ^ 0xff;
-			await writeFile(corruptPath, corruptBytes);
-			const times = [
+			await corruptBackupBytes(join(backupsDir, newestCorrupt));
+			await setBackupTimes(backupsDir, source.fileName, [
 				[oldest, new Date("2026-01-01T00:00:00.000Z")],
 				[middle, new Date("2026-01-02T00:00:00.000Z")],
 				[newestCorrupt, new Date("2026-01-03T00:00:00.000Z")],
-			] as const;
-			const sourceTime = new Date("2025-12-31T00:00:00.000Z");
-			await utimes(join(backupsDir, source.fileName), sourceTime, sourceTime);
-			for (const [name, at] of times) await utimes(join(backupsDir, name), at, at);
-
-			const uploadPath = join(fixtureRoot, "upload-source.sqlite");
-			const uploadDb = new Database(uploadPath);
-			uploadDb.run("CREATE TABLE __drizzle_migrations (id INTEGER)");
-			uploadDb.close();
-			uploaded = await databaseBackupService.uploadBackup(new File([await Bun.file(uploadPath).arrayBuffer()], "backup.sqlite"));
+			]);
+			uploaded = await uploadMigratedBackup(fixtureRoot);
 
 			expect(existsSync(join(backupsDir, oldest))).toBe(false);
-			expect(existsSync(join(backupsDir, middle))).toBe(true);
-			expect(existsSync(join(backupsDir, newestCorrupt))).toBe(true);
+			expectCopiesPresent(backupsDir, [middle, newestCorrupt]);
 			expect(existsSync(join(backupsDir, uploaded.fileName))).toBe(true);
 		} finally {
-			await databaseBackupService.deleteBackup(source.fileName);
-			for (const name of copies) await databaseBackupService.deleteBackup(name);
-			if (uploaded) await databaseBackupService.deleteBackup(uploaded.fileName);
-			await rm(fixtureRoot, { recursive: true, force: true });
+			await cleanupRetentionFixture({ fixtureRoot, source: source.fileName, copies, uploaded });
 		}
 	});
 
@@ -968,52 +1005,25 @@ describe("DatabaseBackupService latest verified backup summary", () => {
 	});
 
 	it("reports the newest verified manifest timestamp and skips a newer invalid copy", async () => {
-		const fixtureRoot = await mkdtemp(join(tmpdir(), "rv-latest-verified-"));
-		const backupsDir = join(fixtureRoot, "backups");
-		systemSettingsStore.setRuntimeValue("paths.backups", backupsDir);
-		let first: Awaited<ReturnType<typeof databaseBackupService.createBackup>> | undefined;
-		let second: Awaited<ReturnType<typeof databaseBackupService.createBackup>> | undefined;
+		const { fixtureRoot, backupsDir, first, second } = await createLatestVerifiedFixture("rv-latest-verified-");
 		try {
-			setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
-			first = await databaseBackupService.createBackup();
-			setSystemTime(new Date("2026-01-02T00:00:00.000Z"));
-			second = await databaseBackupService.createBackup();
-
 			expect(await databaseBackupService.getLatestVerifiedBackupSummary()).toEqual({ createdAt: second.createdAt });
 
 			await writeFile(backupManifestPath(join(backupsDir, second.fileName)), "{broken");
 			expect(await databaseBackupService.getLatestVerifiedBackupSummary()).toEqual({ createdAt: first.createdAt });
 		} finally {
-			for (const backup of [first, second]) {
-				if (backup) await databaseBackupService.deleteBackup(backup.fileName);
-			}
-			await rm(fixtureRoot, { recursive: true, force: true });
+			await deleteBackupsAndRoot(fixtureRoot, [first, second]);
 		}
 	});
 
 	it("skips a same-size checksum-corrupted copy even when its manifest still looks valid", async () => {
-		const fixtureRoot = await mkdtemp(join(tmpdir(), "rv-latest-verified-checksum-"));
-		const backupsDir = join(fixtureRoot, "backups");
-		systemSettingsStore.setRuntimeValue("paths.backups", backupsDir);
-		let first: Awaited<ReturnType<typeof databaseBackupService.createBackup>> | undefined;
-		let second: Awaited<ReturnType<typeof databaseBackupService.createBackup>> | undefined;
+		const { fixtureRoot, backupsDir, first, second } = await createLatestVerifiedFixture("rv-latest-verified-checksum-");
 		try {
-			setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
-			first = await databaseBackupService.createBackup();
-			setSystemTime(new Date("2026-01-02T00:00:00.000Z"));
-			second = await databaseBackupService.createBackup();
-			const corruptPath = join(backupsDir, second.fileName);
-			const corruptBytes = Buffer.from(await readFile(corruptPath));
-			const last = corruptBytes.length - 1;
-			corruptBytes[last] = (corruptBytes.at(-1) ?? 0) ^ 0xff;
-			await writeFile(corruptPath, corruptBytes);
+			await corruptBackupBytes(join(backupsDir, second.fileName));
 
 			expect(await databaseBackupService.getLatestVerifiedBackupSummary()).toEqual({ createdAt: first.createdAt });
 		} finally {
-			for (const backup of [first, second]) {
-				if (backup) await databaseBackupService.deleteBackup(backup.fileName);
-			}
-			await rm(fixtureRoot, { recursive: true, force: true });
+			await deleteBackupsAndRoot(fixtureRoot, [first, second]);
 		}
 	});
 });

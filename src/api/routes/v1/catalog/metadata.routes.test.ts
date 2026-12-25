@@ -46,16 +46,22 @@ function signIn(userId = "user-1", role = "user"): void {
 	stubs.push(stubSignedInSession(userId, role));
 }
 
-afterAll(() => clearRateLimitBuckets());
-afterEach(() => {
+function restoreStubs(): void {
 	for (const stub of stubs.splice(0).toReversed()) stub.restore();
-});
+}
 
-beforeEach(async () => {
-	clearRateLimitBuckets();
+async function seedViewerProfile(): Promise<void> {
 	await insertUsers(client(), { id: "user-1", name: "Ann", email: "ann@example.com", emailVerified: true });
 	await insertProfiles(client(), { id: "profile-1", userId: "user-1", name: "Ann" });
 	await profilePreferencesRepository.reset({ profileId: "profile-1" });
+}
+
+afterAll(() => clearRateLimitBuckets());
+afterEach(restoreStubs);
+
+beforeEach(async () => {
+	clearRateLimitBuckets();
+	await seedViewerProfile();
 	await insertLibraries(client(), { id: "lib-tv", name: "TV", type: "tv_shows" });
 	await insertMetadata(client(), { id: "show-1", stableKey: "show-1", title: "Show", type: "tv_show", releaseDate: "2026-01-01" });
 	await insertSeasons(client(), { id: "season-1", stableKey: "season-1", metadataId: "show-1", seasonNumber: 1 });
@@ -83,12 +89,16 @@ function upNextRequest(metadataId: string, query = "", profileId = "profile-1"):
 	});
 }
 
+const HIDDEN_SHOW_ERROR = { code: "entity.not_found", params: { entityType: "Metadata", entityId: "show-r" } };
+const MISSING_SHOW_ERROR = { code: "entity.not_found", params: { entityType: "Metadata", entityId: "show-missing" } };
+const KIDS_POLICY_RULES = {
+	"content.restrictRatings": true,
+	"content.allowedRatings": ["G", "PG"],
+	"content.includeUnrated": false,
+};
+
 async function insertKidsProfile(): Promise<void> {
-	await insertProfilePolicies(client(), {
-		id: "policy-kids",
-		name: "Kids",
-		rules: { "content.restrictRatings": true, "content.allowedRatings": ["G", "PG"], "content.includeUnrated": false },
-	});
+	await insertProfilePolicies(client(), { id: "policy-kids", name: "Kids", rules: KIDS_POLICY_RULES });
 	await insertProfiles(client(), { id: "profile-kids", userId: "user-1", name: "Kids", policyId: "policy-kids" });
 }
 
@@ -300,13 +310,18 @@ test("a single title carries the profile's watch state when state is requested",
 	expect(body.state?.progressPercent).toBeNull();
 });
 
+async function readTitleFields(query: string): Promise<{ status: number; body: Record<string, unknown> }> {
+	const response = await app.handle(titleRequest(query));
+
+	return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+}
+
 test("a single title leaves state out unless it is asked for", async () => {
 	signIn();
 
-	const response = await app.handle(titleRequest("fields=id"));
+	const { status, body } = await readTitleFields("fields=id");
 
-	expect(response.status).toBe(200);
-	const body = (await response.json()) as Record<string, unknown>;
+	expect(status).toBe(200);
 	expect(body.id).toBe("show-1");
 	expect(body).not.toHaveProperty("state");
 });
@@ -596,17 +611,24 @@ function countedShowRequest(id: string): Request {
 	});
 }
 
+interface CountedShowBody {
+	seasons?: { data: Array<{ id: string }>; hasMore: boolean };
+	mediaFiles?: { data: Array<{ id: string }>; hasMore: boolean };
+}
+
+async function readCountedShow(id: string): Promise<{ status: number; body: CountedShowBody }> {
+	const response = await app.handle(countedShowRequest(id));
+
+	return { status: response.status, body: (await response.json()) as CountedShowBody };
+}
+
 test("a single title reports no further page for exactly one page of seasons and media files", async () => {
 	signIn();
 	await seedCountedShow("show-page", 20, 20);
 
-	const response = await app.handle(countedShowRequest("show-page"));
+	const { status, body } = await readCountedShow("show-page");
 
-	expect(response.status).toBe(200);
-	const body = (await response.json()) as {
-		seasons?: { data: Array<{ id: string }>; hasMore: boolean };
-		mediaFiles?: { data: Array<{ id: string }>; hasMore: boolean };
-	};
+	expect(status).toBe(200);
 	expect(body.seasons?.data).toHaveLength(20);
 	expect(body.seasons?.data[0]?.id).toBe("season-show-page-01");
 	expect(body.seasons?.data[19]?.id).toBe("season-show-page-20");
@@ -621,13 +643,9 @@ test("a single title reports a further page when one season and media file pass 
 	signIn();
 	await seedCountedShow("show-over", 21, 21);
 
-	const response = await app.handle(countedShowRequest("show-over"));
+	const { status, body } = await readCountedShow("show-over");
 
-	expect(response.status).toBe(200);
-	const body = (await response.json()) as {
-		seasons?: { data: Array<{ id: string }>; hasMore: boolean };
-		mediaFiles?: { data: Array<{ id: string }>; hasMore: boolean };
-	};
+	expect(status).toBe(200);
 	expect(body.seasons?.data).toHaveLength(20);
 	expect(body.seasons?.data[0]?.id).toBe("season-show-over-01");
 	expect(body.seasons?.data[19]?.id).toBe("season-show-over-20");
@@ -690,16 +708,25 @@ const MANAGEMENT_DENIED = {
 	identify: { allowed: false, code: "permission.denied" },
 	manage: { allowed: false, code: "permission.denied" },
 };
+const PROFILE_REQUIRED_ACTIONS = {
+	play: { allowed: false, code: "play.profile_required" },
+	download: { allowed: false, code: "download.profile_required" },
+	...MANAGEMENT_DENIED,
+};
+
+const READ_ONLY_ADMIN_KEY = {
+	id: "key-readonly",
+	scope: "read_only",
+	expiresAt: null,
+	user: { id: "admin-1", name: "Admin", email: "admin@example.com", role: "admin", banned: false, banExpires: null },
+} as const;
+
+function stubReadOnlyAdminKey(): void {
+	stubs.push(stubMethod(apiKeysService, "authenticate", async () => READ_ONLY_ADMIN_KEY));
+}
 
 test("a title's actions refuse catalog management for an administrator using a read-only API key", async () => {
-	stubs.push(
-		stubMethod(apiKeysService, "authenticate", async () => ({
-			id: "key-readonly",
-			scope: "read_only",
-			expiresAt: null,
-			user: { id: "admin-1", name: "Admin", email: "admin@example.com", role: "admin", banned: false, banExpires: null },
-		})),
-	);
+	stubReadOnlyAdminKey();
 	await insertUsers(client(), { id: "admin-1", name: "Admin", email: "admin@example.com", emailVerified: true, role: "admin" });
 	await insertProfiles(client(), { id: "admin-profile", userId: "admin-1", name: "Admin" });
 	await seedMovieTitleActions("movie-readonly", [true]);
@@ -827,11 +854,7 @@ test("a single title refuses playback and download in its actions until a profil
 
 	expect(response.status).toBe(200);
 	const body = (await response.json()) as { id: string; actions?: unknown };
-	expect(body.actions).toEqual({
-		play: { allowed: false, code: "play.profile_required" },
-		download: { allowed: false, code: "download.profile_required" },
-		...MANAGEMENT_DENIED,
-	});
+	expect(body.actions).toEqual(PROFILE_REQUIRED_ACTIONS);
 });
 
 test("a single title refuses playback and download in its actions for an unknown profile", async () => {
@@ -841,11 +864,7 @@ test("a single title refuses playback and download in its actions for an unknown
 
 	expect(response.status).toBe(200);
 	const body = (await response.json()) as { id: string; actions?: unknown };
-	expect(body.actions).toEqual({
-		play: { allowed: false, code: "play.profile_required" },
-		download: { allowed: false, code: "download.profile_required" },
-		...MANAGEMENT_DENIED,
-	});
+	expect(body.actions).toEqual(PROFILE_REQUIRED_ACTIONS);
 });
 
 test("a single title above the profile ceiling stays not found with include=actions", async () => {
@@ -1033,14 +1052,8 @@ test("up-next refuses a series above the profile ceiling exactly like a missing 
 
 	expect(hidden.status).toBe(404);
 	expect(missing.status).toBe(404);
-	expect(await hidden.json()).toMatchObject({
-		code: "entity.not_found",
-		params: { entityType: "Metadata", entityId: "show-r" },
-	});
-	expect(await missing.json()).toMatchObject({
-		code: "entity.not_found",
-		params: { entityType: "Metadata", entityId: "show-missing" },
-	});
+	expect(await hidden.json()).toMatchObject(HIDDEN_SHOW_ERROR);
+	expect(await missing.json()).toMatchObject(MISSING_SHOW_ERROR);
 });
 
 test("series progress refuses a series above the profile ceiling exactly like a missing series", async () => {
@@ -1051,16 +1064,9 @@ test("series progress refuses a series above the profile ceiling exactly like a 
 	const hidden = await app.handle(progressRequest("show-r", "profile-kids"));
 	const missing = await app.handle(progressRequest("show-missing", "profile-kids"));
 
-	expect(hidden.status).toBe(404);
-	expect(missing.status).toBe(404);
-	expect(await hidden.json()).toMatchObject({
-		code: "entity.not_found",
-		params: { entityType: "Metadata", entityId: "show-r" },
-	});
-	expect(await missing.json()).toMatchObject({
-		code: "entity.not_found",
-		params: { entityType: "Metadata", entityId: "show-missing" },
-	});
+	expect([hidden.status, missing.status]).toEqual([404, 404]);
+	expect(await hidden.json()).toMatchObject(HIDDEN_SHOW_ERROR);
+	expect(await missing.json()).toMatchObject(MISSING_SHOW_ERROR);
 });
 
 test("neighbors refuses an episode of a series above the profile ceiling exactly like a missing episode", async () => {

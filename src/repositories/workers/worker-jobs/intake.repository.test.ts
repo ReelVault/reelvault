@@ -2,11 +2,14 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { sql } from "drizzle-orm";
+
 import { DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { DatabaseQueryLogger } from "@/integrations/drizzle-orm/query-logger.logger";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
+
 import { workerJobRepository } from "./worker-jobs.repository";
 
 /** Test database with statement counting enabled, for the poll-probe assertions. */

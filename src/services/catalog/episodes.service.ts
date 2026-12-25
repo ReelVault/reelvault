@@ -34,7 +34,7 @@ import { assertPaginationMode } from "@/utils/http/pagination.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { isNonEmptyString } from "@/utils/types/type.utils";
 
-import { findFirstProviderResult, invalidateCatalogLists, mapProviderLinks, runBulkItems } from "./catalog.utils";
+import { findFirstProviderResult, invalidateCatalogLists, mapProviderLinks, ownedImageEntries, runBulkItems } from "./catalog.utils";
 import { DictionaryReadService } from "./dictionary-crud.service";
 
 /** True when an explicit `fields` projection names the media-files relation or its computed preferred file. */
@@ -361,32 +361,22 @@ class EpisodesService extends DictionaryReadService<EpisodeWithRelations, Episod
 	 * `imageId` needs.
 	 */
 	async getImages(episodeId: string, knownImageId?: string | null): Promise<Array<{ imageType: string; data: Image | null }>> {
-		return await runSafely(this, "getImages", async () => {
-			let imageId = knownImageId;
-			if (imageId === undefined) {
-				const episode = await episodesRepository.findByPrimaryId({
-					primaryId: episodeId,
-					fields: parseFields({ fields: "id,imageId" }),
-				});
-				assertFound(episode, "Episode", episodeId);
-				imageId = episode.imageId;
-			}
-			if (imageId === null) return [];
-
-			const image = await imageRepository.findById({
-				primaryId: imageId,
-				fields: parseFields({
-					fields: IMAGE_WIRE_FIELDS,
-				}),
-			});
-
-			let data: Image | null = null;
-			if (image) {
-				data = toWireImage(image);
-			}
-
-			return [{ imageType: "thumbnail", data }];
-		});
+		return await runSafely(
+			this,
+			"getImages",
+			async () =>
+				await ownedImageEntries(
+					knownImageId,
+					async () =>
+						await episodesRepository.findByPrimaryId({
+							primaryId: episodeId,
+							fields: parseFields({ fields: "id,imageId" }),
+						}),
+					"Episode",
+					episodeId,
+					"thumbnail",
+				),
+		);
 	}
 
 	/** The artwork of many episodes at once: one image read for the whole page, keyed by episode id. */

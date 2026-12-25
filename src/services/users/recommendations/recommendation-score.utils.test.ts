@@ -441,24 +441,39 @@ describe("recommendation score factors", () => {
 	});
 });
 
+function genreVector(counts: Array<[string, number]>, order: string[]) {
+	const stats = catalogStats(new Map(counts.map(([name, count]) => [recommendationFeatureKey("genre", name), count])));
+	return buildRecommendationItemVector(
+		"title",
+		order.map((name) => feature("genre", name)),
+		stats,
+	);
+}
+
+function sharedThemeSetup() {
+	const drama = recommendationFeatureKey("genre", "drama");
+	const family = recommendationFeatureKey("genre", "family");
+	const tag = recommendationFeatureKey("keyword", "commanding");
+	const stats = catalogStats(
+		new Map([
+			[drama, 40],
+			[family, 40],
+			[tag, 2],
+		]),
+	);
+	const profileVector = buildRecommendationItemVector("profile", [feature("genre", "drama"), feature("keyword", "commanding")], stats);
+	const animated = buildRecommendationItemVector("animated", [feature("genre", "family"), feature("keyword", "commanding")], stats);
+	const watched = seedVector([
+		[tag, 0.9],
+		[drama, 0.4358898943540674],
+	]);
+
+	return { profileVector, animated, watched };
+}
+
 describe("genre and resemblance gates", () => {
 	test("rejects a title that shares strong tags but no genre with the profile", () => {
-		const drama = recommendationFeatureKey("genre", "drama");
-		const family = recommendationFeatureKey("genre", "family");
-		const tag = recommendationFeatureKey("keyword", "commanding");
-		const stats = catalogStats(
-			new Map([
-				[drama, 40],
-				[family, 40],
-				[tag, 2],
-			]),
-		);
-		const profileVector = buildRecommendationItemVector("profile", [feature("genre", "drama"), feature("keyword", "commanding")], stats);
-		const animated = buildRecommendationItemVector("animated", [feature("genre", "family"), feature("keyword", "commanding")], stats);
-		const watched = seedVector([
-			[tag, 0.9],
-			[drama, 0.4358898943540674],
-		]);
+		const { profileVector, animated, watched } = sharedThemeSetup();
 
 		const result = scoreRecommendationCandidate(candidate(), animated, profile(profileVector, { seedVectors: [watched] }), CONTEXT);
 
@@ -485,22 +500,7 @@ describe("genre and resemblance gates", () => {
 	});
 
 	test("keeps the genre gate closed for a profile with genres when the flag is precomputed", () => {
-		const drama = recommendationFeatureKey("genre", "drama");
-		const family = recommendationFeatureKey("genre", "family");
-		const tag = recommendationFeatureKey("keyword", "commanding");
-		const stats = catalogStats(
-			new Map([
-				[drama, 40],
-				[family, 40],
-				[tag, 2],
-			]),
-		);
-		const withGenre = buildRecommendationItemVector("profile", [feature("genre", "drama"), feature("keyword", "commanding")], stats);
-		const animated = buildRecommendationItemVector("animated", [feature("genre", "family"), feature("keyword", "commanding")], stats);
-		const watched = seedVector([
-			[tag, 0.9],
-			[drama, 0.4358898943540674],
-		]);
+		const { profileVector: withGenre, animated, watched } = sharedThemeSetup();
 		const genreProfile = profile(withGenre, { seedVectors: [watched] });
 
 		expect(hasGenreFeature(genreProfile)).toBe(true);
@@ -614,15 +614,13 @@ describe("dense int-id vectors", () => {
 
 describe("primary genre selection", () => {
 	test("keeps the first genre when genre weights tie in a vector summary", () => {
-		const alpha = recommendationFeatureKey("genre", "alpha");
-		const beta = recommendationFeatureKey("genre", "beta");
-		const stats = catalogStats(
-			new Map([
-				[alpha, 40],
-				[beta, 40],
-			]),
+		const vector = genreVector(
+			[
+				["alpha", 40],
+				["beta", 40],
+			],
+			["alpha", "beta"],
 		);
-		const vector = buildRecommendationItemVector("title", [feature("genre", "alpha"), feature("genre", "beta")], stats);
 
 		const summary = summarizeRecommendationVector(vector);
 
@@ -631,15 +629,13 @@ describe("primary genre selection", () => {
 	});
 
 	test("names the first genre in row order when the rows are reversed at equal weight", () => {
-		const alpha = recommendationFeatureKey("genre", "alpha");
-		const beta = recommendationFeatureKey("genre", "beta");
-		const stats = catalogStats(
-			new Map([
-				[alpha, 40],
-				[beta, 40],
-			]),
+		const vector = genreVector(
+			[
+				["alpha", 40],
+				["beta", 40],
+			],
+			["beta", "alpha"],
 		);
-		const vector = buildRecommendationItemVector("title", [feature("genre", "beta"), feature("genre", "alpha")], stats);
 
 		const summary = summarizeRecommendationVector(vector);
 
@@ -648,15 +644,13 @@ describe("primary genre selection", () => {
 	});
 
 	test("names the rarer genre as primary even when it follows the common one", () => {
-		const common = recommendationFeatureKey("genre", "common");
-		const rare = recommendationFeatureKey("genre", "rare");
-		const stats = catalogStats(
-			new Map([
-				[common, 80],
-				[rare, 2],
-			]),
+		const vector = genreVector(
+			[
+				["common", 80],
+				["rare", 2],
+			],
+			["common", "rare"],
 		);
-		const vector = buildRecommendationItemVector("title", [feature("genre", "common"), feature("genre", "rare")], stats);
 
 		const summary = summarizeRecommendationVector(vector);
 
@@ -675,15 +669,13 @@ describe("primary genre selection", () => {
 	});
 
 	test("keeps the first shared genre when shared genre weights tie in a score", () => {
-		const alpha = recommendationFeatureKey("genre", "alpha");
-		const beta = recommendationFeatureKey("genre", "beta");
-		const stats = catalogStats(
-			new Map([
-				[alpha, 40],
-				[beta, 40],
-			]),
+		const vector = genreVector(
+			[
+				["alpha", 40],
+				["beta", 40],
+			],
+			["alpha", "beta"],
 		);
-		const vector = buildRecommendationItemVector("title", [feature("genre", "alpha"), feature("genre", "beta")], stats);
 
 		const result = scoreRecommendationCandidate(candidate(), vector, profile(vector), CONTEXT);
 
@@ -693,15 +685,13 @@ describe("primary genre selection", () => {
 	});
 
 	test("names the rarer shared genre as primary in a score", () => {
-		const common = recommendationFeatureKey("genre", "common");
-		const rare = recommendationFeatureKey("genre", "rare");
-		const stats = catalogStats(
-			new Map([
-				[common, 80],
-				[rare, 2],
-			]),
+		const vector = genreVector(
+			[
+				["common", 80],
+				["rare", 2],
+			],
+			["common", "rare"],
 		);
-		const vector = buildRecommendationItemVector("title", [feature("genre", "common"), feature("genre", "rare")], stats);
 
 		const result = scoreRecommendationCandidate(candidate(), vector, profile(vector), CONTEXT);
 

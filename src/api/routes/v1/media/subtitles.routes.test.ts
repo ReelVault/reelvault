@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { join } from "node:path";
+import * as nodePath from "node:path";
 
-import { cors } from "@elysiajs/cors";
+import * as corsPlugin from "@elysiajs/cors";
 import { Elysia } from "elysia";
 
 import { responseCacheMiddleware } from "@/api/middleware/cache/response-cache.middleware";
-import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
+import { domainErrorsMiddleware as domainErrorsGuard } from "@/api/middleware/errors/domain-errors.middleware";
 import { compressionMiddleware } from "@/api/middleware/http/compression.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
 import { requestDedupMiddleware } from "@/api/middleware/http/request-dedup.middleware";
@@ -25,21 +25,21 @@ import { insertProfilePolicies, insertProfiles, insertSubtitles, insertUsers } f
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { subtitlesRoutes } from "./subtitles.routes";
 
-const app = new Elysia().use(domainErrorsMiddleware).use(subtitlesRoutes);
+const app = new Elysia().use(domainErrorsGuard).use(subtitlesRoutes);
 // The production dedupe-before-cache order: the content route enrolls in
 // dedupe only, so these rows pin its headers and coalescing without a cache.
 const dedupApp = new Elysia()
-	.use(domainErrorsMiddleware)
+	.use(domainErrorsGuard)
 	.use(requestDedupMiddleware)
 	.use(responseCacheMiddleware)
 	.use(compressionMiddleware)
-	.use(cors({ origin: () => true }))
+	.use(corsPlugin.cors({ origin: () => true }))
 	.use(subtitlesRoutes);
 const { client } = useTestDatabase();
 const stubs: MethodStub[] = [];
 const profileIds = ["profile-adult", "profile-blocked"];
 const CONTENT_BODY = "WEBVTT\n\n00:00:00.000 --> 00:00:05.000\nHello cues\n";
-const CONTENT_PATH = join(serverConfig.paths.subtitles, "route-content.eng.vtt");
+const CONTENT_PATH = nodePath.join(serverConfig.paths.subtitles, "route-content.eng.vtt");
 
 beforeEach(async () => {
 	clearRateLimitBuckets();
@@ -55,8 +55,7 @@ afterEach(async () => {
 	subtitleContentCache.invalidate("sub-1");
 });
 
-/** One external subtitle served to an unrestricted and a playback-blocked profile. */
-async function seedContentWorld(): Promise<void> {
+async function seedViewerMediaFile(): Promise<string> {
 	stubs.push(stubSignedInSession("user-1"));
 	await insertUsers(client(), { id: "user-1", name: "Viewer", email: "viewer@example.com", emailVerified: true });
 	await insertProfilePolicies(client(), { id: "policy-block", name: "Blocked", rules: { "playback.block": true } });
@@ -64,7 +63,13 @@ async function seedContentWorld(): Promise<void> {
 		{ id: "profile-adult", userId: "user-1", name: "Adult" },
 		{ id: "profile-blocked", userId: "user-1", name: "Blocked", policyId: "policy-block" },
 	]);
-	const mediaFileId = await insertMovieMediaFile(client(), "/media/movie.mkv", "meta-content");
+
+	return insertMovieMediaFile(client(), "/media/movie.mkv", "meta-content");
+}
+
+/** One external subtitle served to an unrestricted and a playback-blocked profile. */
+async function seedContentWorld(): Promise<void> {
+	const mediaFileId = await seedViewerMediaFile();
 	await createDirectory(serverConfig.paths.subtitles);
 	await Bun.write(CONTENT_PATH, CONTENT_BODY);
 	await insertSubtitles(client(), [{ id: "sub-1", mediaFileId, language: "eng", format: "vtt", type: "external", filePath: CONTENT_PATH }]);
@@ -72,17 +77,36 @@ async function seedContentWorld(): Promise<void> {
 
 /** One embedded subtitle of a movie file, served to an unrestricted and a playback-blocked profile. */
 async function seedEmbeddedContentWorld(): Promise<string> {
-	stubs.push(stubSignedInSession("user-1"));
-	await insertUsers(client(), { id: "user-1", name: "Viewer", email: "viewer@example.com", emailVerified: true });
-	await insertProfilePolicies(client(), { id: "policy-block", name: "Blocked", rules: { "playback.block": true } });
-	await insertProfiles(client(), [
-		{ id: "profile-adult", userId: "user-1", name: "Adult" },
-		{ id: "profile-blocked", userId: "user-1", name: "Blocked", policyId: "policy-block" },
-	]);
-	const mediaFileId = await insertMovieMediaFile(client(), "/media/movie.mkv", "meta-content");
+	const mediaFileId = await seedViewerMediaFile();
 	await insertSubtitles(client(), [{ id: "sub-1", mediaFileId, language: "eng", format: "subrip", type: "embedded", streamIndex: 2 }]);
 
 	return mediaFileId;
+}
+
+function stubSubtitleRowReads(): MethodStub {
+	const findByPrimaryId = subtitlesRepository.findByPrimaryId.bind(subtitlesRepository);
+	const rowReads = stubMethod(subtitlesRepository, "findByPrimaryId", (params: Parameters<typeof findByPrimaryId>[0]) =>
+		findByPrimaryId(params),
+	);
+	stubs.push(rowReads);
+
+	return rowReads;
+}
+
+async function cachedContent(id: string, profileId: string): Promise<Response> {
+	await subtitleInfoCache.getOrSet(id);
+
+	return getContent(id, profileId);
+}
+
+interface ErrorBody {
+	status: number;
+	code: string;
+	params?: { entityType: string; entityId: string };
+}
+
+async function readError(response: Response): Promise<ErrorBody> {
+	return (await response.json()) as ErrorBody;
 }
 
 function getContent(id: string, profileId: string): Promise<Response> {
@@ -176,9 +200,8 @@ test("serves subtitle content to an allowed profile when its info is not cached"
 
 test("serves subtitle content to an allowed profile when its info is already cached", async () => {
 	await seedContentWorld();
-	await subtitleInfoCache.getOrSet("sub-1");
 
-	const response = await getContent("sub-1", "profile-adult");
+	const response = await cachedContent("sub-1", "profile-adult");
 
 	expect(response.status).toBe(200);
 	expect(response.headers.get("content-type")).toBe("text/vtt");
@@ -188,11 +211,7 @@ test("serves subtitle content to an allowed profile when its info is already cac
 test("reads no subtitle row for a content request served from the info cache", async () => {
 	await seedContentWorld();
 	await subtitleInfoCache.getOrSet("sub-1");
-	const findByPrimaryId = subtitlesRepository.findByPrimaryId.bind(subtitlesRepository);
-	const rowReads = stubMethod(subtitlesRepository, "findByPrimaryId", (params: Parameters<typeof findByPrimaryId>[0]) =>
-		findByPrimaryId(params),
-	);
-	stubs.push(rowReads);
+	const rowReads = stubSubtitleRowReads();
 
 	const response = await getContent("sub-1", "profile-adult");
 
@@ -205,7 +224,7 @@ test("refuses subtitle content to a blocked profile when its info is not cached"
 	await seedContentWorld();
 
 	const response = await getContent("sub-1", "profile-blocked");
-	const body = (await response.json()) as { status: number; code: string };
+	const body = await readError(response);
 
 	expect(response.status).toBe(403);
 	expect(body.status).toBe(403);
@@ -231,10 +250,9 @@ test("subtitle metadata applies the profile's full media access policy", async (
 
 test("refuses subtitle content to a blocked profile when its info is already cached", async () => {
 	await seedContentWorld();
-	await subtitleInfoCache.getOrSet("sub-1");
 
-	const response = await getContent("sub-1", "profile-blocked");
-	const body = (await response.json()) as { status: number; code: string };
+	const response = await cachedContent("sub-1", "profile-blocked");
+	const body = await readError(response);
 
 	expect(response.status).toBe(403);
 	expect(body.status).toBe(403);
@@ -245,7 +263,7 @@ test("answers not found rather than forbidden for a missing subtitle requested b
 	await seedContentWorld();
 
 	const response = await getContent("missing", "profile-blocked");
-	const body = (await response.json()) as { status: number; code: string; params: { entityType: string; entityId: string } };
+	const body = await readError(response);
 
 	expect(response.status).toBe(404);
 	expect(body.status).toBe(404);
@@ -255,11 +273,7 @@ test("answers not found rather than forbidden for a missing subtitle requested b
 
 test("reads the subtitle row once for a cold content request", async () => {
 	await seedContentWorld();
-	const findByPrimaryId = subtitlesRepository.findByPrimaryId.bind(subtitlesRepository);
-	const rowReads = stubMethod(subtitlesRepository, "findByPrimaryId", (params: Parameters<typeof findByPrimaryId>[0]) =>
-		findByPrimaryId(params),
-	);
-	stubs.push(rowReads);
+	const rowReads = stubSubtitleRowReads();
 
 	const response = await getContent("sub-1", "profile-adult");
 
@@ -273,7 +287,7 @@ test("answers not found for an embedded track whose media file is gone", async (
 	stubs.push(stubMethod(mediaRepository, "findForSubtitleExtraction", () => Promise.resolve(null)));
 
 	const response = await getContent("sub-1", "profile-adult");
-	const body = (await response.json()) as { status: number; code: string; params: { entityType: string; entityId: string } };
+	const body = await readError(response);
 
 	expect(response.status).toBe(404);
 	expect(body.status).toBe(404);
@@ -286,11 +300,12 @@ test("refuses a blocked profile before reporting the missing media file of an em
 	stubs.push(stubMethod(mediaRepository, "findForSubtitleExtraction", () => Promise.resolve(null)));
 
 	const response = await getContent("sub-1", "profile-blocked");
-	const body = (await response.json()) as { status: number; code: string };
+	const body = await readError(response);
 
-	expect(response.status).toBe(403);
-	expect(body.status).toBe(403);
-	expect(body.code).toBe("profile.playback_blocked");
+	expect({ response: response.status, body: { status: body.status, code: body.code } }).toEqual({
+		response: 403,
+		body: { status: 403, code: "profile.playback_blocked" },
+	});
 });
 
 test("answers not found instead of serving cached content after the subtitle is deleted through the service", async () => {
@@ -302,7 +317,7 @@ test("answers not found instead of serving cached content after the subtitle is 
 	await subtitlesService.delete("sub-1");
 
 	const response = await getContent("sub-1", "profile-adult");
-	const body = (await response.json()) as { status: number; code: string; params: { entityType: string; entityId: string } };
+	const body = await readError(response);
 
 	expect(response.status).toBe(404);
 	expect(body.status).toBe(404);
@@ -346,7 +361,7 @@ test("keeps the private vary on the not-found answer for a missing subtitle on t
 	await seedContentWorld();
 
 	const response = await getContentDeduped("missing", "profile-adult");
-	const body = (await response.json()) as { status: number; code: string; params: { entityType: string; entityId: string } };
+	const body = await readError(response);
 
 	expect(response.status).toBe(404);
 	expect(body.code).toBe("entity.not_found");
@@ -381,14 +396,16 @@ test("runs the subtitle handler once for five concurrent identical content reque
 	open();
 	const responses = await Promise.all(pending);
 
-	expect(lookups.calls).toHaveLength(1);
-	for (const response of responses) {
-		expect(response.status).toBe(200);
-		expect(response.headers.get("vary")).toBe("Origin, Accept-Encoding, Cookie");
-	}
 	// Followers hold clones of the leader's file-backed body; consume them
 	// together, as concurrent clients would.
-	for (const body of await Promise.all(responses.map((response) => response.text()))) {
-		expect(body).toBe(CONTENT_BODY);
-	}
+	const served = await Promise.all(
+		responses.map(async (response) => ({
+			status: response.status,
+			vary: response.headers.get("vary"),
+			body: await response.text(),
+		})),
+	);
+
+	expect(lookups.calls).toHaveLength(1);
+	expect(served).toEqual(Array.from({ length: 5 }, () => ({ status: 200, vary: "Origin, Accept-Encoding, Cookie", body: CONTENT_BODY })));
 });

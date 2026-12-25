@@ -105,6 +105,16 @@ async function insertReturningIds(values: Array<typeof schema.notifications.$inf
 
 type NotificationDeliveryInsert = typeof schema.notificationDeliveries.$inferInsert;
 
+interface RecipientPageScope {
+	userId: string;
+	profileId?: string | undefined;
+	unreadOnly: boolean;
+	type?: string | undefined;
+	excludedTypes?: readonly string[] | undefined;
+	limit: number;
+	offset: number;
+}
+
 /** Inserts delivery rows inside the caller's transaction, ignoring an already-queued `(notification, channel, target)`. */
 async function insertDeliveryRows(values: readonly NotificationDeliveryInsert[], tx: DatabaseTransaction): Promise<void> {
 	if (values.length === 0) return;
@@ -250,23 +260,8 @@ const overrides = {
 	},
 
 	/** One page of the recipient's notifications, newest first, with the total of the same filter. */
-	async findPageForRecipient({
-		userId,
-		profileId,
-		unreadOnly,
-		type,
-		excludedTypes = [],
-		limit,
-		offset,
-	}: {
-		userId: string;
-		profileId?: string | undefined;
-		unreadOnly: boolean;
-		type?: string | undefined;
-		excludedTypes?: readonly string[] | undefined;
-		limit: number;
-		offset: number;
-	}): Promise<{ data: Array<typeof schema.notifications.$inferSelect>; total: number }> {
+	async findPageForRecipient(scope: RecipientPageScope): Promise<{ data: Array<typeof schema.notifications.$inferSelect>; total: number }> {
+		const { userId, profileId, unreadOnly, type, excludedTypes = [], limit, offset } = scope;
 		const where = recipientConditions({ userId, profileId, unreadOnly, type, excludedTypes });
 
 		return await notifications.findOffsetPage({
@@ -278,23 +273,8 @@ const overrides = {
 	},
 
 	/** The page rows of `findPageForRecipient` without its COUNT, for a caller that already knows the total. */
-	async findPageRowsForRecipient({
-		userId,
-		profileId,
-		unreadOnly,
-		type,
-		excludedTypes = [],
-		limit,
-		offset,
-	}: {
-		userId: string;
-		profileId?: string | undefined;
-		unreadOnly: boolean;
-		type?: string | undefined;
-		excludedTypes?: readonly string[] | undefined;
-		limit: number;
-		offset: number;
-	}): Promise<Array<typeof schema.notifications.$inferSelect>> {
+	async findPageRowsForRecipient(scope: RecipientPageScope): Promise<Array<typeof schema.notifications.$inferSelect>> {
+		const { userId, profileId, unreadOnly, type, excludedTypes = [], limit, offset } = scope;
 		const where = recipientConditions({ userId, profileId, unreadOnly, type, excludedTypes });
 
 		return await notifications.findMany({

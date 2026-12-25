@@ -12,24 +12,35 @@ import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 
 import { collectionRepository } from "./collections.repository";
 
+let tempDir: string;
+let factory: DatabaseFactory;
+const spies: Array<{ mockRestore(): void }> = [];
+
+function startDatabase(prefix: string, writeSpies = false): void {
+	const dir = mkdtempSync(join(tmpdir(), prefix));
+	const testDb = new DatabaseFactory(join(dir, "test.sqlite"));
+	testDb.migrate();
+	tempDir = dir;
+	factory = testDb;
+	spies.push(spyOn(databaseFactory, "getClient").mockImplementation((options) => testDb.getClient(options)));
+	if (writeSpies) {
+		spies.push(
+			spyOn(databaseFactory, "transaction").mockImplementation((callback, options) => testDb.transaction(callback, options)),
+			spyOn(databaseFactory, "runWrite").mockImplementation((write) => testDb.runWrite(write)),
+		);
+	}
+}
+
+function stopDatabase(resetClock = false): void {
+	if (resetClock) setSystemTime();
+	for (const spy of spies.splice(0)) spy.mockRestore();
+	factory.shutdown();
+	removeTreeSync(tempDir);
+}
+
 describe("collectionRepository minimum metadata threshold", () => {
-	let tempDir: string;
-	let factory: DatabaseFactory;
-	const spies: Array<{ mockRestore(): void }> = [];
-
-	beforeEach(() => {
-		tempDir = mkdtempSync(join(tmpdir(), "rv-collections-"));
-		factory = new DatabaseFactory(join(tempDir, "test.sqlite"));
-		factory.migrate();
-		spies.push(spyOn(databaseFactory, "getClient").mockImplementation((options) => factory.getClient(options)));
-	});
-
-	afterEach(() => {
-		setSystemTime();
-		for (const spy of spies.splice(0)) spy.mockRestore();
-		factory.shutdown();
-		removeTreeSync(tempDir);
-	});
+	beforeEach(() => startDatabase("rv-collections-"));
+	afterEach(() => stopDatabase(true));
 
 	async function seedCollection(id: string, titleCount: number) {
 		const db = factory.getClient();
@@ -58,22 +69,8 @@ describe("collectionRepository minimum metadata threshold", () => {
 });
 
 describe("collectionRepository poster previews", () => {
-	let tempDir: string;
-	let factory: DatabaseFactory;
-	const spies: Array<{ mockRestore(): void }> = [];
-
-	beforeEach(() => {
-		tempDir = mkdtempSync(join(tmpdir(), "rv-collection-previews-"));
-		factory = new DatabaseFactory(join(tempDir, "test.sqlite"));
-		factory.migrate();
-		spies.push(spyOn(databaseFactory, "getClient").mockImplementation((options) => factory.getClient(options)));
-	});
-
-	afterEach(() => {
-		for (const spy of spies.splice(0)) spy.mockRestore();
-		factory.shutdown();
-		removeTreeSync(tempDir);
-	});
+	beforeEach(() => startDatabase("rv-collection-previews-"));
+	afterEach(() => stopDatabase());
 
 	test("serves previews from the cache until a write flushes list bodies", async () => {
 		const collectionId = `shelf-${Math.random().toString(36).slice(2)}`;
@@ -131,16 +128,14 @@ async function seedPosterShelf(factory: DatabaseFactory, collectionId: string): 
 
 	let firstTitleId: string | undefined;
 	for (let index = 0; index < 2; index++) {
-		const [row] = await db
-			.insert(schema.metadata)
-			.values({
-				stableKey: `${collectionId}-${index}`,
-				title: `${collectionId} ${index}`,
-				type: "movie",
-				releaseDate: "2001-01-01",
-				overview: "Overview",
-			})
-			.returning({ id: schema.metadata.id });
+		const title = {
+			stableKey: `${collectionId}-${index}`,
+			title: `${collectionId} ${index}`,
+			type: "movie" as const,
+			releaseDate: "2001-01-01",
+			overview: "Overview",
+		};
+		const [row] = await db.insert(schema.metadata).values(title).returning({ id: schema.metadata.id });
 		if (!row) throw new Error("metadata insert returned no row");
 		await db.insert(schema.metadataCollections).values({ metadataId: row.id, collectionId, sortOrder: index });
 		firstTitleId ??= row.id;
@@ -156,33 +151,20 @@ async function insertPoster(db: DatabaseTransaction, metadataId: string) {
 	await db.insert(schema.metadataImages).values({ metadataId, imageId, imageType: "poster" });
 }
 
+async function linkCollectionProvider(db: DatabaseTransaction, collectionId: string, providerId: string, name: string, externalId: string) {
+	await db.insert(schema.providers).values({ id: providerId, stableKey: providerId, name, entityType: "collection", externalId });
+	await db.insert(schema.collectionProviders).values({ collectionId, providerId });
+}
+
 describe("collectionRepository suppressed relations", () => {
-	let tempDir: string;
-	let factory: DatabaseFactory;
-	const spies: Array<{ mockRestore(): void }> = [];
-
-	beforeEach(() => {
-		tempDir = mkdtempSync(join(tmpdir(), "rv-collection-suppressed-"));
-		factory = new DatabaseFactory(join(tempDir, "test.sqlite"));
-		factory.migrate();
-		spies.push(spyOn(databaseFactory, "getClient").mockImplementation((options) => factory.getClient(options)));
-	});
-
-	afterEach(() => {
-		for (const spy of spies.splice(0)) spy.mockRestore();
-		factory.shutdown();
-		removeTreeSync(tempDir);
-	});
+	beforeEach(() => startDatabase("rv-collection-suppressed-"));
+	afterEach(() => stopDatabase());
 
 	test("a read suppressing every relation skips providers, count and posters", async () => {
 		const collectionId = `shelf-${Math.random().toString(36).slice(2)}`;
 		const firstTitleId = await seedPosterShelf(factory, collectionId);
 		await insertPoster(factory.getClient(), firstTitleId);
-		const db = factory.getClient();
-		await db
-			.insert(schema.providers)
-			.values({ id: "provider-1", stableKey: "provider-1", name: "Provider One", entityType: "collection", externalId: "ext-1" });
-		await db.insert(schema.collectionProviders).values({ collectionId, providerId: "provider-1" });
+		await linkCollectionProvider(factory.getClient(), collectionId, "provider-1", "Provider One", "ext-1");
 
 		const full = await collectionRepository.findByIdForRead(collectionId);
 		expect(full?.metadataCount).toBe(2);
@@ -203,11 +185,7 @@ describe("collectionRepository suppressed relations", () => {
 		const collectionId = `shelf-${Math.random().toString(36).slice(2)}`;
 		const firstTitleId = await seedPosterShelf(factory, collectionId);
 		await insertPoster(factory.getClient(), firstTitleId);
-		const db = factory.getClient();
-		await db
-			.insert(schema.providers)
-			.values({ id: "provider-2", stableKey: "provider-2", name: "Provider Two", entityType: "collection", externalId: "ext-2" });
-		await db.insert(schema.collectionProviders).values({ collectionId, providerId: "provider-2" });
+		await linkCollectionProvider(factory.getClient(), collectionId, "provider-2", "Provider Two", "ext-2");
 
 		const collection = await collectionRepository.findByIdForRead(collectionId, undefined, {
 			includeProviders: false,
@@ -264,26 +242,8 @@ const manualInOrder = (count: number): string[] => Array.from({ length: count },
 const manualReversedOrder = (count: number): string[] => Array.from({ length: count }, (_, index) => `manual-${count - 1 - index}`);
 
 describe("collectionRepository manual order", () => {
-	let tempDir: string;
-	let factory: DatabaseFactory;
-	const spies: Array<{ mockRestore(): void }> = [];
-
-	beforeEach(() => {
-		tempDir = mkdtempSync(join(tmpdir(), "rv-manual-order-"));
-		factory = new DatabaseFactory(join(tempDir, "test.sqlite"));
-		factory.migrate();
-		spies.push(
-			spyOn(databaseFactory, "getClient").mockImplementation((options) => factory.getClient(options)),
-			spyOn(databaseFactory, "transaction").mockImplementation((callback, options) => factory.transaction(callback, options)),
-			spyOn(databaseFactory, "runWrite").mockImplementation((write) => factory.runWrite(write)),
-		);
-	});
-
-	afterEach(() => {
-		for (const spy of spies.splice(0)) spy.mockRestore();
-		factory.shutdown();
-		removeTreeSync(tempDir);
-	});
+	beforeEach(() => startDatabase("rv-manual-order-", true));
+	afterEach(() => stopDatabase());
 
 	test("writes nothing for an empty order", async () => {
 		await seedManualOrderTitles(factory, 3);
@@ -327,26 +287,8 @@ describe("collectionRepository manual order", () => {
 });
 
 describe("collectionRepository manual order blocks and transactions", () => {
-	let tempDir: string;
-	let factory: DatabaseFactory;
-	const spies: Array<{ mockRestore(): void }> = [];
-
-	beforeEach(() => {
-		tempDir = mkdtempSync(join(tmpdir(), "rv-manual-order-"));
-		factory = new DatabaseFactory(join(tempDir, "test.sqlite"));
-		factory.migrate();
-		spies.push(
-			spyOn(databaseFactory, "getClient").mockImplementation((options) => factory.getClient(options)),
-			spyOn(databaseFactory, "transaction").mockImplementation((callback, options) => factory.transaction(callback, options)),
-			spyOn(databaseFactory, "runWrite").mockImplementation((write) => factory.runWrite(write)),
-		);
-	});
-
-	afterEach(() => {
-		for (const spy of spies.splice(0)) spy.mockRestore();
-		factory.shutdown();
-		removeTreeSync(tempDir);
-	});
+	beforeEach(() => startDatabase("rv-manual-order-", true));
+	afterEach(() => stopDatabase());
 
 	test("keeps the first position for a title repeated past the first 100 entries", async () => {
 		await seedManualOrderTitles(factory, 102);

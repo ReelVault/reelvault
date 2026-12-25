@@ -167,17 +167,27 @@ test("PUT /libraries/:id/image returns the stored image id and DELETE removes it
 	expect(removed.status).toBe(204);
 });
 
-function libraryIconRequest(
+async function libraryIconRequest(
 	libraryId: string,
 	method: "GET" | "PUT" | "DELETE",
 	body?: FormData,
 	headers: Record<string, string> = {},
 ): Promise<Response> {
+	const requestHeaders: Record<string, string> = { authorization: "Bearer test", ...headers };
+	let payload: ArrayBuffer | undefined;
+	if (body !== undefined) {
+		const encoded = new Response(body);
+		payload = await encoded.arrayBuffer();
+		const contentType = encoded.headers.get("content-type");
+		if (contentType) requestHeaders["content-type"] = contentType;
+		requestHeaders["content-length"] = String(payload.byteLength);
+	}
+
 	return createHttpApp().handle(
 		new Request(`http://localhost:3030/v1/libraries/${libraryId}/icon`, {
 			method,
-			headers: { authorization: "Bearer test", ...headers },
-			...(body === undefined ? {} : { body }),
+			headers: requestHeaders,
+			...(payload === undefined ? {} : { body: payload }),
 		}),
 	);
 }

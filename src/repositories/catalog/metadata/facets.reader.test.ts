@@ -17,6 +17,37 @@ import { readMetadataFacets } from "./facets.reader";
 
 const db = useTestDatabase();
 
+const actionBucket2 = { value: "g-action", label: "Action", count: 2, exhaustive: true };
+const actionBucket3 = { value: "g-action", label: "Action", count: 3, exhaustive: true };
+const actionBucket4 = { value: "g-action", label: "Action", count: 4, exhaustive: true };
+const comedyBucket2 = { value: "g-comedy", label: "Comedy", count: 2, exhaustive: true };
+const dramaBucket1 = { value: "g-drama", label: "Drama", count: 1, exhaustive: true };
+const dramaBucket2 = { value: "g-drama", label: "Drama", count: 2, exhaustive: true };
+const libraryA2 = { value: "lib-a", label: "Films", count: 2, exhaustive: true };
+const libraryA3 = { value: "lib-a", label: "Films", count: 3, exhaustive: true };
+const libraryA4 = { value: "lib-a", label: "Films", count: 4, exhaustive: true };
+const libraryB1 = { value: "lib-b", label: "Shows", count: 1, exhaustive: true };
+const libraryB2 = { value: "lib-b", label: "Shows", count: 2, exhaustive: true };
+const baseGenreLibraryFacets = {
+	genre: {
+		"g-action": actionBucket3,
+		"g-comedy": comedyBucket2,
+		"g-drama": dramaBucket2,
+	},
+	library: {
+		"lib-a": libraryA3,
+		"lib-b": libraryB2,
+	},
+};
+const res720p2 = { value: "720p", count: 2, exhaustive: true };
+const res1080p1 = { value: "1080p", count: 1, exhaustive: true };
+const res2160p1 = { value: "2160p", count: 1, exhaustive: true };
+const subEn2 = { value: "en", count: 2, exhaustive: true };
+const subDe1 = { value: "de", count: 1, exhaustive: true };
+const subFr1 = { value: "fr", count: 1, exhaustive: true };
+const audioEn2 = { value: "en", count: 2, exhaustive: true };
+const audioPl1 = { value: "pl", count: 1, exhaustive: true };
+
 /** Seven titles spanning years, types, statuses and poster flags, one without a parseable year and one without a status. */
 async function seedCatalog(): Promise<void> {
 	const client = db.client();
@@ -222,17 +253,7 @@ test("genre and library facets count a multi-genre multi-file title once per buc
 
 	const facets = await readMetadataFacets({}, ["genre", "library"]);
 
-	expect(facets).toEqual({
-		genre: {
-			"g-action": { value: "g-action", label: "Action", count: 3, exhaustive: true },
-			"g-comedy": { value: "g-comedy", label: "Comedy", count: 2, exhaustive: true },
-			"g-drama": { value: "g-drama", label: "Drama", count: 2, exhaustive: true },
-		},
-		library: {
-			"lib-a": { value: "lib-a", label: "Films", count: 3, exhaustive: true },
-			"lib-b": { value: "lib-b", label: "Shows", count: 2, exhaustive: true },
-		},
-	});
+	expect(facets).toEqual(baseGenreLibraryFacets);
 });
 
 test("the genre facet ignores its own genre filter while the library facet honours it", async () => {
@@ -242,13 +263,13 @@ test("the genre facet ignores its own genre filter while the library facet honou
 
 	expect(facets).toEqual({
 		genre: {
-			"g-action": { value: "g-action", label: "Action", count: 3, exhaustive: true },
-			"g-comedy": { value: "g-comedy", label: "Comedy", count: 2, exhaustive: true },
-			"g-drama": { value: "g-drama", label: "Drama", count: 2, exhaustive: true },
+			"g-action": actionBucket3,
+			"g-comedy": comedyBucket2,
+			"g-drama": dramaBucket2,
 		},
 		library: {
-			"lib-a": { value: "lib-a", label: "Films", count: 2, exhaustive: true },
-			"lib-b": { value: "lib-b", label: "Shows", count: 1, exhaustive: true },
+			"lib-a": libraryA2,
+			"lib-b": libraryB1,
 		},
 	});
 });
@@ -260,12 +281,12 @@ test("the library facet ignores its own library filter while the genre facet hon
 
 	expect(facets).toEqual({
 		genre: {
-			"g-action": { value: "g-action", label: "Action", count: 2, exhaustive: true },
-			"g-drama": { value: "g-drama", label: "Drama", count: 1, exhaustive: true },
+			"g-action": actionBucket2,
+			"g-drama": dramaBucket1,
 		},
 		library: {
-			"lib-a": { value: "lib-a", label: "Films", count: 3, exhaustive: true },
-			"lib-b": { value: "lib-b", label: "Shows", count: 2, exhaustive: true },
+			"lib-a": libraryA3,
+			"lib-b": libraryB2,
 		},
 	});
 });
@@ -277,12 +298,12 @@ test("combined genre and library filters narrow each facet to the other filter",
 
 	expect(facets).toEqual({
 		genre: {
-			"g-action": { value: "g-action", label: "Action", count: 2, exhaustive: true },
-			"g-drama": { value: "g-drama", label: "Drama", count: 1, exhaustive: true },
+			"g-action": actionBucket2,
+			"g-drama": dramaBucket1,
 		},
 		library: {
-			"lib-a": { value: "lib-a", label: "Films", count: 2, exhaustive: true },
-			"lib-b": { value: "lib-b", label: "Shows", count: 1, exhaustive: true },
+			"lib-a": libraryA2,
+			"lib-b": libraryB1,
 		},
 	});
 });
@@ -295,8 +316,8 @@ test("an empty library leaves the genre facet empty", async () => {
 	expect(facets).toEqual({
 		genre: {},
 		library: {
-			"lib-a": { value: "lib-a", label: "Films", count: 3, exhaustive: true },
-			"lib-b": { value: "lib-b", label: "Shows", count: 2, exhaustive: true },
+			"lib-a": libraryA3,
+			"lib-b": libraryB2,
 		},
 	});
 });
@@ -338,26 +359,16 @@ test("an orphan junction row counts only in the unfiltered genre and library fac
 
 	expect(facets).toEqual({
 		genre: {
-			"g-action": { value: "g-action", label: "Action", count: 4, exhaustive: true },
-			"g-comedy": { value: "g-comedy", label: "Comedy", count: 2, exhaustive: true },
-			"g-drama": { value: "g-drama", label: "Drama", count: 2, exhaustive: true },
+			"g-action": actionBucket4,
+			"g-comedy": comedyBucket2,
+			"g-drama": dramaBucket2,
 		},
 		library: {
-			"lib-a": { value: "lib-a", label: "Films", count: 4, exhaustive: true },
-			"lib-b": { value: "lib-b", label: "Shows", count: 2, exhaustive: true },
+			"lib-a": libraryA4,
+			"lib-b": libraryB2,
 		},
 	});
-	expect(filtered).toEqual({
-		genre: {
-			"g-action": { value: "g-action", label: "Action", count: 3, exhaustive: true },
-			"g-comedy": { value: "g-comedy", label: "Comedy", count: 2, exhaustive: true },
-			"g-drama": { value: "g-drama", label: "Drama", count: 2, exhaustive: true },
-		},
-		library: {
-			"lib-a": { value: "lib-a", label: "Films", count: 3, exhaustive: true },
-			"lib-b": { value: "lib-b", label: "Shows", count: 2, exhaustive: true },
-		},
-	});
+	expect(filtered).toEqual(baseGenreLibraryFacets);
 });
 
 /**
@@ -418,18 +429,18 @@ test("stream facets count a title once per bucket when its files repeat the buck
 
 	expect(facets).toEqual({
 		resolution: {
-			"720p": { value: "720p", count: 2, exhaustive: true },
-			"1080p": { value: "1080p", count: 1, exhaustive: true },
-			"2160p": { value: "2160p", count: 1, exhaustive: true },
+			"720p": res720p2,
+			"1080p": res1080p1,
+			"2160p": res2160p1,
 		},
 		subtitleLanguage: {
-			en: { value: "en", count: 2, exhaustive: true },
-			de: { value: "de", count: 1, exhaustive: true },
-			fr: { value: "fr", count: 1, exhaustive: true },
+			en: subEn2,
+			de: subDe1,
+			fr: subFr1,
 		},
 		audioLanguage: {
-			en: { value: "en", count: 2, exhaustive: true },
-			pl: { value: "pl", count: 1, exhaustive: true },
+			en: audioEn2,
+			pl: audioPl1,
 		},
 	});
 	expect(Object.keys(facets.resolution ?? {})).toEqual(["720p", "1080p", "2160p"]);
@@ -444,16 +455,16 @@ test("stream facets honour a title filter while counting a title once per bucket
 
 	expect(facets).toEqual({
 		resolution: {
-			"720p": { value: "720p", count: 2, exhaustive: true },
-			"1080p": { value: "1080p", count: 1, exhaustive: true },
+			"720p": res720p2,
+			"1080p": res1080p1,
 		},
 		subtitleLanguage: {
-			en: { value: "en", count: 2, exhaustive: true },
-			de: { value: "de", count: 1, exhaustive: true },
+			en: subEn2,
+			de: subDe1,
 		},
 		audioLanguage: {
-			en: { value: "en", count: 2, exhaustive: true },
-			pl: { value: "pl", count: 1, exhaustive: true },
+			en: audioEn2,
+			pl: audioPl1,
 		},
 	});
 	expect(Object.keys(facets.resolution ?? {})).toEqual(["720p", "1080p"]);

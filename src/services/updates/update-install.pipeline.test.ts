@@ -212,6 +212,52 @@ function fakeScheduler(): RestartScheduler & { calls: string[] } {
 	};
 }
 
+function archiveService(
+	root: string,
+	restartScheduler: RestartScheduler,
+	overrides: { archiveFetcher?: ArchiveFetcher; countActiveStreams?: () => number } = {},
+): UpdateInstallService {
+	return new UpdateInstallService({
+		root,
+		installType: "archive",
+		restartScheduler,
+		archiveFetcher: overrides.archiveFetcher ?? localFetcher,
+		...(overrides.countActiveStreams ? { countActiveStreams: overrides.countActiveStreams } : {}),
+	});
+}
+
+function hangingFetcher(): ArchiveFetcher {
+	return (_url, init) =>
+		new Promise<Response>((_resolve, reject) => {
+			init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+		});
+}
+
+function failingRestartScheduler(): RestartScheduler {
+	return {
+		scheduleRestart: () => {
+			throw new Error("restart unavailable");
+		},
+		scheduleRollbackRestart: () => {
+			throw new Error("restart unavailable");
+		},
+	};
+}
+
+async function expectBlockedActiveStreams(input: {
+	service: UpdateInstallService;
+	start: () => Promise<unknown>;
+	scheduler: ReturnType<typeof fakeScheduler>;
+	activeStreams: number;
+}): Promise<void> {
+	await expect(input.start()).rejects.toMatchObject({
+		code: "update.blocked_active_streams",
+		params: { activeStreams: input.activeStreams },
+	});
+	expect(input.service.getJob()).toBeNull();
+	expect(input.scheduler.calls).toEqual([]);
+}
+
 async function historyRows() {
 	return (await updateHistoryService.list({ page: 1, limit: 50 })).data;
 }
@@ -500,21 +546,10 @@ describe("server update active streams guard", () => {
 	test("a server install is refused while streams play, before anything is downloaded", async () => {
 		const root = makeRoot(OLD_SERVER, OLD_WEB);
 		const scheduler = fakeScheduler();
-		const service = new UpdateInstallService({
-			root,
-			installType: "archive",
-			restartScheduler: scheduler,
-			archiveFetcher: localFetcher,
-			countActiveStreams: () => 2,
-		});
+		const service = archiveService(root, scheduler, { countActiveStreams: () => 2 });
 		stubs.push(...stubCheckState(serverRelease(), null));
 
-		await expect(service.startInstall("server")).rejects.toMatchObject({
-			code: "update.blocked_active_streams",
-			params: { activeStreams: 2 },
-		});
-		expect(service.getJob()).toBeNull();
-		expect(scheduler.calls).toEqual([]);
+		await expectBlockedActiveStreams({ service, start: () => service.startInstall("server"), scheduler, activeStreams: 2 });
 		expect(JSON.parse(readFileSync(join(root, "server", "package.json"), "utf8")).version).toBe(OLD_SERVER);
 
 		removeTreeSync(root);
@@ -523,13 +558,7 @@ describe("server update active streams guard", () => {
 	test("force runs the server install while streams play", async () => {
 		const root = makeRoot(OLD_SERVER, OLD_WEB);
 		const scheduler = fakeScheduler();
-		const service = new UpdateInstallService({
-			root,
-			installType: "archive",
-			restartScheduler: scheduler,
-			archiveFetcher: localFetcher,
-			countActiveStreams: () => 2,
-		});
+		const service = archiveService(root, scheduler, { countActiveStreams: () => 2 });
 		stubs.push(...stubCheckState(serverRelease(), null));
 		stubPreUpdateCheck();
 
@@ -546,18 +575,9 @@ describe("server update active streams guard", () => {
 		mkdirSync(join(root, ".previous", "server"), { recursive: true });
 		writeFileSync(join(root, ".previous", "SERVER_VERSION"), OLD_SERVER);
 		const scheduler = fakeScheduler();
-		const service = new UpdateInstallService({
-			root,
-			installType: "archive",
-			restartScheduler: scheduler,
-			countActiveStreams: () => 1,
-		});
+		const service = archiveService(root, scheduler, { countActiveStreams: () => 1 });
 
-		await expect(service.startRollback("server")).rejects.toMatchObject({
-			code: "update.blocked_active_streams",
-			params: { activeStreams: 1 },
-		});
-		expect(scheduler.calls).toEqual([]);
+		await expectBlockedActiveStreams({ service, start: () => service.startRollback("server"), scheduler, activeStreams: 1 });
 		expect(JSON.parse(readFileSync(join(root, "server", "package.json"), "utf8")).version).toBe(OLD_SERVER);
 
 		removeTreeSync(root);
@@ -565,13 +585,7 @@ describe("server update active streams guard", () => {
 
 	test("a web install is never held back by streams", async () => {
 		const root = makeRoot(OLD_SERVER, OLD_WEB);
-		const service = new UpdateInstallService({
-			root,
-			installType: "archive",
-			restartScheduler: fakeScheduler(),
-			archiveFetcher: localFetcher,
-			countActiveStreams: () => 2,
-		});
+		const service = archiveService(root, fakeScheduler(), { countActiveStreams: () => 2 });
 		stubs.push(...stubCheckState(null, webRelease()));
 
 		await expect(service.startInstall("web")).resolves.toEqual({ started: true, target: "web", version: NEW_WEB });
@@ -587,16 +601,7 @@ describe("server update cancel", () => {
 	test("cancelling a download stops it, keeps the running version and records a cancelled run, not a failure", async () => {
 		const root = makeRoot(OLD_SERVER, OLD_WEB);
 		const scheduler = fakeScheduler();
-		const hangingFetcher: ArchiveFetcher = (_url, init) =>
-			new Promise<Response>((_resolve, reject) => {
-				init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
-			});
-		const service = new UpdateInstallService({
-			root,
-			installType: "archive",
-			restartScheduler: scheduler,
-			archiveFetcher: hangingFetcher,
-		});
+		const service = archiveService(root, scheduler, { archiveFetcher: hangingFetcher() });
 		stubs.push(...stubCheckState(serverRelease(), null));
 		stubPreUpdateCheck();
 		await service.startInstall("server");
@@ -871,19 +876,7 @@ describe("combined update install verifies and swaps both components (local HTTP
 describe("combined update install failure, cancel and guards (local HTTP archives)", () => {
 	test("a restart that cannot be scheduled rolls back both components to their previous versions", async () => {
 		const root = makeRoot(OLD_SERVER, OLD_WEB);
-		const service = new UpdateInstallService({
-			root,
-			installType: "archive",
-			restartScheduler: {
-				scheduleRestart: () => {
-					throw new Error("restart unavailable");
-				},
-				scheduleRollbackRestart: () => {
-					throw new Error("restart unavailable");
-				},
-			},
-			archiveFetcher: localFetcher,
-		});
+		const service = archiveService(root, failingRestartScheduler());
 		stubs.push(...stubCheckState(serverRelease(), webRelease()));
 		stubPreUpdateCheck();
 
@@ -923,19 +916,7 @@ describe("combined update install failure, cancel and guards (local HTTP archive
 
 	test("a restore that fails after a combined install failure reports update.install_rollback_failed", async () => {
 		const root = makeRoot(OLD_SERVER, OLD_WEB);
-		const service = new UpdateInstallService({
-			root,
-			installType: "archive",
-			restartScheduler: {
-				scheduleRestart: () => {
-					throw new Error("restart unavailable");
-				},
-				scheduleRollbackRestart: () => {
-					throw new Error("restart unavailable");
-				},
-			},
-			archiveFetcher: localFetcher,
-		});
+		const service = archiveService(root, failingRestartScheduler());
 		stubs.push(...stubCheckState(serverRelease(), webRelease()));
 		stubPreUpdateCheck();
 		blockDiscardArea(root);
@@ -954,11 +935,7 @@ describe("combined update install cancel and guards (local HTTP archives)", () =
 	test("cancelling a combined install while it downloads stops it from either component, records no failure and replaces nothing", async () => {
 		const root = makeRoot(OLD_SERVER, OLD_WEB);
 		const scheduler = fakeScheduler();
-		const hangingFetcher: ArchiveFetcher = (_url, init) =>
-			new Promise<Response>((_resolve, reject) => {
-				init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
-			});
-		const service = new UpdateInstallService({ root, installType: "archive", restartScheduler: scheduler, archiveFetcher: hangingFetcher });
+		const service = archiveService(root, scheduler, { archiveFetcher: hangingFetcher() });
 		stubs.push(...stubCheckState(serverRelease(), webRelease()));
 		stubPreUpdateCheck();
 
@@ -980,21 +957,10 @@ describe("combined update install cancel and guards (local HTTP archives)", () =
 	test("a combined install is refused while streams play, before anything is downloaded", async () => {
 		const root = makeRoot(OLD_SERVER, OLD_WEB);
 		const scheduler = fakeScheduler();
-		const service = new UpdateInstallService({
-			root,
-			installType: "archive",
-			restartScheduler: scheduler,
-			archiveFetcher: localFetcher,
-			countActiveStreams: () => 2,
-		});
+		const service = archiveService(root, scheduler, { countActiveStreams: () => 2 });
 		stubs.push(...stubCheckState(serverRelease(), webRelease()));
 
-		await expect(service.startInstallAll()).rejects.toMatchObject({
-			code: "update.blocked_active_streams",
-			params: { activeStreams: 2 },
-		});
-		expect(service.getJob()).toBeNull();
-		expect(scheduler.calls).toEqual([]);
+		await expectBlockedActiveStreams({ service, start: () => service.startInstallAll(), scheduler, activeStreams: 2 });
 		expect(JSON.parse(readFileSync(join(root, "server", "package.json"), "utf8")).version).toBe(OLD_SERVER);
 		expect(readFileSync(join(root, "web", "index.html"), "utf8")).toContain(`web v${OLD_WEB}`);
 
@@ -1041,16 +1007,7 @@ describe("stale update scratch cleanup", () => {
 		writeFileSync(join(root, ".update-staging", "server", "held.txt"), "held");
 		mkdirSync(join(root, ".update-discard"), { recursive: true });
 		writeFileSync(join(root, ".update-discard", "held.txt"), "held");
-		const hangingFetcher: ArchiveFetcher = (_url, init) =>
-			new Promise<Response>((_resolve, reject) => {
-				init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
-			});
-		const service = new UpdateInstallService({
-			root,
-			installType: "archive",
-			restartScheduler: fakeScheduler(),
-			archiveFetcher: hangingFetcher,
-		});
+		const service = archiveService(root, fakeScheduler(), { archiveFetcher: hangingFetcher() });
 		stubs.push(...stubCheckState(serverRelease(), null));
 		stubPreUpdateCheck();
 		await service.startInstall("server");

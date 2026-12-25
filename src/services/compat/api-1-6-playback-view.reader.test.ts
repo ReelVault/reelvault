@@ -30,22 +30,60 @@ beforeEach(async () => {
 
 afterEach(() => systemSettingsStore.clearRuntimeValues());
 
+type EpisodeFile = Awaited<ReturnType<typeof selectMediaFiles>>[number];
+
+async function seedEpisodeFile(durationSeconds?: number) {
+	const seeded = await insertSeriesEpisode(db.client(), null);
+	const mediaFile = (await selectMediaFiles(db.client())).find((row) => row.episodeId === seeded.episodeId);
+	if (!mediaFile) throw new Error("Expected the seeded episode's media file");
+	if (durationSeconds !== undefined) await updateMediaFileDuration(db.client(), mediaFile.id, durationSeconds);
+
+	return { ...seeded, mediaFile };
+}
+
+async function appendEpisodeVersion(baseFile: EpisodeFile, episodeId: string, fileName: string, duration: number): Promise<{ id: string }> {
+	const [file] = await insertMediaFiles(db.client(), {
+		libraryId: baseFile.libraryId,
+		metadataId: baseFile.metadataId,
+		episodeId,
+		filePath: `/tv/show/${fileName}`,
+		fileName,
+		duration,
+	});
+	if (!file) throw new Error("Expected the inserted media file");
+
+	return file;
+}
+
+async function insertFileProgress(mediaFileId: string, position: number, duration: number, updatedAt?: Date): Promise<void> {
+	await insertPlaybackProgress(db.client(), {
+		profileId: "profile-1",
+		mediaFileId,
+		position,
+		duration,
+		completed: false,
+		audioStreamIndex: null,
+		subtitleId: null,
+		dismissedAt: null,
+		...(updatedAt === undefined ? {} : { updatedAt }),
+	});
+}
+
+const DENIED_ACTIONS = { allowed: false, code: "permission.denied" } as const;
+const PLAYABLE_ACTIONS = {
+	play: { allowed: true },
+	download: { allowed: true },
+	edit: DENIED_ACTIONS,
+	delete: DENIED_ACTIONS,
+	refresh: DENIED_ACTIONS,
+	identify: DENIED_ACTIONS,
+	manage: DENIED_ACTIONS,
+} as const;
+
 describe("playback view service", () => {
 	test("returns the saved episode position in the playback view progress contract", async () => {
-		const { episodeId } = await insertSeriesEpisode(db.client(), null);
-		const mediaFile = (await selectMediaFiles(db.client())).find((row) => row.episodeId === episodeId);
-		if (!mediaFile) throw new Error("Expected the seeded episode's media file");
-		await updateMediaFileDuration(db.client(), mediaFile.id, 1200);
-		await insertPlaybackProgress(db.client(), {
-			profileId: "profile-1",
-			mediaFileId: mediaFile.id,
-			position: 600,
-			duration: 1200,
-			completed: false,
-			audioStreamIndex: null,
-			subtitleId: null,
-			dismissedAt: null,
-		});
+		const { mediaFile } = await seedEpisodeFile(1200);
+		await insertFileProgress(mediaFile.id, 600, 1200);
 
 		const view = await getApi16PlaybackView(mediaFile.id, "profile-1", undefined, new Set(["progress"]));
 
@@ -53,20 +91,8 @@ describe("playback view service", () => {
 	});
 
 	test("marks a saved position in the end credits as completed so playback starts at zero", async () => {
-		const { episodeId } = await insertSeriesEpisode(db.client(), null);
-		const mediaFile = (await selectMediaFiles(db.client())).find((row) => row.episodeId === episodeId);
-		if (!mediaFile) throw new Error("Expected the seeded episode's media file");
-		await updateMediaFileDuration(db.client(), mediaFile.id, 1200);
-		await insertPlaybackProgress(db.client(), {
-			profileId: "profile-1",
-			mediaFileId: mediaFile.id,
-			position: 1080,
-			duration: 1200,
-			completed: false,
-			audioStreamIndex: null,
-			subtitleId: null,
-			dismissedAt: null,
-		});
+		const { mediaFile } = await seedEpisodeFile(1200);
+		await insertFileProgress(mediaFile.id, 1080, 1200);
 
 		const view = await getApi16PlaybackView(mediaFile.id, "profile-1", undefined, new Set(["progress"]));
 
@@ -74,20 +100,8 @@ describe("playback view service", () => {
 	});
 
 	test("attaches playback actions without dropping the file and progress fields", async () => {
-		const { episodeId } = await insertSeriesEpisode(db.client(), null);
-		const mediaFile = (await selectMediaFiles(db.client())).find((row) => row.episodeId === episodeId);
-		if (!mediaFile) throw new Error("Expected the seeded episode's media file");
-		await updateMediaFileDuration(db.client(), mediaFile.id, 1200);
-		await insertPlaybackProgress(db.client(), {
-			profileId: "profile-1",
-			mediaFileId: mediaFile.id,
-			position: 600,
-			duration: 1200,
-			completed: false,
-			audioStreamIndex: null,
-			subtitleId: null,
-			dismissedAt: null,
-		});
+		const { mediaFile } = await seedEpisodeFile(1200);
+		await insertFileProgress(mediaFile.id, 600, 1200);
 		const context = toResourceActionContext(
 			{ role: "user" },
 			{ id: "profile-1" },
@@ -96,23 +110,13 @@ describe("playback view service", () => {
 
 		const view = await getApi16PlaybackView(mediaFile.id, "profile-1", context, new Set(["progress", "actions"]));
 
-		expect(view.actions).toEqual({
-			play: { allowed: true },
-			download: { allowed: true },
-			edit: { allowed: false, code: "permission.denied" },
-			delete: { allowed: false, code: "permission.denied" },
-			refresh: { allowed: false, code: "permission.denied" },
-			identify: { allowed: false, code: "permission.denied" },
-			manage: { allowed: false, code: "permission.denied" },
-		});
+		expect(view.actions).toEqual(PLAYABLE_ACTIONS);
 		expect(view.mediaFile.id).toBe(mediaFile.id);
 		expect(view.progress).toMatchObject({ mediaFileId: mediaFile.id, position: 600 });
 	});
 
 	test("labels the next episode with its display metadata in the playback view", async () => {
-		const { episodeId, seasonId } = await insertSeriesEpisode(db.client(), null);
-		const firstFile = (await selectMediaFiles(db.client())).find((row) => row.episodeId === episodeId);
-		if (!firstFile) throw new Error("Expected the seeded episode's media file");
+		const { seasonId, mediaFile: firstFile } = await seedEpisodeFile();
 
 		const [nextEpisode] = await db
 			.client()
@@ -146,9 +150,7 @@ describe("playback view service", () => {
 
 describe("playback view service: segment decisions", () => {
 	test("exposes the resolved segment modes and per-marker decisions", async () => {
-		const { episodeId } = await insertSeriesEpisode(db.client(), null);
-		const mediaFile = (await selectMediaFiles(db.client())).find((row) => row.episodeId === episodeId);
-		if (!mediaFile) throw new Error("Expected the seeded episode's media file");
+		const { mediaFile } = await seedEpisodeFile();
 		await insertMediaMarkers(db.client(), {
 			id: "marker-intro",
 			mediaFileId: mediaFile.id,
@@ -176,10 +178,11 @@ describe("playback view service: segment decisions", () => {
 describe("playback view service: chapters", () => {
 	test("includes the selected file's chapters in playback order", async () => {
 		const mediaFileId = await insertMovieMediaFile(db.client(), "/media/view-with-chapters.mkv");
-		await mediaChaptersRepository.replaceChaptersForMediaFile(mediaFileId, [
+		const chapters = [
 			{ title: "Second", startSeconds: 600, endSeconds: 1200, index: 1 },
 			{ title: "First", startSeconds: 0, endSeconds: 600, index: 0 },
-		]);
+		];
+		await mediaChaptersRepository.replaceChaptersForMediaFile(mediaFileId, chapters);
 		const stored = await mediaChaptersRepository.findByMediaFileId(mediaFileId);
 
 		const view = await getApi16PlaybackView(mediaFileId, "profile-1", undefined, new Set(["chapters"]));
@@ -206,30 +209,10 @@ describe("playback view service: chapters", () => {
 
 describe("playback view service: media-file versions", () => {
 	test("resumes an episode from progress saved on another media-file version", async () => {
-		const { episodeId } = await insertSeriesEpisode(db.client(), null);
-		const firstFile = (await selectMediaFiles(db.client())).find((row) => row.episodeId === episodeId);
-		if (!firstFile) throw new Error("Expected the seeded episode's media file");
-		await updateMediaFileDuration(db.client(), firstFile.id, 1200);
+		const { episodeId, mediaFile: firstFile } = await seedEpisodeFile(1200);
 
-		const [secondFile] = await insertMediaFiles(db.client(), {
-			libraryId: firstFile.libraryId,
-			metadataId: firstFile.metadataId,
-			episodeId,
-			filePath: "/tv/show/s01e01-alt.mkv",
-			fileName: "s01e01-alt.mkv",
-			duration: 1200,
-		});
-		if (!secondFile) throw new Error("Expected the inserted media file");
-		await insertPlaybackProgress(db.client(), {
-			profileId: "profile-1",
-			mediaFileId: secondFile.id,
-			position: 600,
-			duration: 1200,
-			completed: false,
-			audioStreamIndex: null,
-			subtitleId: null,
-			dismissedAt: null,
-		});
+		const secondFile = await appendEpisodeVersion(firstFile, episodeId, "s01e01-alt.mkv", 1200);
+		await insertFileProgress(secondFile.id, 600, 1200);
 
 		const view = await getApi16PlaybackView(firstFile.id, "profile-1", undefined, new Set(["progress"]));
 
@@ -237,30 +220,10 @@ describe("playback view service: media-file versions", () => {
 	});
 
 	test("starts from zero when the saved progress belongs to a version with a different duration", async () => {
-		const { episodeId } = await insertSeriesEpisode(db.client(), null);
-		const firstFile = (await selectMediaFiles(db.client())).find((row) => row.episodeId === episodeId);
-		if (!firstFile) throw new Error("Expected the seeded episode's media file");
-		await updateMediaFileDuration(db.client(), firstFile.id, 1200);
+		const { episodeId, mediaFile: firstFile } = await seedEpisodeFile(1200);
 
-		const [secondFile] = await insertMediaFiles(db.client(), {
-			libraryId: firstFile.libraryId,
-			metadataId: firstFile.metadataId,
-			episodeId,
-			filePath: "/tv/show/s01e01-long.mkv",
-			fileName: "s01e01-long.mkv",
-			duration: 1800,
-		});
-		if (!secondFile) throw new Error("Expected the inserted media file");
-		await insertPlaybackProgress(db.client(), {
-			profileId: "profile-1",
-			mediaFileId: secondFile.id,
-			position: 600,
-			duration: 1800,
-			completed: false,
-			audioStreamIndex: null,
-			subtitleId: null,
-			dismissedAt: null,
-		});
+		const secondFile = await appendEpisodeVersion(firstFile, episodeId, "s01e01-long.mkv", 1800);
+		await insertFileProgress(secondFile.id, 600, 1800);
 
 		const view = await getApi16PlaybackView(firstFile.id, "profile-1", undefined, new Set(["progress"]));
 
@@ -270,43 +233,12 @@ describe("playback view service: media-file versions", () => {
 
 describe("playback view service: latest compatible progress", () => {
 	test("prefers the latest compatible episode progress across versions", async () => {
-		const { episodeId } = await insertSeriesEpisode(db.client(), null);
-		const firstFile = (await selectMediaFiles(db.client())).find((row) => row.episodeId === episodeId);
-		if (!firstFile) throw new Error("Expected the seeded episode's media file");
-		await updateMediaFileDuration(db.client(), firstFile.id, 1200);
+		const { episodeId, mediaFile: firstFile } = await seedEpisodeFile(1200);
 
-		const [secondFile] = await insertMediaFiles(db.client(), {
-			libraryId: firstFile.libraryId,
-			metadataId: firstFile.metadataId,
-			episodeId,
-			filePath: "/tv/show/s01e01-alt.mkv",
-			fileName: "s01e01-alt.mkv",
-			duration: 1200,
-		});
-		if (!secondFile) throw new Error("Expected the inserted media file");
+		const secondFile = await appendEpisodeVersion(firstFile, episodeId, "s01e01-alt.mkv", 1200);
 
-		await insertPlaybackProgress(db.client(), {
-			profileId: "profile-1",
-			mediaFileId: firstFile.id,
-			position: 100,
-			duration: 1200,
-			completed: false,
-			audioStreamIndex: null,
-			subtitleId: null,
-			dismissedAt: null,
-			updatedAt: new Date("2026-01-01T00:00:00Z"),
-		});
-		await insertPlaybackProgress(db.client(), {
-			profileId: "profile-1",
-			mediaFileId: secondFile.id,
-			position: 900,
-			duration: 1200,
-			completed: false,
-			audioStreamIndex: null,
-			subtitleId: null,
-			dismissedAt: null,
-			updatedAt: new Date("2026-01-02T00:00:00Z"),
-		});
+		await insertFileProgress(firstFile.id, 100, 1200, new Date("2026-01-01T00:00:00Z"));
+		await insertFileProgress(secondFile.id, 900, 1200, new Date("2026-01-02T00:00:00Z"));
 
 		const view = await getApi16PlaybackView(firstFile.id, "profile-1", undefined, new Set(["progress"]));
 
@@ -314,43 +246,12 @@ describe("playback view service: latest compatible progress", () => {
 	});
 
 	test("falls back to the opened file when the latest progress belongs to a version with a different duration", async () => {
-		const { episodeId } = await insertSeriesEpisode(db.client(), null);
-		const firstFile = (await selectMediaFiles(db.client())).find((row) => row.episodeId === episodeId);
-		if (!firstFile) throw new Error("Expected the seeded episode's media file");
-		await updateMediaFileDuration(db.client(), firstFile.id, 1200);
+		const { episodeId, mediaFile: firstFile } = await seedEpisodeFile(1200);
 
-		const [secondFile] = await insertMediaFiles(db.client(), {
-			libraryId: firstFile.libraryId,
-			metadataId: firstFile.metadataId,
-			episodeId,
-			filePath: "/tv/show/s01e01-long.mkv",
-			fileName: "s01e01-long.mkv",
-			duration: 1800,
-		});
-		if (!secondFile) throw new Error("Expected the inserted media file");
+		const secondFile = await appendEpisodeVersion(firstFile, episodeId, "s01e01-long.mkv", 1800);
 
-		await insertPlaybackProgress(db.client(), {
-			profileId: "profile-1",
-			mediaFileId: firstFile.id,
-			position: 100,
-			duration: 1200,
-			completed: false,
-			audioStreamIndex: null,
-			subtitleId: null,
-			dismissedAt: null,
-			updatedAt: new Date("2026-01-01T00:00:00Z"),
-		});
-		await insertPlaybackProgress(db.client(), {
-			profileId: "profile-1",
-			mediaFileId: secondFile.id,
-			position: 600,
-			duration: 1800,
-			completed: false,
-			audioStreamIndex: null,
-			subtitleId: null,
-			dismissedAt: null,
-			updatedAt: new Date("2026-01-02T00:00:00Z"),
-		});
+		await insertFileProgress(firstFile.id, 100, 1200, new Date("2026-01-01T00:00:00Z"));
+		await insertFileProgress(secondFile.id, 600, 1800, new Date("2026-01-02T00:00:00Z"));
 
 		const view = await getApi16PlaybackView(firstFile.id, "profile-1", undefined, new Set(["progress"]));
 

@@ -7,7 +7,6 @@ import { apiRouter } from "@/api/routes/api.routes";
 import { serverConfig } from "@/config/server/server.config";
 import { isRecord } from "@/utils/types/type.utils";
 
-import { describeSpecParameters } from "./openapi-parameter-descriptions.utils";
 import { openApiDocumentation, openapiMiddleware, primeOpenApiSpec } from "./openapi.middleware";
 
 const specUrl = `http://localhost${serverConfig.api.openapi.path}/json`;
@@ -94,8 +93,17 @@ describe("boot-primed OpenAPI document", () => {
 
 		const served = await app.handle(new Request(specUrl));
 		const pluginServed = await pluginApp.handle(new Request(specUrl));
-		const pluginDocument: unknown = await pluginServed.json();
+		const servedText = await served.text();
+		const pluginText = await pluginServed.text();
+		const pluginParameter = '{"name":"providerId","in":"path","required":true,"schema":{"type":"string"}}';
+		const describedParameter =
+			'{"name":"providerId","in":"path","required":true,"schema":{"type":"string"},"description":"External provider identifier."}';
 
-		expect(await served.text()).toBe(JSON.stringify(describeSpecParameters(pluginDocument)));
+		expect(pluginText.includes(pluginParameter)).toBe(true);
+		expect(pluginText.includes(describedParameter)).toBe(false);
+		expect(pluginText.includes('"operationId":"loginAuthProvider"')).toBe(true);
+		expect(servedText.includes(describedParameter)).toBe(true);
+		expect(servedText.includes(pluginParameter)).toBe(false);
+		expect(servedText.includes('"operationId":"loginAuthProvider"')).toBe(true);
 	});
 });

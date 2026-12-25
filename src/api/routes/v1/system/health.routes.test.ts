@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 
+import type { HealthStatus } from "@reelvault/sdk/common";
 import { Elysia } from "elysia";
 
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
@@ -20,6 +21,48 @@ import { healthRoutes } from "./health.routes";
 const db = useTestDatabase();
 
 const stubs: Array<{ restore(): void }> = [];
+const DIAGNOSTIC_SUBSYSTEMS: HealthStatus["subsystems"] = [
+	{ name: "disk", status: "healthy", message: "346.8 GB free" },
+	{ name: "memory", status: "healthy", message: "14528 MB free" },
+];
+const REDACTED_DIAGNOSTICS = {
+	status: "ok",
+	timestamp: "2026-01-01T00:00:00.000Z",
+	uptime: 0,
+	environment: "",
+	subsystems: [
+		{ name: "disk", status: "healthy" },
+		{ name: "memory", status: "healthy" },
+	],
+	apiContractVersion: "1.6.0",
+};
+const ADMIN_SESSION = { user: { id: "user-1", role: "admin" }, session: null, profile: null };
+
+function diagnosticHealth(): Promise<HealthStatus> {
+	return Promise.resolve({
+		status: "ok",
+		timestamp: "2026-01-01T00:00:00.000Z",
+		uptime: 86_400,
+		environment: "production",
+		subsystems: DIAGNOSTIC_SUBSYSTEMS,
+		apiContractVersion: "1.6.0",
+	});
+}
+
+function contractHealth(): Promise<HealthStatus> {
+	return Promise.resolve({
+		status: "ok",
+		timestamp: "2026-01-01T00:00:00.000Z",
+		uptime: 1,
+		environment: "test",
+		subsystems: [{ name: "database", status: "healthy" }],
+		apiContractVersion: "contract-1",
+	});
+}
+
+function stubAdminSession(): void {
+	stubs.push(stubMethod(sessionResolver, "fromSessionCookie", () => Promise.resolve(ADMIN_SESSION)));
+}
 afterEach(() => {
 	for (const stub of stubs.splice(0)) stub.restore();
 	setSystemTime();
@@ -61,12 +104,8 @@ test("an anonymous liveness probe gets status without the process uptime", async
 });
 
 test("an administrator liveness probe still gets the process uptime", async () => {
-	stubs.push(
-		stubMethod(process, "uptime", () => 86_400),
-		stubMethod(sessionResolver, "fromSessionCookie", () =>
-			Promise.resolve({ user: { id: "user-1", role: "admin" }, session: null, profile: null }),
-		),
-	);
+	stubs.push(stubMethod(process, "uptime", () => 86_400));
+	stubAdminSession();
 
 	const res = await app.handle(
 		new Request("http://localhost/v1/health/live", { headers: { cookie: "better-auth.session_token=admin-live-token" } }),
@@ -102,6 +141,16 @@ test("ready is 503 when the database does not answer", async () => {
 	expect(body.subsystems[0]?.status).toBe("unavailable");
 });
 
+function stubRecordingCheck(requestedFresh: Array<boolean | undefined>, load: () => Promise<HealthStatus>): void {
+	stubs.push(
+		stubMethod(healthService, "check", (options: { fresh?: boolean | undefined } | undefined) => {
+			requestedFresh.push(options?.fresh);
+
+			return load();
+		}),
+	);
+}
+
 function stubReadyCheck(): void {
 	stubs.push(
 		stubMethod(healthService, "checkReady", () =>
@@ -135,11 +184,7 @@ test("an anonymous readiness probe gets subsystem status without uptime, environ
 
 test("an administrator readiness probe still gets uptime, environment and subsystem messages", async () => {
 	stubReadyCheck();
-	stubs.push(
-		stubMethod(sessionResolver, "fromSessionCookie", () =>
-			Promise.resolve({ user: { id: "user-1", role: "admin" }, session: null, profile: null }),
-		),
-	);
+	stubAdminSession();
 
 	const res = await app.handle(
 		new Request("http://localhost/v1/health/ready", { headers: { cookie: "better-auth.session_token=admin-ready-token" } }),
@@ -158,31 +203,14 @@ test("an administrator readiness probe still gets uptime, environment and subsys
 
 test("?fresh=true bypasses the cache only for an authenticated admin", async () => {
 	const requestedFresh: Array<boolean | undefined> = [];
-	stubs.push(
-		stubMethod(healthService, "check", (options: { fresh?: boolean | undefined } | undefined) => {
-			requestedFresh.push(options?.fresh);
-
-			return Promise.resolve({
-				status: "ok",
-				timestamp: "2026-01-01T00:00:00.000Z",
-				uptime: 1,
-				environment: "test",
-				subsystems: [{ name: "database", status: "healthy" }],
-				apiContractVersion: "contract-1",
-			});
-		}),
-	);
+	stubRecordingCheck(requestedFresh, contractHealth);
 
 	const anonymous = await app.handle(new Request("http://localhost/v1/health?fresh=true"));
 	expect(anonymous.status).toBe(200);
 	expect(anonymous.headers.get("X-Health-Fresh")).toBe("false");
 	expect(requestedFresh[0]).toBe(false);
 
-	stubs.push(
-		stubMethod(sessionResolver, "fromSessionCookie", () =>
-			Promise.resolve({ user: { id: "user-1", role: "admin" }, session: null, profile: null }),
-		),
-	);
+	stubAdminSession();
 	const admin = await app.handle(
 		new Request("http://localhost/v1/health?fresh=true", { headers: { cookie: "better-auth.session_token=admin-token" } }),
 	);
@@ -194,25 +222,8 @@ test("?fresh=true bypasses the cache only for an authenticated admin", async () 
 
 test("a cross-site navigation cannot trigger the fresh probes, but an explicit header can", async () => {
 	const requestedFresh: Array<boolean | undefined> = [];
-	stubs.push(
-		stubMethod(healthService, "check", (options: { fresh?: boolean | undefined } | undefined) => {
-			requestedFresh.push(options?.fresh);
-
-			return Promise.resolve({
-				status: "ok",
-				timestamp: "2026-01-01T00:00:00.000Z",
-				uptime: 1,
-				environment: "test",
-				subsystems: [{ name: "database", status: "healthy" }],
-				apiContractVersion: "contract-1",
-			});
-		}),
-	);
-	stubs.push(
-		stubMethod(sessionResolver, "fromSessionCookie", () =>
-			Promise.resolve({ user: { id: "user-1", role: "admin" }, session: null, profile: null }),
-		),
-	);
+	stubRecordingCheck(requestedFresh, contractHealth);
+	stubAdminSession();
 
 	const navigation = await app.handle(
 		new Request("http://localhost/v1/health?fresh=true", {
@@ -232,53 +243,17 @@ test("a cross-site navigation cannot trigger the fresh probes, but an explicit h
 });
 
 test("an anonymous caller gets subsystem status without disk, memory, uptime or environment", async () => {
-	stubs.push(
-		stubMethod(healthService, "check", () =>
-			Promise.resolve({
-				status: "ok" as const,
-				timestamp: "2026-01-01T00:00:00.000Z",
-				uptime: 86_400,
-				environment: "production",
-				subsystems: [
-					{ name: "disk", status: "healthy" as const, message: "346.8 GB free" },
-					{ name: "memory", status: "healthy" as const, message: "14528 MB free" },
-				],
-				apiContractVersion: "1.6.0",
-			}),
-		),
-	);
+	stubs.push(stubMethod(healthService, "check", () => diagnosticHealth()));
 
 	const res = await app.handle(new Request("http://localhost/v1/health"));
 
 	expect(res.status).toBe(200);
-	expect(await res.json()).toEqual({
-		status: "ok",
-		timestamp: "2026-01-01T00:00:00.000Z",
-		uptime: 0,
-		environment: "",
-		subsystems: [
-			{ name: "disk", status: "healthy" },
-			{ name: "memory", status: "healthy" },
-		],
-		apiContractVersion: "1.6.0",
-	});
+	expect(await res.json()).toEqual(REDACTED_DIAGNOSTICS);
 });
 
 test("a read-only API key acting as an administrator gets the redacted health result for ?fresh=true", async () => {
 	stubs.push(
-		stubMethod(healthService, "check", () =>
-			Promise.resolve({
-				status: "ok" as const,
-				timestamp: "2026-01-01T00:00:00.000Z",
-				uptime: 86_400,
-				environment: "production",
-				subsystems: [
-					{ name: "disk", status: "healthy" as const, message: "346.8 GB free" },
-					{ name: "memory", status: "healthy" as const, message: "14528 MB free" },
-				],
-				apiContractVersion: "1.6.0",
-			}),
-		),
+		stubMethod(healthService, "check", () => diagnosticHealth()),
 		stubMethod(sessionResolver, "fromApiKey", () =>
 			Promise.resolve({
 				user: { id: "user-1", role: "admin" },
@@ -292,17 +267,7 @@ test("a read-only API key acting as an administrator gets the redacted health re
 	const res = await app.handle(new Request("http://localhost/v1/health?fresh=true", { headers: { "x-api-key": "rv_read-only" } }));
 
 	expect(res.status).toBe(200);
-	expect(await res.json()).toEqual({
-		status: "ok",
-		timestamp: "2026-01-01T00:00:00.000Z",
-		uptime: 0,
-		environment: "",
-		subsystems: [
-			{ name: "disk", status: "healthy" },
-			{ name: "memory", status: "healthy" },
-		],
-		apiContractVersion: "1.6.0",
-	});
+	expect(await res.json()).toEqual(REDACTED_DIAGNOSTICS);
 });
 
 test("an administrator asking for ?fresh=true still gets the full diagnostics", async () => {
@@ -317,10 +282,8 @@ test("an administrator asking for ?fresh=true still gets the full diagnostics", 
 				apiContractVersion: "1.6.0",
 			}),
 		),
-		stubMethod(sessionResolver, "fromSessionCookie", () =>
-			Promise.resolve({ user: { id: "user-1", role: "admin" }, session: null, profile: null }),
-		),
 	);
+	stubAdminSession();
 
 	const res = await app.handle(
 		new Request("http://localhost/v1/health?fresh=true", { headers: { cookie: "better-auth.session_token=admin-details-token" } }),
@@ -339,23 +302,7 @@ async function seedAdminProfile(profileId: string, policyId: string, rules: Reco
 }
 
 function stubHealthCheck(requestedFresh: Array<boolean | undefined>): void {
-	stubs.push(
-		stubMethod(healthService, "check", (options: { fresh?: boolean | undefined } | undefined) => {
-			requestedFresh.push(options?.fresh);
-
-			return Promise.resolve({
-				status: "ok" as const,
-				timestamp: "2026-01-01T00:00:00.000Z",
-				uptime: 86_400,
-				environment: "production",
-				subsystems: [
-					{ name: "disk", status: "healthy" as const, message: "346.8 GB free" },
-					{ name: "memory", status: "healthy" as const, message: "14528 MB free" },
-				],
-				apiContractVersion: "1.6.0",
-			});
-		}),
-	);
+	stubRecordingCheck(requestedFresh, diagnosticHealth);
 }
 
 function freshAsProfile(profileId: string): Request {
@@ -397,15 +344,5 @@ test("an administrator on a switch-locked profile gets the redacted diagnostics 
 
 	expect(res.status).toBe(200);
 	expect(requestedFresh).toEqual([false]);
-	expect(await res.json()).toEqual({
-		status: "ok",
-		timestamp: "2026-01-01T00:00:00.000Z",
-		uptime: 0,
-		environment: "",
-		subsystems: [
-			{ name: "disk", status: "healthy" },
-			{ name: "memory", status: "healthy" },
-		],
-		apiContractVersion: "1.6.0",
-	});
+	expect(await res.json()).toEqual(REDACTED_DIAGNOSTICS);
 });

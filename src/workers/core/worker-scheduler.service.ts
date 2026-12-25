@@ -23,8 +23,9 @@ import { pickDefined } from "@/utils/types/type.utils";
 import { clearPrimedForCancelledPending } from "@/workers/utils/metadata-refresh-cancel.utils";
 import { computeNextRunAt, ensureTaskTriggerIds, normalizeTaskTriggers, parseTimeOfDay } from "@/workers/utils/worker-policy.utils";
 import { applyStats } from "@/workers/utils/worker-stats.mapper";
-import { getWorkerRuntime } from "./worker.runtime";
+
 import { attachedToOperation, enqueueWithOperation } from "./worker-operation.service";
+import { getWorkerRuntime } from "./worker.runtime";
 
 function defaultConcurrency(def: WorkerDefinition): number {
 	return def.concurrency ?? 1;

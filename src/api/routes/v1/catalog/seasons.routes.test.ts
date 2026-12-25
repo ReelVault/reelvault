@@ -29,6 +29,21 @@ import { seasonsRoutes } from "./seasons.routes";
 const app = new Elysia().use(domainErrorsMiddleware).use(seasonsRoutes).use(genreRoutes);
 const { client, sqlite } = useTestDatabase();
 
+async function seedSeasonKidsProfile(): Promise<void> {
+	await insertProfilePolicies(client(), {
+		id: "policy-kids",
+		name: "Kids",
+		rules: { "content.restrictRatings": true, "content.allowedRatings": UP_TO_PG, "content.includeUnrated": false },
+	});
+	await insertProfiles(client(), { id: "profile-kids", userId: "user-1", name: "Kids", policyId: "policy-kids" });
+}
+
+function seasonGenreRequest(): Request {
+	return new Request("http://localhost/genres/genre-1", {
+		headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+	});
+}
+
 /** Statements that read the season row itself, whatever the surrounding auth/profile reads did. */
 function seasonStatements(statements: string[]): string[] {
 	return statements.filter((statement) => statement.includes('"seasons"'));
@@ -285,12 +300,7 @@ test("the list adds each season's progress only when include=progress is asked f
 
 test("a restricted profile cannot read a season above its rating ceiling even with include=progress", async () => {
 	stubSignedInSession("user-1");
-	await insertProfilePolicies(client(), {
-		id: "policy-kids",
-		name: "Kids",
-		rules: { "content.restrictRatings": true, "content.allowedRatings": UP_TO_PG, "content.includeUnrated": false },
-	});
-	await insertProfiles(client(), { id: "profile-kids", userId: "user-1", name: "Kids", policyId: "policy-kids" });
+	await seedSeasonKidsProfile();
 	await seedEpisodeProgress("profile-kids", ["e-1", "e-2"], []);
 
 	const response = await app.handle(seasonRequest("season-1", "?include=progress", "profile-kids"));
@@ -304,12 +314,7 @@ test("a restricted profile cannot read a season above its rating ceiling even wi
 
 test("a season of a title above the profile ceiling is refused exactly like a missing season", async () => {
 	stubSignedInSession("user-1");
-	await insertProfilePolicies(client(), {
-		id: "policy-kids",
-		name: "Kids",
-		rules: { "content.restrictRatings": true, "content.allowedRatings": UP_TO_PG, "content.includeUnrated": false },
-	});
-	await insertProfiles(client(), { id: "profile-kids", userId: "user-1", name: "Kids", policyId: "policy-kids" });
+	await seedSeasonKidsProfile();
 
 	const hidden = await app.handle(seasonRequest("season-1", "?include=episodes", "profile-kids"));
 	const missing = await app.handle(seasonRequest("season-missing", "?include=episodes", "profile-kids"));
@@ -328,12 +333,7 @@ test("a season of a title above the profile ceiling is refused exactly like a mi
 
 test("the season list filters out seasons of titles above the profile ceiling", async () => {
 	stubSignedInSession("user-1");
-	await insertProfilePolicies(client(), {
-		id: "policy-kids",
-		name: "Kids",
-		rules: { "content.restrictRatings": true, "content.allowedRatings": UP_TO_PG, "content.includeUnrated": false },
-	});
-	await insertProfiles(client(), { id: "profile-kids", userId: "user-1", name: "Kids", policyId: "policy-kids" });
+	await seedSeasonKidsProfile();
 	await insertMetadata(client(), {
 		id: "show-allowed",
 		stableKey: "show-allowed",
@@ -358,12 +358,7 @@ test("the season list filters out seasons of titles above the profile ceiling", 
 
 test("a restricted profile reads a season inside its ceiling with its episodes", async () => {
 	stubSignedInSession("user-1");
-	await insertProfilePolicies(client(), {
-		id: "policy-kids",
-		name: "Kids",
-		rules: { "content.restrictRatings": true, "content.allowedRatings": UP_TO_PG, "content.includeUnrated": false },
-	});
-	await insertProfiles(client(), { id: "profile-kids", userId: "user-1", name: "Kids", policyId: "policy-kids" });
+	await seedSeasonKidsProfile();
 	await insertMetadata(client(), {
 		id: "show-allowed",
 		stableKey: "show-allowed",
@@ -391,11 +386,7 @@ test("a restricted profile reads a season inside its ceiling with its episodes",
 test("a genre still answers its full row", async () => {
 	stubSignedInSession("user-1");
 
-	const response = await app.handle(
-		new Request("http://localhost/genres/genre-1", {
-			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
-		}),
-	);
+	const response = await app.handle(seasonGenreRequest());
 	const body = (await response.json()) as { id: string; name: string };
 
 	expect(response.status).toBe(200);

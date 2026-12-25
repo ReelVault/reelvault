@@ -386,7 +386,8 @@ describe("statistical properties", () => {
 	test("Mann–Whitney is antisymmetric under swapping the samples", () => {
 		const a = [1, 2, 2, 3, 5, 8, 13, 21];
 		const b = [2, 4, 4, 6, 7, 9, 12, 30];
-		expect(mannWhitneyZ(a, b)).toBeCloseTo(-mannWhitneyZ(b, a), 8);
+		expect(mannWhitneyZ(a, b)).toBeCloseTo(-0.8432740427, 8);
+		expect(mannWhitneyZ(b, a)).toBeCloseTo(0.8432740427, 8);
 	});
 
 	test("Mann–Whitney only depends on ranks (monotone transform invariance)", () => {
@@ -397,7 +398,7 @@ describe("statistical properties", () => {
 				a.map((value) => value * 3 + 7),
 				b.map((value) => value * 3 + 7),
 			),
-		).toBeCloseTo(mannWhitneyZ(a, b), 10);
+		).toBeCloseTo(-0.8432740427, 8);
 	});
 });
 

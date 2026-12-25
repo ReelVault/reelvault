@@ -37,7 +37,8 @@ export interface LoadWindowResult {
 /** `closed` keeps workers busy; `open` issues requests on a fixed arrival schedule. */
 export type LoadMode = "closed" | "open";
 
-export interface LoadWindowOptions {
+/** Timing, cancellation and warmup-boundary settings shared by load windows and scenarios. */
+export interface LoadWindowTimingOptions {
 	concurrency: number;
 	/** Discard every request started before `startedAt + warmupMs`. */
 	warmupMs: number;
@@ -51,10 +52,13 @@ export interface LoadWindowOptions {
 	timeoutMs?: number | undefined;
 	/** Caller cancellation, combined with the per-request timeout. */
 	signal?: AbortSignal | undefined;
-	/** Performs one unit of work; thrown errors count as a failed sample. */
-	work: (workerIndex: number, requestIndex: number, signal: AbortSignal | undefined) => Promise<LoadSample>;
 	/** Called once, when the first request starts after the warmup window. */
 	onWarmupEnd?: (() => void) | undefined;
+}
+
+export interface LoadWindowOptions extends LoadWindowTimingOptions {
+	/** Performs one unit of work; thrown errors count as a failed sample. */
+	work: (workerIndex: number, requestIndex: number, signal: AbortSignal | undefined) => Promise<LoadSample>;
 }
 
 function combineSignals(...signals: Array<AbortSignal | undefined>): AbortSignal | undefined {

@@ -22,6 +22,17 @@ const flushPublish = () =>
 		setTimeout(resolve, 0);
 	});
 
+function captureErrorLogs(bus: PluginEventBus) {
+	const logged: unknown[][] = [];
+	const stub = stubMethod(bus.logger, "error", (...args: never[]) => {
+		logged.push(args);
+
+		return undefined;
+	});
+
+	return { logged, restore: () => stub.restore() };
+}
+
 describe("plugin event bus", () => {
 	it("isolates a failing handler, freezes the delivered payload, and stops delivering after unsubscribe", async () => {
 		const bus = new PluginEventBus();
@@ -219,12 +230,7 @@ describe("plugin event bus sole subscriber", () => {
 describe("plugin event bus publish without subscribers", () => {
 	it("publishes nothing and logs nothing when no plugin subscribes to the event", async () => {
 		const bus = new PluginEventBus();
-		const logged: unknown[][] = [];
-		const error = stubMethod(bus.logger, "error", (...args: never[]) => {
-			logged.push(args);
-
-			return undefined;
-		});
+		const { logged, restore } = captureErrorLogs(bus);
 		try {
 			// A subscription on a different event does not make this event subscribed.
 			const received: string[] = [];
@@ -238,18 +244,13 @@ describe("plugin event bus publish without subscribers", () => {
 			expect(received).toEqual([]);
 			expect(logged).toEqual([]);
 		} finally {
-			error.restore();
+			restore();
 		}
 	});
 
 	it("delivers nothing and logs nothing after the only subscriber unsubscribes", async () => {
 		const bus = new PluginEventBus();
-		const logged: unknown[][] = [];
-		const error = stubMethod(bus.logger, "error", (...args: never[]) => {
-			logged.push(args);
-
-			return undefined;
-		});
+		const { logged, restore } = captureErrorLogs(bus);
 		try {
 			const received: string[] = [];
 			const stop = bus.on("sole", "media.file.ready", () => {
@@ -263,7 +264,7 @@ describe("plugin event bus publish without subscribers", () => {
 			expect(received).toEqual([]);
 			expect(logged).toEqual([]);
 		} finally {
-			error.restore();
+			restore();
 		}
 	});
 });
@@ -293,12 +294,7 @@ describe("plugin event bus publish with a subscriber", () => {
 	it("logs a throwing subscriber's failure through publish without surfacing it to the caller", async () => {
 		const bus = new PluginEventBus();
 		const failure = new Error("handler failure");
-		const logged: unknown[][] = [];
-		const error = stubMethod(bus.logger, "error", (...args: never[]) => {
-			logged.push(args);
-
-			return undefined;
-		});
+		const { logged, restore } = captureErrorLogs(bus);
 		try {
 			bus.on("sole", "media.file.ready", () => {
 				throw failure;
@@ -309,19 +305,14 @@ describe("plugin event bus publish with a subscriber", () => {
 
 			expect(logged).toEqual([["Plugin event handler failed: media.file.ready", failure]]);
 		} finally {
-			error.restore();
+			restore();
 		}
 	});
 
 	it("delivers a publish to every subscriber while logging the one that throws", async () => {
 		const bus = new PluginEventBus();
 		const failure = new Error("broken handler");
-		const logged: unknown[][] = [];
-		const error = stubMethod(bus.logger, "error", (...args: never[]) => {
-			logged.push(args);
-
-			return undefined;
-		});
+		const { logged, restore } = captureErrorLogs(bus);
 		try {
 			const received: string[] = [];
 			bus.on("first", "media.file.ready", () => {
@@ -340,7 +331,7 @@ describe("plugin event bus publish with a subscriber", () => {
 			expect(received).toEqual(["first", "third"]);
 			expect(logged).toEqual([["Plugin event handler failed: media.file.ready", failure]]);
 		} finally {
-			error.restore();
+			restore();
 		}
 	});
 

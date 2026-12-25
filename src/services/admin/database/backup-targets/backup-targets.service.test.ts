@@ -26,9 +26,9 @@ mockModuleWithRealExports("@/services/admin/database/backup-targets/sftp-target.
 });
 
 const requireModule = createRequire(import.meta.url);
-const realHashBackupFile = (
-	requireModule("@/services/admin/database/backup-file-hash.utils") as typeof import("@/services/admin/database/backup-file-hash.utils")
-).hashBackupFile;
+const { hashBackupFile: realHashBackupFile } = requireModule(
+	"@/services/admin/database/backup-file-hash.utils",
+) as typeof import("@/services/admin/database/backup-file-hash.utils");
 const hashedPaths: string[] = [];
 // The hash is the expensive step replication must not repeat. Count it without changing what it computes.
 mockModuleWithRealExports("@/services/admin/database/backup-file-hash.utils", {
@@ -42,6 +42,13 @@ afterAll(() => restoreModuleMocks());
 
 function sourceHashCount(path: string): number {
 	return hashedPaths.filter((hashed) => hashed === path).length;
+}
+
+async function copiedMatches(dir: string, fileName: string, sourcePath: string): Promise<boolean> {
+	const copied = await readFile(join(dir, fileName));
+	const source = await readFile(sourcePath);
+
+	return copied.equals(source);
 }
 
 /** Mirrors the verified-backup path: inspect once, then remember that inspection for the next reader. */
@@ -79,24 +86,21 @@ function configure(dir: string): void {
 	);
 }
 
+const storedS3Target = {
+	id: "cloud",
+	type: "s3",
+	endpoint: "https://s3.example.com",
+	bucket: "rv",
+	region: "eu",
+	accessKeyId: "key",
+	secretAccessKey: "super-secret-key",
+	prefix: "",
+	pathStyle: true,
+	retentionCount: 4,
+} as const;
+
 test("lists configured targets with redacted secrets and empty status", () => {
-	systemSettingsStore.setRuntimeValue(
-		BACKUP_TARGETS_SETTING_KEY,
-		JSON.stringify([
-			{
-				id: "cloud",
-				type: "s3",
-				endpoint: "https://s3.example.com",
-				bucket: "rv",
-				region: "eu",
-				accessKeyId: "key",
-				secretAccessKey: "super-secret-key",
-				prefix: "",
-				pathStyle: true,
-				retentionCount: 4,
-			},
-		]),
-	);
+	systemSettingsStore.setRuntimeValue(BACKUP_TARGETS_SETTING_KEY, JSON.stringify([storedS3Target]));
 
 	const views = backupTargetsService.list();
 
@@ -118,8 +122,7 @@ test("replicates to every enabled target and reports an unsupported SFTP target 
 		{ id: "nas", ok: true, code: null, fileName: backup.replication.fileName },
 		{ id: "remote", ok: false, code: "backup.target_unsupported", fileName: null },
 	]);
-	const copied = await readFile(join(dir, backup.replication.fileName));
-	expect(copied.equals(await readFile(backup.replication.filePath))).toBe(true);
+	expect(await copiedMatches(dir, backup.replication.fileName, backup.replication.filePath)).toBe(true);
 	expect(backupTargetsService.list()[1]?.status.lastErrorCode).toBe("backup.target_unsupported");
 });
 
@@ -143,8 +146,7 @@ test("runs the latest verified backup to one target", async () => {
 	const result = await backupTargetsService.run("nas", new AbortController().signal);
 
 	expect(result).toEqual({ id: "nas", ok: true, code: null, fileName: backup.replication.fileName });
-	const copied = await readFile(join(dir, backup.replication.fileName));
-	expect(copied.equals(await readFile(backup.replication.filePath))).toBe(true);
+	expect(await copiedMatches(dir, backup.replication.fileName, backup.replication.filePath)).toBe(true);
 });
 
 test("replication performs no extra full hash of the source after verification", async () => {
@@ -158,12 +160,11 @@ test("replication performs no extra full hash of the source after verification",
 	const results = await backupTargetsService.replicate(backup.replication);
 
 	expect(sourceHashCount(backup.replication.filePath) - hashesBefore).toBe(0);
+	expect(await copiedMatches(dir, backup.replication.fileName, backup.replication.filePath)).toBe(true);
 	expect(results).toEqual([
 		{ id: "nas", ok: true, code: null, fileName: backup.replication.fileName },
 		{ id: "remote", ok: false, code: "backup.target_unsupported", fileName: null },
 	]);
-	const copied = await readFile(join(dir, backup.replication.fileName));
-	expect(copied.equals(await readFile(backup.replication.filePath))).toBe(true);
 });
 
 test("refuses to replicate a backup changed since verification", async () => {

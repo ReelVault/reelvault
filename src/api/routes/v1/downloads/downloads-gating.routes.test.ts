@@ -1,6 +1,4 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { join } from "node:path";
 
 import { eq } from "drizzle-orm";
@@ -8,54 +6,19 @@ import { Elysia } from "elysia";
 
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
-import { DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { profilePoliciesRepository } from "@/repositories/users/profiles/profile-policies.repository";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
-import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import { insertMovieMediaFile, insertSeriesEpisode } from "../../../../../tests/helpers/media.fixture";
 import type { MethodStub } from "../../../../../tests/helpers/method-stub.helper";
 import { insertProfiles, insertVerifiedUser } from "../../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { downloadsRoutes } from "./downloads.routes";
 
-/** Statement counts need the timing proxy enabled at construction time. */
-function useCountedTestDatabase() {
-	let factory: DatabaseFactory | undefined;
-	let tempDir = "";
-	let spies: Array<{ mockRestore(): void }> = [];
-
-	beforeEach(() => {
-		tempDir = mkdtempSync(join(tmpdir(), "rv-downloads-gating-"));
-		factory = new DatabaseFactory(join(tempDir, "test.sqlite"), { queryStats: true });
-		factory.migrate();
-		// Policy, profile and preference caches are process-wide; a fresh database must not see the previous test's rows.
-		profilePoliciesRepository.invalidate();
-		profilePreferencesRepository.invalidateAll();
-		profilesRepository.invalidateAllCached();
-		spies = [
-			spyOn(databaseFactory, "getClient").mockImplementation((options) => factory!.getClient(options)),
-			spyOn(databaseFactory, "transaction").mockImplementation((callback, options) => factory!.transaction(callback, options)),
-			spyOn(databaseFactory, "runWrite").mockImplementation((write) => factory!.runWrite(write)),
-		];
-	});
-
-	afterEach(() => {
-		for (const spy of spies.splice(0)) spy.mockRestore();
-		factory = undefined;
-		removeTreeSync(tempDir);
-	});
-
-	return {
-		client: () => factory!.getClient(),
-		statements: () => factory!.getQueryStats().queryCount,
-		reset: () => factory!.resetQueryStats(),
-	};
-}
-
-const db = useCountedTestDatabase();
+const db = useTestDatabase({ queryStats: true });
 const app = new Elysia({ prefix: "/v1" }).use(domainErrorsMiddleware).use(downloadsRoutes);
 const stubs: MethodStub[] = [];
 
@@ -136,7 +99,7 @@ function request(path: string): Request {
 async function countedFetch(path: string): Promise<{ status: number; body: unknown }> {
 	const warmup = await app.handle(request(path));
 	await warmup.text();
-	db.reset();
+	db.resetStatements();
 
 	const response = await app.handle(request(path));
 

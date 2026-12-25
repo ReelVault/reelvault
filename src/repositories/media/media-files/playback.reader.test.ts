@@ -12,17 +12,40 @@ import { findForTechnicalRefresh, findForTechnicalRefreshLean } from "./playback
 const db = useTestDatabase();
 
 let statements: string[] = [];
+let resetStatements = (): void => undefined;
 
 beforeEach(() => {
-	statements = [];
 	const sqlite = db.sqlite();
 	const query = sqlite.query.bind(sqlite);
+	resetStatements();
 	spyOn(sqlite, "query").mockImplementation((sql: string) => {
 		statements.push(sql);
 
 		return query(sql);
 	});
+	resetStatements = () => {
+		statements = [];
+	};
 });
+
+async function seedAudioStreams(client: TestClient, mediaFileId: string): Promise<void> {
+	await client.insert(schema.mediaFileAudioStreams).values([
+		{
+			mediaFileId,
+			index: 1,
+			codecName: "aac",
+			codecLongName: "AAC",
+			channels: 2,
+			channelLayout: "stereo",
+			sampleRate: 48000,
+			bitRate: 128000,
+			language: "en",
+			title: "Main",
+			isDefault: true,
+		},
+		{ mediaFileId, index: 3, codecName: "ac3", channels: 6, language: null, isCommentary: true },
+	]);
+}
 
 async function seedTechnicalFile(client: TestClient, filePath: string, metadataId: string): Promise<string> {
 	const id = await insertMovieMediaFile(client, filePath, metadataId);
@@ -43,23 +66,8 @@ describe("lean technical refresh read", () => {
 		const client = db.client();
 		const id = await seedTechnicalFile(client, "/media/lean.mkv", "lean-meta-1");
 		const libraryId = await libraryIdOf(client, id);
-		await client.insert(schema.mediaFileAudioStreams).values([
-			{
-				mediaFileId: id,
-				index: 1,
-				codecName: "aac",
-				codecLongName: "AAC",
-				channels: 2,
-				channelLayout: "stereo",
-				sampleRate: 48000,
-				bitRate: 128000,
-				language: "en",
-				title: "Main",
-				isDefault: true,
-			},
-			{ mediaFileId: id, index: 3, codecName: "ac3", channels: 6, language: null, isCommentary: true },
-		]);
-		statements = [];
+		await seedAudioStreams(client, id);
+		resetStatements();
 
 		const row = await findForTechnicalRefreshLean(id);
 
@@ -76,22 +84,7 @@ describe("full technical refresh read", () => {
 		const client = db.client();
 		const id = await seedTechnicalFile(client, "/media/full.mkv", "full-meta-1");
 		const libraryId = await libraryIdOf(client, id);
-		await client.insert(schema.mediaFileAudioStreams).values([
-			{
-				mediaFileId: id,
-				index: 1,
-				codecName: "aac",
-				codecLongName: "AAC",
-				channels: 2,
-				channelLayout: "stereo",
-				sampleRate: 48000,
-				bitRate: 128000,
-				language: "en",
-				title: "Main",
-				isDefault: true,
-			},
-			{ mediaFileId: id, index: 3, codecName: "ac3", channels: 6, language: null, isCommentary: true },
-		]);
+		await seedAudioStreams(client, id);
 
 		const row = await findForTechnicalRefresh(id);
 

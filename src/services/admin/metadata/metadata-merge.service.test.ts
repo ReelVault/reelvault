@@ -34,20 +34,25 @@ const db = useTestDatabase();
 /** One profile's system default list holding the given titles in order. */
 async function seedDefaultList(playlistId: string, profileId: string, metadataIds: readonly string[]): Promise<void> {
 	const when = new Date("2026-01-01T00:00:00Z");
-	await insertPlaylists(db.client(), {
+	const playlist = {
 		id: playlistId,
 		profileId,
-		kind: "watchlist",
+		kind: "watchlist" as const,
 		name: null,
 		description: null,
 		autoRemoveWatched: true,
 		createdAt: when,
 		updatedAt: when,
-	});
-	await insertPlaylistItems(
-		db.client(),
-		metadataIds.map((metadataId, index) => ({ id: `${playlistId}-item-${index}`, playlistId, metadataId, position: index, addedAt: when })),
-	);
+	};
+	await insertPlaylists(db.client(), playlist);
+	const items = metadataIds.map((metadataId, index) => ({
+		id: `${playlistId}-item-${index}`,
+		playlistId,
+		metadataId,
+		position: index,
+		addedAt: when,
+	}));
+	await insertPlaylistItems(db.client(), items);
 }
 
 async function seedMovies(): Promise<{ libraryId: string }> {
@@ -254,8 +259,7 @@ test("collisions keep the target's collection order, rating and profile rows", a
 });
 
 async function seedShows(conflictingTitle: string | null = null): Promise<void> {
-	await insertLibraries(db.client(), { name: "Shows", type: "tv_shows" });
-	const [library] = await db.client().select({ id: schema.libraries.id }).from(schema.libraries).limit(1);
+	const [library] = await insertLibraries(db.client(), { name: "Shows", type: "tv_shows" });
 	if (!library) throw new Error("library insert returned no row");
 	await insertMetadata(db.client(), [
 		{ id: "target", stableKey: "target", title: "Show", type: "tv_show", releaseDate: "2020-01-01" },
@@ -276,6 +280,31 @@ async function seedShows(conflictingTitle: string | null = null): Promise<void> 
 		{ id: "s-f", libraryId: library.id, metadataId: "source", episodeId: "s-e1", filePath: "/tv/s.mkv", fileName: "s.mkv" },
 		{ id: "s-f2", libraryId: library.id, metadataId: "source", episodeId: "s-e2", filePath: "/tv/s2.mkv", fileName: "s2.mkv" },
 	]);
+}
+
+async function seedThreeShowBase(episodeTitleB: string): Promise<string> {
+	const [library] = await insertLibraries(db.client(), { name: "Shows", type: "tv_shows" });
+	if (!library) throw new Error("library insert returned no row");
+	await insertMetadata(db.client(), [
+		{ id: "target", stableKey: "target", title: "Show", type: "tv_show", releaseDate: "2020-01-01" },
+		{ id: "source-a", stableKey: "source-a", title: "Show A", type: "tv_show", releaseDate: "2020-01-01" },
+		{ id: "source-b", stableKey: "source-b", title: "Show B", type: "tv_show", releaseDate: "2020-01-01" },
+	]);
+	await insertSeasons(db.client(), [
+		{ id: "t-s1", stableKey: "t-s1", metadataId: "target", seasonNumber: 1 },
+		{ id: "a-s1", stableKey: "a-s1", metadataId: "source-a", seasonNumber: 1 },
+		{ id: "b-s1", stableKey: "b-s1", metadataId: "source-b", seasonNumber: 1 },
+	]);
+	await insertEpisodes(db.client(), [
+		{ id: "t-e1", stableKey: "t-e1", seasonId: "t-s1", episodeType: "regular", episodeNumber: 1, title: "Pilot" },
+		{ id: "a-e2", stableKey: "a-e2", seasonId: "a-s1", episodeType: "regular", episodeNumber: 2, title: "Two" },
+		{ id: "b-e2", stableKey: "b-e2", seasonId: "b-s1", episodeType: "regular", episodeNumber: 2, title: episodeTitleB },
+	]);
+	return library.id;
+}
+
+function showFile(libraryId: string, id: string, metadataId: string, episodeId: string, stem: string) {
+	return { id, libraryId, metadataId, episodeId, filePath: `/tv/${stem}.mkv`, fileName: `${stem}.mkv` };
 }
 
 test("merge deduplicates matching episodes and moves unique seasons with their files", async () => {
@@ -350,27 +379,11 @@ test("refuses a merge with no sources and with a repeated source", async () => {
 });
 
 test("a later source deduplicates against an episode moved by an earlier source", async () => {
-	const [library] = await insertLibraries(db.client(), { name: "Shows", type: "tv_shows" });
-	if (!library) throw new Error("library insert returned no row");
-	await insertMetadata(db.client(), [
-		{ id: "target", stableKey: "target", title: "Show", type: "tv_show", releaseDate: "2020-01-01" },
-		{ id: "source-a", stableKey: "source-a", title: "Show A", type: "tv_show", releaseDate: "2020-01-01" },
-		{ id: "source-b", stableKey: "source-b", title: "Show B", type: "tv_show", releaseDate: "2020-01-01" },
-	]);
-	await insertSeasons(db.client(), [
-		{ id: "t-s1", stableKey: "t-s1", metadataId: "target", seasonNumber: 1 },
-		{ id: "a-s1", stableKey: "a-s1", metadataId: "source-a", seasonNumber: 1 },
-		{ id: "b-s1", stableKey: "b-s1", metadataId: "source-b", seasonNumber: 1 },
-	]);
-	await insertEpisodes(db.client(), [
-		{ id: "t-e1", stableKey: "t-e1", seasonId: "t-s1", episodeType: "regular", episodeNumber: 1, title: "Pilot" },
-		{ id: "a-e2", stableKey: "a-e2", seasonId: "a-s1", episodeType: "regular", episodeNumber: 2, title: "Two" },
-		{ id: "b-e2", stableKey: "b-e2", seasonId: "b-s1", episodeType: "regular", episodeNumber: 2, title: "Two" },
-	]);
+	const libraryId = await seedThreeShowBase("Two");
 	await insertMediaFiles(db.client(), [
-		{ id: "t-f", libraryId: library.id, metadataId: "target", episodeId: "t-e1", filePath: "/tv/t.mkv", fileName: "t.mkv" },
-		{ id: "a-f", libraryId: library.id, metadataId: "source-a", episodeId: "a-e2", filePath: "/tv/a.mkv", fileName: "a.mkv" },
-		{ id: "b-f", libraryId: library.id, metadataId: "source-b", episodeId: "b-e2", filePath: "/tv/b.mkv", fileName: "b.mkv" },
+		showFile(libraryId, "t-f", "target", "t-e1", "t"),
+		showFile(libraryId, "a-f", "source-a", "a-e2", "a"),
+		showFile(libraryId, "b-f", "source-b", "b-e2", "b"),
 	]);
 
 	const preview = await previewMetadataMerge({ targetId: "target", sourceIds: ["source-a", "source-b"] });
@@ -508,26 +521,10 @@ test("lists target-wins collisions in source order then field order", async () =
 });
 
 test("a later source deduplicates against a moved episode with a different title", async () => {
-	const [library] = await insertLibraries(db.client(), { name: "Shows", type: "tv_shows" });
-	if (!library) throw new Error("library insert returned no row");
-	await insertMetadata(db.client(), [
-		{ id: "target", stableKey: "target", title: "Show", type: "tv_show", releaseDate: "2020-01-01" },
-		{ id: "source-a", stableKey: "source-a", title: "Show A", type: "tv_show", releaseDate: "2020-01-01" },
-		{ id: "source-b", stableKey: "source-b", title: "Show B", type: "tv_show", releaseDate: "2020-01-01" },
-	]);
-	await insertSeasons(db.client(), [
-		{ id: "t-s1", stableKey: "t-s1", metadataId: "target", seasonNumber: 1 },
-		{ id: "a-s1", stableKey: "a-s1", metadataId: "source-a", seasonNumber: 1 },
-		{ id: "b-s1", stableKey: "b-s1", metadataId: "source-b", seasonNumber: 1 },
-	]);
-	await insertEpisodes(db.client(), [
-		{ id: "t-e1", stableKey: "t-e1", seasonId: "t-s1", episodeType: "regular", episodeNumber: 1, title: "Pilot" },
-		{ id: "a-e2", stableKey: "a-e2", seasonId: "a-s1", episodeType: "regular", episodeNumber: 2, title: "Two" },
-		{ id: "b-e2", stableKey: "b-e2", seasonId: "b-s1", episodeType: "regular", episodeNumber: 2, title: "Other" },
-	]);
+	const libraryId = await seedThreeShowBase("Other");
 	await insertMediaFiles(db.client(), [
-		{ id: "a-f", libraryId: library.id, metadataId: "source-a", episodeId: "a-e2", filePath: "/tv/a.mkv", fileName: "a.mkv" },
-		{ id: "b-f", libraryId: library.id, metadataId: "source-b", episodeId: "b-e2", filePath: "/tv/b.mkv", fileName: "b.mkv" },
+		showFile(libraryId, "a-f", "source-a", "a-e2", "a"),
+		showFile(libraryId, "b-f", "source-b", "b-e2", "b"),
 	]);
 
 	const preview = await previewMetadataMerge({ targetId: "target", sourceIds: ["source-a", "source-b"] });

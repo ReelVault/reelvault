@@ -438,6 +438,7 @@ export const mediaFilesRoutes = new Elysia({
 		async ({ params, query, user, profile, apiKey }) => {
 			const included = parseMetadataIncludes(query.include, MEDIA_FILE_INCLUDE_NAMES);
 			const policy = await resolveProfilePolicy(profile?.id);
+			// awaits: sequential — visibility is checked before the media file is fetched for the caller.
 			await assertMediaFileVisibleToProfile(profile?.id, params.mediaFileId, policy);
 			const entity = await mediaService.getById(
 				params.mediaFileId,

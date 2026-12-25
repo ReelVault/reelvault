@@ -33,7 +33,7 @@ const realListBackups: typeof databaseBackupService.listBackups = (...args) =>
 const T0 = Date.parse("2026-01-01T00:00:00.000Z");
 const MINUTE_MS = 60_000;
 const INTERVAL_SCHEDULE: TaskTrigger[] = [{ id: "interval", type: "interval", intervalMinutes: 1 }];
-const WEEKLY_SCHEDULE: TaskTrigger[] = [{ id: "weekly", type: "weekly", dayOfWeek: 0, timeOfDay: "01:30" }];
+const WEEKLY_SCHEDULE: TaskTrigger[] = [{ type: "weekly", id: "weekly", dayOfWeek: 0, timeOfDay: "01:30" }];
 const stubs: Array<{ restore(): void }> = [];
 const activeWrites: Array<Promise<number>> = [];
 let backupsDir: string;
@@ -81,15 +81,16 @@ beforeEach(async () => {
 	adminFailureNotificationService.clearBackupAlerts();
 	backupsDir = mkdtempSync(join(tmpdir(), "rv-backup-alert-"));
 	systemSettingsStore.setParsedRuntimeValue("paths.backups", backupsDir);
-	stubs.push(stubMethod(databaseMaintenanceRepository, "verifyBackupFile", realVerifyBackupFile));
-	stubs.push(
+	const collaboratorStubs = [
+		stubMethod(databaseMaintenanceRepository, "verifyBackupFile", realVerifyBackupFile),
 		stubMethod(notificationsService, "createForAdministrators", (notification, options) => {
 			const write = realCreateForAdministrators(notification, options);
 			activeWrites.push(write);
 
 			return write;
 		}),
-	);
+	];
+	for (const stub of collaboratorStubs) stubs.push(stub);
 	await insertUsers(client(), [
 		{ id: "admin-1", name: "Admin", email: "admin@example.com", emailVerified: true, role: "admin" },
 		{ id: "admin-2", name: "Second admin", email: "second@example.com", emailVerified: true, role: "admin" },

@@ -42,6 +42,70 @@ let pathKey = "";
 let artifacts: TrickplayManifestArtifact[] = [];
 let globalDirectory = "";
 
+async function migrateGlobalWithRestore(): Promise<Awaited<ReturnType<typeof migrateTrickplayStorage>>> {
+	try {
+		return await migrateTrickplayStorage({ to: "global" });
+	} finally {
+		restoreModuleMocks();
+	}
+}
+
+async function migrateWithFailingManifest(): Promise<Awaited<ReturnType<typeof migrateTrickplayStorage>>> {
+	mockModuleWithRealExports("@/services/trickplay/trickplay-adoption.service", {
+		writeTrickplayManifest: () => Promise.reject(new Error("manifest write failed")),
+	});
+
+	return await migrateGlobalWithRestore();
+}
+
+function crossDeviceRename(
+	sidecarDirectory: string,
+	onCross?: (from: string, to: string) => void,
+): (from: string, to: string) => Promise<void> {
+	return async (from, to) => {
+		const crosses =
+			(from.startsWith(sidecarDirectory) && to.startsWith(globalDirectory)) ||
+			(from.startsWith(globalDirectory) && to.startsWith(sidecarDirectory));
+		if (crosses) {
+			onCross?.(from, to);
+			throw Object.assign(new Error("cross-device link not permitted"), { code: "EXDEV" });
+		}
+
+		return await realRename(from, to);
+	};
+}
+
+async function expectRetryMoved(): Promise<void> {
+	const retry = await migrateTrickplayStorage({ to: "global" });
+
+	expect(retry.items).toEqual([{ mediaFileId, status: "moved", from: "sidecar", to: "global" }]);
+	const rows = await mediaArtifactsRepository.findByMediaFileId(mediaFileId);
+	expect(rows.every((row) => row.storageKey.startsWith("trickplay/global/"))).toBe(true);
+}
+
+async function expectSidecarArtifactsKept(): Promise<void> {
+	for (const artifact of artifacts) {
+		expect(await Bun.file(resolveArtifactPath(artifact.storageKey)).exists()).toBe(true);
+		expect(await Bun.file(resolveArtifactPath(createTrickplayStorageKey("global", filePath, pathKey, artifact.id))).exists()).toBe(false);
+	}
+}
+
+async function expectGlobalFailureOutcome(beforeKeys: string[]): Promise<void> {
+	expect((await mediaArtifactsRepository.findByMediaFileId(mediaFileId)).map((row) => row.storageKey).toSorted()).toEqual(beforeKeys);
+	await expectGlobalArtifactsRemoved();
+	const sprite = artifacts.find((artifact) => artifact.contentType === "image/webp");
+	expect(await Bun.file(resolveArtifactPath(sprite?.storageKey ?? "")).text()).toBe("content:sprite-1");
+
+	await expectRetryMoved();
+}
+
+async function expectGlobalArtifactsRemoved(): Promise<void> {
+	for (const artifact of artifacts) {
+		expect(await Bun.file(resolveArtifactPath(createTrickplayStorageKey("global", filePath, pathKey, artifact.id))).exists()).toBe(false);
+		expect(await Bun.file(resolveArtifactPath(artifact.storageKey)).exists()).toBe(true);
+	}
+}
+
 beforeEach(async () => {
 	await mediaArtifactsService.invalidateByteTotals();
 	libraryRoot = await mkdtemp(join(tmpdir(), "rv-trickplay-migrate-"));
@@ -205,31 +269,16 @@ describe("migrateTrickplayStorage", () => {
 describe("migrateTrickplayStorage rollback", () => {
 	test("a manifest failure restores the rows and files to the previous storage and the next migration still moves them", async () => {
 		const beforeKeys = (await mediaArtifactsRepository.findByMediaFileId(mediaFileId)).map((row) => row.storageKey).toSorted();
-		mockModuleWithRealExports("@/services/trickplay/trickplay-adoption.service", {
-			writeTrickplayManifest: () => Promise.reject(new Error("manifest write failed")),
-		});
-		let result: Awaited<ReturnType<typeof migrateTrickplayStorage>>;
-		try {
-			result = await migrateTrickplayStorage({ to: "global" });
-		} finally {
-			restoreModuleMocks();
-		}
+		const result = await migrateWithFailingManifest();
 
 		expect(result.items).toEqual([{ mediaFileId, status: "failed", from: "sidecar", to: "global", code: "trickplay.migration_failed" }]);
 		expect((await mediaArtifactsRepository.findByMediaFileId(mediaFileId)).map((row) => row.storageKey).toSorted()).toEqual(beforeKeys);
-		for (const artifact of artifacts) {
-			expect(await Bun.file(resolveArtifactPath(artifact.storageKey)).exists()).toBe(true);
-			expect(await Bun.file(resolveArtifactPath(createTrickplayStorageKey("global", filePath, pathKey, artifact.id))).exists()).toBe(false);
-		}
+		await expectSidecarArtifactsKept();
 		const sprite = artifacts.find((artifact) => artifact.contentType === "image/webp");
 		expect(await Bun.file(resolveArtifactPath(sprite?.storageKey ?? "")).text()).toBe("content:sprite-1");
 		expect(await Bun.file(join(libraryRoot, ".reelvault-trickplay", trickplayManifestFileName(pathKey))).exists()).toBe(true);
 
-		const retry = await migrateTrickplayStorage({ to: "global" });
-
-		expect(retry.items).toEqual([{ mediaFileId, status: "moved", from: "sidecar", to: "global" }]);
-		const rows = await mediaArtifactsRepository.findByMediaFileId(mediaFileId);
-		expect(rows.every((row) => row.storageKey.startsWith("trickplay/global/"))).toBe(true);
+		await expectRetryMoved();
 	});
 
 	test("a failed migration across devices restores the rows and files through the copy fallback and the next migration still moves them", async () => {
@@ -238,28 +287,12 @@ describe("migrateTrickplayStorage rollback", () => {
 		let crossDeviceRenames = 0;
 		const crossDeviceMoves: Array<[string, string]> = [];
 		mockModuleWithRealExports("node:fs/promises", {
-			rename: async (from: string, to: string) => {
-				const crosses =
-					(from.startsWith(sidecarDirectory) && to.startsWith(globalDirectory)) ||
-					(from.startsWith(globalDirectory) && to.startsWith(sidecarDirectory));
-				if (crosses) {
-					crossDeviceRenames++;
-					crossDeviceMoves.push([from, to]);
-					throw Object.assign(new Error("cross-device link not permitted"), { code: "EXDEV" });
-				}
-
-				return await realRename(from, to);
-			},
+			rename: crossDeviceRename(sidecarDirectory, (from, to) => {
+				crossDeviceRenames++;
+				crossDeviceMoves.push([from, to]);
+			}),
 		});
-		mockModuleWithRealExports("@/services/trickplay/trickplay-adoption.service", {
-			writeTrickplayManifest: () => Promise.reject(new Error("manifest write failed")),
-		});
-		let result: Awaited<ReturnType<typeof migrateTrickplayStorage>>;
-		try {
-			result = await migrateTrickplayStorage({ to: "global" });
-		} finally {
-			restoreModuleMocks();
-		}
+		const result = await migrateWithFailingManifest();
 
 		// Two artifacts cross devices going forward and the same two cross back in the rollback.
 		expect(crossDeviceRenames).toBe(4);
@@ -270,16 +303,10 @@ describe("migrateTrickplayStorage rollback", () => {
 		expect(rollbackMoves).toEqual(forwardMoves.toReversed().map(([from, to]) => [to, from]));
 		expect(result.items).toEqual([{ mediaFileId, status: "failed", from: "sidecar", to: "global", code: "trickplay.migration_failed" }]);
 		expect((await mediaArtifactsRepository.findByMediaFileId(mediaFileId)).map((row) => row.storageKey).toSorted()).toEqual(beforeKeys);
-		for (const artifact of artifacts) {
-			expect(await Bun.file(resolveArtifactPath(artifact.storageKey)).exists()).toBe(true);
-			expect(await Bun.file(resolveArtifactPath(createTrickplayStorageKey("global", filePath, pathKey, artifact.id))).exists()).toBe(false);
-		}
+		await expectSidecarArtifactsKept();
 
-		const retry = await migrateTrickplayStorage({ to: "global" });
-
-		expect(retry.items).toEqual([{ mediaFileId, status: "moved", from: "sidecar", to: "global" }]);
+		await expectRetryMoved();
 		const rows = await mediaArtifactsRepository.findByMediaFileId(mediaFileId);
-		expect(rows.every((row) => row.storageKey.startsWith("trickplay/global/"))).toBe(true);
 		const sprite = rows.find((row) => row.contentType === "image/webp");
 		expect(await Bun.file(resolveArtifactPath(sprite?.storageKey ?? "")).text()).toBe("content:sprite-1");
 	});
@@ -290,54 +317,23 @@ describe("migrateTrickplayStorage partial cross-device copy", () => {
 		const beforeKeys = (await mediaArtifactsRepository.findByMediaFileId(mediaFileId)).map((row) => row.storageKey).toSorted();
 		const sidecarDirectory = join(libraryRoot, ".reelvault-trickplay");
 		mockModuleWithRealExports("node:fs/promises", {
-			rename: async (from: string, to: string) => {
-				const crosses =
-					(from.startsWith(sidecarDirectory) && to.startsWith(globalDirectory)) ||
-					(from.startsWith(globalDirectory) && to.startsWith(sidecarDirectory));
-				if (crosses) throw Object.assign(new Error("cross-device link not permitted"), { code: "EXDEV" });
-
-				return await realRename(from, to);
-			},
+			rename: crossDeviceRename(sidecarDirectory),
 			copyFile: async (_from: string, to: string) => {
 				await writeFile(to, "partial-");
 				throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
 			},
 		});
-		let result: Awaited<ReturnType<typeof migrateTrickplayStorage>>;
-		try {
-			result = await migrateTrickplayStorage({ to: "global" });
-		} finally {
-			restoreModuleMocks();
-		}
+		const result = await migrateGlobalWithRestore();
 
 		expect(result.items).toEqual([{ mediaFileId, status: "failed", from: "sidecar", to: "global", code: "trickplay.migration_failed" }]);
-		expect((await mediaArtifactsRepository.findByMediaFileId(mediaFileId)).map((row) => row.storageKey).toSorted()).toEqual(beforeKeys);
-		for (const artifact of artifacts) {
-			expect(await Bun.file(resolveArtifactPath(createTrickplayStorageKey("global", filePath, pathKey, artifact.id))).exists()).toBe(false);
-			expect(await Bun.file(resolveArtifactPath(artifact.storageKey)).exists()).toBe(true);
-		}
-		const sprite = artifacts.find((artifact) => artifact.contentType === "image/webp");
-		expect(await Bun.file(resolveArtifactPath(sprite?.storageKey ?? "")).text()).toBe("content:sprite-1");
-
-		const retry = await migrateTrickplayStorage({ to: "global" });
-
-		expect(retry.items).toEqual([{ mediaFileId, status: "moved", from: "sidecar", to: "global" }]);
-		const rows = await mediaArtifactsRepository.findByMediaFileId(mediaFileId);
-		expect(rows.every((row) => row.storageKey.startsWith("trickplay/global/"))).toBe(true);
+		await expectGlobalFailureOutcome(beforeKeys);
 	});
 
 	test("a source unlink that fails after the copy leaves no destination behind and the next migration still moves the generation", async () => {
 		const beforeKeys = (await mediaArtifactsRepository.findByMediaFileId(mediaFileId)).map((row) => row.storageKey).toSorted();
 		const sidecarDirectory = join(libraryRoot, ".reelvault-trickplay");
 		mockModuleWithRealExports("node:fs/promises", {
-			rename: async (from: string, to: string) => {
-				const crosses =
-					(from.startsWith(sidecarDirectory) && to.startsWith(globalDirectory)) ||
-					(from.startsWith(globalDirectory) && to.startsWith(sidecarDirectory));
-				if (crosses) throw Object.assign(new Error("cross-device link not permitted"), { code: "EXDEV" });
-
-				return await realRename(from, to);
-			},
+			rename: crossDeviceRename(sidecarDirectory),
 			copyFile: realCopyFile,
 			unlink: async (path: string) => {
 				if (path.startsWith(sidecarDirectory)) throw Object.assign(new Error("operation not permitted"), { code: "EPERM" });
@@ -345,27 +341,10 @@ describe("migrateTrickplayStorage partial cross-device copy", () => {
 				return await realUnlink(path);
 			},
 		});
-		let result: Awaited<ReturnType<typeof migrateTrickplayStorage>>;
-		try {
-			result = await migrateTrickplayStorage({ to: "global" });
-		} finally {
-			restoreModuleMocks();
-		}
+		const result = await migrateGlobalWithRestore();
 
 		expect(result.items).toEqual([{ mediaFileId, status: "failed", from: "sidecar", to: "global", code: "trickplay.migration_failed" }]);
-		expect((await mediaArtifactsRepository.findByMediaFileId(mediaFileId)).map((row) => row.storageKey).toSorted()).toEqual(beforeKeys);
-		for (const artifact of artifacts) {
-			expect(await Bun.file(resolveArtifactPath(createTrickplayStorageKey("global", filePath, pathKey, artifact.id))).exists()).toBe(false);
-			expect(await Bun.file(resolveArtifactPath(artifact.storageKey)).exists()).toBe(true);
-		}
-		const sprite = artifacts.find((artifact) => artifact.contentType === "image/webp");
-		expect(await Bun.file(resolveArtifactPath(sprite?.storageKey ?? "")).text()).toBe("content:sprite-1");
-
-		const retry = await migrateTrickplayStorage({ to: "global" });
-
-		expect(retry.items).toEqual([{ mediaFileId, status: "moved", from: "sidecar", to: "global" }]);
-		const rows = await mediaArtifactsRepository.findByMediaFileId(mediaFileId);
-		expect(rows.every((row) => row.storageKey.startsWith("trickplay/global/"))).toBe(true);
+		await expectGlobalFailureOutcome(beforeKeys);
 	});
 });
 

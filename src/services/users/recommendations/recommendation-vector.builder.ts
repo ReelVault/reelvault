@@ -40,6 +40,21 @@ export interface RecommendationItemVector {
 	interner?: RecommendationFeatureInterner | undefined;
 }
 
+function assembleItemVector(
+	metadataId: string,
+	normalized: ReturnType<typeof normalizeRecommendationVector>,
+	weightedFeatures: Map<string, WeightedRecommendationFeature>,
+): RecommendationItemVector {
+	return {
+		metadataId,
+		weights: normalized.weights,
+		norm: normalized.norm,
+		features: weightedFeatures,
+		featureIds: normalized.featureIds,
+		interner: normalized.interner,
+	};
+}
+
 function featureWeight(
 	feature: RecommendationFeatureRow,
 	stats: RecommendationFeatureStats,
@@ -143,14 +158,7 @@ export function buildRecommendationItemVector(
 		weightedFeatures.set(feature.key, feature);
 	}
 
-	return {
-		metadataId,
-		weights: normalized.weights,
-		norm: normalized.norm,
-		features: weightedFeatures,
-		featureIds: normalized.featureIds,
-		interner: normalized.interner,
-	};
+	return assembleItemVector(metadataId, normalized, weightedFeatures);
 }
 
 /**
@@ -197,14 +205,7 @@ export function combineRecommendationVectors(
 		weightedFeatures.set(key, { ...feature, weight });
 	}
 
-	return {
-		metadataId,
-		weights: normalized.weights,
-		norm: normalized.norm,
-		features: weightedFeatures,
-		featureIds: normalized.featureIds,
-		interner: normalized.interner,
-	};
+	return assembleItemVector(metadataId, normalized, weightedFeatures);
 }
 
 /** Strongest features of a profile, used to generate candidates. */

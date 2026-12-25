@@ -48,12 +48,12 @@ function bytes(text: string): Uint8Array {
 
 /** A promise the test settles by hand, to hold a write at a known point. */
 function deferred(): { promise: Promise<void>; resolve: () => void } {
-	let settle!: () => void;
+	let release: () => void = () => undefined;
 	const promise = new Promise<void>((resolve) => {
-		settle = resolve;
+		release = resolve;
 	});
 
-	return { promise, resolve: settle };
+	return { promise, resolve: release };
 }
 
 /** Negative-path payloads are intentionally malformed; JSON.parse hands them to write() without fighting the PlaybackArtifactWrite type. */
@@ -74,6 +74,37 @@ async function onlyArtifact() {
 	if (!row) throw new Error("Expected one stored artifact");
 
 	return row;
+}
+
+function deferredGatedWrite(mediaFileId: string, ownerId: string) {
+	const gateEntered = deferred();
+	const gate = deferred();
+	const writePromise = mediaArtifactsService.write(
+		ownerId,
+		{ mediaFileId, kind: "chapters", contentType: "text/vtt", content: bytes("12345") },
+		{
+			assertWithinQuota: async () => {
+				gateEntered.resolve();
+				await gate.promise;
+			},
+		},
+	);
+
+	return { gateEntered, gate, writePromise };
+}
+
+async function seedCoreArtifact() {
+	const mediaFileId = await seedMediaFile();
+	const written = await mediaArtifactsService.write("core", {
+		mediaFileId,
+		kind: "chapters",
+		contentType: "text/vtt",
+		content: bytes("WEBVTT\n"),
+	});
+	const row = await onlyArtifact();
+	const filePrototype: ReturnType<typeof Bun.file> = Object.getPrototypeOf(Bun.file(storedPath(row.storageKey)));
+
+	return { mediaFileId, written, filePrototype };
 }
 
 function storedPath(storageKey: string): string {
@@ -563,18 +594,7 @@ describe("mediaArtifactsService byte totals", () => {
 			contentType: "text/vtt",
 			content: bytes("0123456789"),
 		});
-		const gateEntered = deferred();
-		const gate = deferred();
-		const writePromise = mediaArtifactsService.write(
-			ownerId,
-			{ mediaFileId, kind: "chapters", contentType: "text/vtt", content: bytes("12345") },
-			{
-				assertWithinQuota: async () => {
-					gateEntered.resolve();
-					await gate.promise;
-				},
-			},
-		);
+		const { gateEntered, gate, writePromise } = deferredGatedWrite(mediaFileId, ownerId);
 		await gateEntered.promise;
 
 		const deletePromise = mediaArtifactsService.deleteByIds(mediaFileId, [existing.id]);
@@ -602,18 +622,7 @@ describe("mediaArtifactsService external invalidation race", () => {
 			content: bytes("0123456789"),
 		});
 		const existingRow = await onlyArtifact();
-		const gateEntered = deferred();
-		const gate = deferred();
-		const writePromise = mediaArtifactsService.write(
-			ownerId,
-			{ mediaFileId, kind: "chapters", contentType: "text/vtt", content: bytes("12345") },
-			{
-				assertWithinQuota: async () => {
-					gateEntered.resolve();
-					await gate.promise;
-				},
-			},
-		);
+		const { gateEntered, gate, writePromise } = deferredGatedWrite(mediaFileId, ownerId);
 		await gateEntered.promise;
 
 		// An outside cleanup removes the existing artifact's file and row directly,
@@ -945,15 +954,7 @@ describe("mediaArtifactsService.findFile bounded probe", () => {
 	});
 
 	test("serves a present artifact without a separate existence probe", async () => {
-		const mediaFileId = await seedMediaFile();
-		const written = await mediaArtifactsService.write("core", {
-			mediaFileId,
-			kind: "chapters",
-			contentType: "text/vtt",
-			content: bytes("WEBVTT\n"),
-		});
-		const row = await onlyArtifact();
-		const filePrototype: ReturnType<typeof Bun.file> = Object.getPrototypeOf(Bun.file(storedPath(row.storageKey)));
+		const { mediaFileId, written, filePrototype } = await seedCoreArtifact();
 		const existsSpy = spyOn(filePrototype, "exists");
 
 		try {
@@ -968,15 +969,7 @@ describe("mediaArtifactsService.findFile bounded probe", () => {
 	});
 
 	test("answers null when the stat probe times out", async () => {
-		const mediaFileId = await seedMediaFile();
-		const written = await mediaArtifactsService.write("core", {
-			mediaFileId,
-			kind: "chapters",
-			contentType: "text/vtt",
-			content: bytes("WEBVTT\n"),
-		});
-		const row = await onlyArtifact();
-		const filePrototype: ReturnType<typeof Bun.file> = Object.getPrototypeOf(Bun.file(storedPath(row.storageKey)));
+		const { mediaFileId, written, filePrototype } = await seedCoreArtifact();
 		const statSpy = spyOn(filePrototype, "stat");
 		statSpy.mockImplementation(() => Promise.reject(new PromiseTimeoutError("stat timed out")));
 

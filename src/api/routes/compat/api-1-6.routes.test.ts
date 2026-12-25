@@ -112,6 +112,16 @@ async function unreadIds(): Promise<string[]> {
 		.toSorted();
 }
 
+async function attachKidsPolicy(policyId: string, name: string, allowedRatings: string[], profileId: string): Promise<void> {
+	await insertProfilePolicies(client(), {
+		id: policyId,
+		name,
+		rules: { "content.restrictRatings": true, "content.allowedRatings": allowedRatings, "content.includeUnrated": false },
+	});
+	await client().update(schema.profiles).set({ policyId }).where(eq(schema.profiles.id, profileId));
+	profilesRepository.invalidateCached(profileId);
+}
+
 test("the 1.6 unread count answers the caller's unread notifications as { count }", async () => {
 	const response = await legacy("GET", "/notifications/unread-count");
 
@@ -310,13 +320,7 @@ test("the 1.6 downloads bulk route runs the action it names and reports each job
 
 test("the 1.6 downloads list hides downloads above the profile ceiling like the 1.7 list", async () => {
 	await insertLibraries(client(), { id: "lib-1", name: "Films", type: "movies" });
-	await insertProfilePolicies(client(), {
-		id: "policy-kids",
-		name: "Kids",
-		rules: { "content.restrictRatings": true, "content.allowedRatings": ["G"], "content.includeUnrated": false },
-	});
-	await client().update(schema.profiles).set({ policyId: "policy-kids" }).where(eq(schema.profiles.id, "profile-1"));
-	profilesRepository.invalidateCached("profile-1");
+	await attachKidsPolicy("policy-kids", "Kids", ["G"], "profile-1");
 	for (const [metadataId, rating] of [
 		["movie-g", "G"],
 		["movie-r", "R"],
@@ -674,6 +678,57 @@ function legacyTitleNotFoundBody(id: string) {
 	};
 }
 
+function profileRequiredBody(instance: string) {
+	return {
+		type: "https://reelvault.org/problems/auth.profile_required",
+		title: "Unauthorized",
+		status: 401,
+		detail: "Authentication is required.",
+		instance,
+		statusCode: 401,
+		code: "auth.profile_required",
+	};
+}
+
+function apiKeyUser(id: string, name: string, email: string, role: "admin" | "user") {
+	return {
+		id,
+		name,
+		email,
+		emailVerified: true,
+		image: null,
+		role,
+		banned: false,
+		banReason: null,
+		banExpires: null,
+		twoFactorEnabled: false,
+		sessionLifetimeSeconds: null,
+		sessionIdleSeconds: null,
+		createdAt: new Date("2026-01-01T00:00:00.000Z"),
+		updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+	};
+}
+
+const ADMIN_REQUIRED_REFUSAL = {
+	type: "https://reelvault.org/problems/auth.admin_required",
+	title: "Forbidden",
+	status: 403,
+	detail: "You do not have permission to perform this request.",
+	instance: "/v1/admin/system",
+	statusCode: 403,
+	code: "auth.admin_required",
+} as const;
+
+const ADMIN_SYSTEM_SESSION_INVALID = {
+	type: "https://reelvault.org/problems/auth.session_invalid",
+	title: "Unauthorized",
+	status: 401,
+	detail: "Authentication is required.",
+	instance: "/v1/admin/system",
+	statusCode: 401,
+	code: "auth.session_invalid",
+} as const;
+
 test("the 1.6 details view answers no-files as play and download refusals for a title without files", async () => {
 	await seedLegacyMovie("legacy-nofiles");
 
@@ -824,15 +879,7 @@ test("the 1.6 details view refuses a profile-less caller on a gated account with
 
 	expect(response.status).toBe(401);
 	expect(response.headers.get("deprecation")).toBe("true");
-	expect(body).toEqual({
-		type: "https://reelvault.org/problems/auth.profile_required",
-		title: "Unauthorized",
-		status: 401,
-		detail: "Authentication is required.",
-		instance: `/v1/metadata/${MOVIE_ID}`,
-		statusCode: 401,
-		code: "auth.profile_required",
-	});
+	expect(body).toEqual(profileRequiredBody(`/v1/metadata/${MOVIE_ID}`));
 });
 
 test("the 1.6 details view answers a missing title with the title route not-found envelope", async () => {
@@ -909,22 +956,7 @@ test("the 1.6 details view answers an API-key caller with its owner's profile ac
 			id: "key-details",
 			scope: "full",
 			expiresAt: null,
-			user: {
-				id: "user-1",
-				name: "Viewer",
-				email: "viewer@example.com",
-				emailVerified: true,
-				image: null,
-				role: "user",
-				banned: false,
-				banReason: null,
-				banExpires: null,
-				twoFactorEnabled: false,
-				sessionLifetimeSeconds: null,
-				sessionIdleSeconds: null,
-				createdAt: new Date("2026-01-01T00:00:00.000Z"),
-				updatedAt: new Date("2026-01-01T00:00:00.000Z"),
-			},
+			user: apiKeyUser("user-1", "Viewer", "viewer@example.com", "user"),
 		})),
 	);
 
@@ -965,15 +997,7 @@ test("the 1.6 details view refuses a PIN-locked admin profile selected without a
 
 	expect(response.status).toBe(401);
 	expect(response.headers.get("deprecation")).toBe("true");
-	expect(body).toEqual({
-		type: "https://reelvault.org/problems/auth.profile_required",
-		title: "Unauthorized",
-		status: 401,
-		detail: "Authentication is required.",
-		instance: `/v1/metadata/${MOVIE_ID}`,
-		statusCode: 401,
-		code: "auth.profile_required",
-	});
+	expect(body).toEqual(profileRequiredBody(`/v1/metadata/${MOVIE_ID}`));
 });
 
 test("the 1.6 details view answers a policy-allowed title for a restricted profile", async () => {
@@ -1236,13 +1260,27 @@ async function seedProviderMovie(): Promise<void> {
 	);
 }
 
+async function queuedRefreshResponse(path: string, cookie: string, body?: unknown) {
+	const response = await legacy("POST", path, body, cookie);
+	const operations = await client().select({ id: schema.workerOperations.id }).from(schema.workerOperations);
+
+	return { response, operations };
+}
+
+function refreshImages(cookie: string): Promise<Response> {
+	return legacy("POST", `/metadata/${MOVIE_ID}/refresh-images`, {}, cookie);
+}
+
+function bulkRefreshImages(cookie: string): Promise<Response> {
+	return legacy("POST", "/metadata/bulk-refresh-images", { ids: [MOVIE_ID] }, cookie);
+}
+
 test("the 1.6 admin refresh-metadata queues the title and answers the queued operation with a deprecation flag", async () => {
 	const cookie = await signInLegacyAdmin("admin-refresh", "profile-admin-refresh", "admin-refresh-test");
 	await seedMovie();
 	workerService.registry.register(metadataRefreshWorker);
 	try {
-		const response = await legacy("POST", "/admin/refresh-metadata", { metadataId: MOVIE_ID }, cookie);
-		const operations = await client().select({ id: schema.workerOperations.id }).from(schema.workerOperations);
+		const { response, operations } = await queuedRefreshResponse("/admin/refresh-metadata", cookie, { metadataId: MOVIE_ID });
 
 		expect(response.status).toBe(202);
 		expect(response.headers.get("deprecation")).toBe("true");
@@ -1256,8 +1294,7 @@ test("the 1.6 media-files refresh queues a full media refresh through the bulk-r
 	const cookie = await signInLegacyAdmin("admin-media-refresh", "profile-admin-media-refresh", "admin-media-refresh-test");
 	workerService.registry.register(mediaFilesRefreshAllWorker);
 	try {
-		const response = await legacy("POST", "/media-files/refresh", undefined, cookie);
-		const operations = await client().select({ id: schema.workerOperations.id }).from(schema.workerOperations);
+		const { response, operations } = await queuedRefreshResponse("/media-files/refresh", cookie);
 
 		expect(response.status).toBe(202);
 		expect(response.headers.get("deprecation")).toBe("true");
@@ -1271,10 +1308,9 @@ test("the 1.6 refresh-images route refreshes the artwork synchronously and answe
 	const cookie = await signInLegacyAdmin("admin-images", "profile-admin-images", "admin-images-test");
 	await seedProviderMovie();
 
-	const response = await legacy("POST", `/metadata/${MOVIE_ID}/refresh-images`, {}, cookie);
+	const response = await refreshImages(cookie);
 
-	expect(response.status).toBe(200);
-	expect(response.headers.get("deprecation")).toBe("true");
+	expect([response.status, response.headers.get("deprecation")]).toEqual([200, "true"]);
 	expect(await response.json()).toEqual({ success: true });
 });
 
@@ -1282,10 +1318,9 @@ test("the 1.6 bulk-refresh-images route refreshes the artwork synchronously and 
 	const cookie = await signInLegacyAdmin("admin-bulk-images", "profile-admin-bulk-images", "admin-bulk-images-test");
 	await seedProviderMovie();
 
-	const response = await legacy("POST", "/metadata/bulk-refresh-images", { ids: [MOVIE_ID] }, cookie);
+	const response = await bulkRefreshImages(cookie);
 
-	expect(response.status).toBe(200);
-	expect(response.headers.get("deprecation")).toBe("true");
+	expect([response.status, response.headers.get("deprecation")]).toEqual([200, "true"]);
 	expect(await response.json()).toEqual({ results: [{ id: MOVIE_ID, ok: true }] });
 });
 
@@ -1294,10 +1329,9 @@ test("the 1.6 refresh-images route answers an administrator without reading admi
 	stubs.push(stubAdminStatsMustNotBeRead());
 	await seedProviderMovie();
 
-	const response = await legacy("POST", `/metadata/${MOVIE_ID}/refresh-images`, {}, cookie);
+	const response = await refreshImages(cookie);
 
-	expect(response.status).toBe(200);
-	expect(response.headers.get("deprecation")).toBe("true");
+	expect([response.status, response.headers.get("deprecation")]).toEqual([200, "true"]);
 	expect(await response.json()).toEqual({ success: true });
 });
 
@@ -1306,10 +1340,9 @@ test("the 1.6 bulk-refresh-images route answers an administrator without reading
 	stubs.push(stubAdminStatsMustNotBeRead());
 	await seedProviderMovie();
 
-	const response = await legacy("POST", "/metadata/bulk-refresh-images", { ids: [MOVIE_ID] }, cookie);
+	const response = await bulkRefreshImages(cookie);
 
-	expect(response.status).toBe(200);
-	expect(response.headers.get("deprecation")).toBe("true");
+	expect([response.status, response.headers.get("deprecation")]).toEqual([200, "true"]);
 	expect(await response.json()).toEqual({ results: [{ id: MOVIE_ID, ok: true }] });
 });
 
@@ -1371,15 +1404,7 @@ test("the 1.6 refresh-images route refuses a viewer with the admin system refusa
 
 	expect(response.status).toBe(403);
 	expect(response.headers.get("deprecation")).toBe("true");
-	expect(await response.json()).toEqual({
-		type: "https://reelvault.org/problems/auth.admin_required",
-		title: "Forbidden",
-		status: 403,
-		detail: "You do not have permission to perform this request.",
-		instance: "/v1/admin/system",
-		statusCode: 403,
-		code: "auth.admin_required",
-	});
+	expect(await response.json()).toEqual(ADMIN_REQUIRED_REFUSAL);
 });
 
 test("the 1.6 admin refresh-metadata route refuses a viewer with the admin system refusal envelope", async () => {
@@ -1387,15 +1412,7 @@ test("the 1.6 admin refresh-metadata route refuses a viewer with the admin syste
 
 	expect(response.status).toBe(403);
 	expect(response.headers.get("deprecation")).toBe("true");
-	expect(await response.json()).toEqual({
-		type: "https://reelvault.org/problems/auth.admin_required",
-		title: "Forbidden",
-		status: 403,
-		detail: "You do not have permission to perform this request.",
-		instance: "/v1/admin/system",
-		statusCode: 403,
-		code: "auth.admin_required",
-	});
+	expect(await response.json()).toEqual(ADMIN_REQUIRED_REFUSAL);
 });
 
 test("the 1.6 refresh-images route refuses an anonymous caller with the admin system refusal envelope", async () => {
@@ -1405,15 +1422,7 @@ test("the 1.6 refresh-images route refuses an anonymous caller with the admin sy
 
 	expect(response.status).toBe(401);
 	expect(response.headers.get("deprecation")).toBe("true");
-	expect(await response.json()).toEqual({
-		type: "https://reelvault.org/problems/auth.session_invalid",
-		title: "Unauthorized",
-		status: 401,
-		detail: "Authentication is required.",
-		instance: "/v1/admin/system",
-		statusCode: 401,
-		code: "auth.session_invalid",
-	});
+	expect(await response.json()).toEqual(ADMIN_SYSTEM_SESSION_INVALID);
 });
 
 test("the 1.6 refresh-images route refuses a read-only API key before the refresh runs", async () => {
@@ -1423,22 +1432,7 @@ test("the 1.6 refresh-images route refuses a read-only API key before the refres
 			id: "key-readonly-refresh",
 			scope: "read_only",
 			expiresAt: null,
-			user: {
-				id: "admin-key-refresh",
-				name: "Admin",
-				email: "admin-key-refresh@example.com",
-				emailVerified: true,
-				image: null,
-				role: "admin",
-				banned: false,
-				banReason: null,
-				banExpires: null,
-				twoFactorEnabled: false,
-				sessionLifetimeSeconds: null,
-				sessionIdleSeconds: null,
-				createdAt: new Date("2026-01-01T00:00:00.000Z"),
-				updatedAt: new Date("2026-01-01T00:00:00.000Z"),
-			},
+			user: apiKeyUser("admin-key-refresh", "Admin", "admin-key-refresh@example.com", "admin"),
 		})),
 	);
 
@@ -1486,15 +1480,7 @@ test("the 1.6 refresh-images route refuses a blocked administrator with the admi
 
 	expect(response.status).toBe(401);
 	expect(response.headers.get("deprecation")).toBe("true");
-	expect(await response.json()).toEqual({
-		type: "https://reelvault.org/problems/auth.session_invalid",
-		title: "Unauthorized",
-		status: 401,
-		detail: "Authentication is required.",
-		instance: "/v1/admin/system",
-		statusCode: 401,
-		code: "auth.session_invalid",
-	});
+	expect(await response.json()).toEqual(ADMIN_SYSTEM_SESSION_INVALID);
 });
 
 test("the 1.6 refresh-images route refuses an administrator acting from a switch-locked profile with the admin system refusal envelope", async () => {
@@ -1542,8 +1528,7 @@ test("the 1.6 admin refresh-metadata route queues the title for an administrator
 	await seedMovie();
 	workerService.registry.register(metadataRefreshWorker);
 	try {
-		const response = await legacy("POST", "/admin/refresh-metadata", { metadataId: MOVIE_ID }, cookie);
-		const operations = await client().select({ id: schema.workerOperations.id }).from(schema.workerOperations);
+		const { response, operations } = await queuedRefreshResponse("/admin/refresh-metadata", cookie, { metadataId: MOVIE_ID });
 
 		expect(response.status).toBe(202);
 		expect(response.headers.get("deprecation")).toBe("true");

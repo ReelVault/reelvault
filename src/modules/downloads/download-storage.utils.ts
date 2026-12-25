@@ -26,8 +26,7 @@ const QUALITY_DIRECTORY_REGEX = /^[a-z0-9-]+$/;
  * operator: it never grants ownership, which an administrator must supply when
  * adopting the artifact.
  */
-export interface DownloadManifest {
-	readonly version: 1;
+interface DownloadArtifactIdentity {
 	readonly pathKey: string;
 	readonly filePath: string;
 	readonly sourceSize: number | null;
@@ -35,6 +34,10 @@ export interface DownloadManifest {
 	readonly quality: string;
 	readonly fileName: string;
 	readonly profileId?: string | undefined;
+}
+
+export interface DownloadManifest extends DownloadArtifactIdentity {
+	readonly version: 1;
 }
 
 /**
@@ -122,15 +125,8 @@ export async function readDownloadManifest(directory: string): Promise<DownloadM
 	}
 }
 
-export interface DownloadManifestWriteParams {
+export interface DownloadManifestWriteParams extends DownloadArtifactIdentity {
 	readonly directory: string;
-	readonly pathKey: string;
-	readonly filePath: string;
-	readonly sourceSize: number | null;
-	readonly sourceMtimeMs: number | null;
-	readonly quality: string;
-	readonly fileName: string;
-	readonly profileId?: string | undefined;
 }
 
 /** Written only after the MP4 and its completed row exist, so partial runs cannot be adopted. */

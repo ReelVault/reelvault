@@ -259,6 +259,105 @@ function processedArtifactPath(fileName: string): string {
 	return join(serverConfig.paths.downloads, "by-path", MOVIE_PATH_KEY.slice(0, 2), MOVIE_PATH_KEY, "720p-mobile", fileName);
 }
 
+const SHARED_FILE_NAME = "My.Movie.720p-mobile.mp4";
+const SHARED_BYTES = "video-bytes";
+
+async function expectSecondProfileRefused(fileId: string, firstId: string): Promise<void> {
+	await expect(downloadsService.prepare("profile-2", fileId)).rejects.toMatchObject({
+		code: "downloads.in_progress",
+		category: "conflict",
+	});
+	expect(await downloadsRepository.findById(firstId)).toMatchObject({ status: "pending" });
+}
+
+function settledOutcomes(results: ReadonlyArray<PromiseSettledResult<unknown>>): string[] {
+	return results.map((result) => (result.status === "rejected" ? `${result.reason.category}/${result.reason.code}` : "fulfilled"));
+}
+
+async function processWithCountingFfmpeg(downloadId: string): Promise<number> {
+	let starts = 0;
+	fakeFfmpeg(0, (outputPath) => {
+		starts++;
+		writeFileSync(outputPath, "video-bytes");
+	});
+
+	await downloadsService.process(downloadId);
+
+	return starts;
+}
+
+async function activeDownloadIds(rows: ReadonlyArray<{ id: string }>): Promise<string[]> {
+	const started: string[] = [];
+	for (const row of rows) {
+		if (await workerService.findActiveItem(downloadsProcessWorker.id, row.id)) started.push(row.id);
+	}
+
+	return started;
+}
+
+async function expectDownloadCancelled(downloadId: string, errorText: string): Promise<void> {
+	expect(await downloadsRepository.findById(downloadId)).toMatchObject({ status: "cancelled", errorText });
+	expect(await fileExists(processedArtifactPath("My.Movie.720p-mobile.mp4"))).toBe(false);
+}
+
+async function stageSharedSourceFirstDownload(): Promise<{
+	sourcePath: string;
+	firstId: string;
+	artifact: { bytes: string };
+}> {
+	const sourcePath = await seedRealSourceFile();
+	const first = await downloadsService.prepare("profile-1", "file-1");
+	const artifact = { bytes: SHARED_BYTES };
+	fakeFfmpeg(0, (outputPath) => writeFileSync(outputPath, artifact.bytes));
+	await downloadsService.process(first.id);
+
+	return { sourcePath, firstId: first.id, artifact };
+}
+
+async function stageReplacedSharedSource(
+	sizeBytes: number,
+	mtimeMs: number,
+): Promise<{
+	sourcePath: string;
+	firstId: string;
+	artifact: { bytes: string };
+}> {
+	const staged = await stageSharedSourceFirstDownload();
+	await replaceSourceFile(staged.sourcePath, sizeBytes, mtimeMs);
+
+	return staged;
+}
+
+async function expectFreshCompleted(secondId: string): Promise<void> {
+	expect(await downloadsRepository.findById(secondId)).toMatchObject({
+		status: "completed",
+		fileName: SHARED_FILE_NAME,
+		sizeBytes: 17,
+	});
+	const file = await resolveOwnedFile(secondId, "profile-2");
+	expect(await file.blob.text()).toBe("fresh-video-bytes");
+}
+
+async function seedMovieSharingEpisodePath(): Promise<void> {
+	await seedSeason();
+	await db.client().insert(schema.mediaFiles).values({
+		id: "file-movie-e1-path",
+		libraryId: "lib-1",
+		metadataId: "meta-1",
+		movieId: "movie-1",
+		fileName: "e1-movie.mkv",
+		filePath: "/tv/e1.mkv",
+		size: 600,
+		duration: 1_500,
+	});
+	systemSettingsStore.setRuntimeValue("downloads.retentionDays", 14);
+}
+
+const SEASON_OUTCOME_PREFIX = [
+	{ id: "ep-1", status: "ok" },
+	{ id: "ep-2", status: "error", code: "downloads.no_media_file" },
+] as const;
+
 /**
  * Stands in for the ffmpeg process only. Like the real ffmpeg invoked without
  * `-y`, it refuses to write over a file that already sits at the output path
@@ -469,12 +568,7 @@ describe("DownloadsService.prepare", () => {
 
 	test("refuses a second active download of the same title and quality for another profile", async () => {
 		const first = await downloadsService.prepare("profile-1", "file-1");
-
-		await expect(downloadsService.prepare("profile-2", "file-1")).rejects.toMatchObject({
-			code: "downloads.in_progress",
-			category: "conflict",
-		});
-		expect(await downloadsRepository.findById(first.id)).toMatchObject({ status: "pending" });
+		await expectSecondProfileRefused("file-1", first.id);
 		expect(await downloadsRepository.findByProfile("profile-2")).toEqual([]);
 	});
 });
@@ -570,9 +664,6 @@ describe("DownloadsService disk space", () => {
 	});
 });
 
-const SHARED_FILE_NAME = "My.Movie.720p-mobile.mp4";
-const SHARED_BYTES = "video-bytes";
-
 async function shareMovieArtifact(): Promise<{ firstId: string; secondId: string }> {
 	const first = await downloadsService.prepare("profile-1", "file-1");
 	fakeFfmpeg(0, (outputPath) => writeFileSync(outputPath, SHARED_BYTES));
@@ -617,12 +708,7 @@ describe("DownloadsService shared artifacts", () => {
 	test("refuses a second active download of another episode in the same range file", async () => {
 		await seedRangeEpisode();
 		const first = await downloadsService.prepare("profile-1", "ep-file-1");
-
-		await expect(downloadsService.prepare("profile-2", "ep-file-2")).rejects.toMatchObject({
-			code: "downloads.in_progress",
-			category: "conflict",
-		});
-		expect(await downloadsRepository.findById(first.id)).toMatchObject({ status: "pending" });
+		await expectSecondProfileRefused("ep-file-2", first.id);
 		expect(await downloadsRepository.findByProfile("profile-2")).toEqual([]);
 	});
 
@@ -659,9 +745,7 @@ describe("DownloadsService concurrent prepares", () => {
 			downloadsService.prepare("profile-1", "file-1"),
 		]);
 
-		const outcomes = results.map((result) =>
-			result.status === "rejected" ? `${result.reason.category}/${result.reason.code}` : "fulfilled",
-		);
+		const outcomes = settledOutcomes(results);
 
 		expect(outcomes.toSorted()).toEqual(["conflict/downloads.in_progress", "fulfilled"]);
 		const rows = await downloadsRepository.findByProfile("profile-1");
@@ -681,9 +765,7 @@ describe("DownloadsService concurrent prepares", () => {
 			downloadsService.prepare("profile-2", "file-1"),
 		]);
 
-		const outcomes = results.map((result) =>
-			result.status === "rejected" ? `${result.reason.category}/${result.reason.code}` : "fulfilled",
-		);
+		const outcomes = settledOutcomes(results);
 
 		expect(outcomes.toSorted()).toEqual(["conflict/downloads.in_progress", "fulfilled"]);
 		const rows = [...(await downloadsRepository.findByProfile("profile-1")), ...(await downloadsRepository.findByProfile("profile-2"))];
@@ -912,60 +994,33 @@ describe("DownloadsService shared artifact freshness", () => {
 	});
 
 	test("transcodes from the replaced source instead of reusing the shared artifact when its size changed", async () => {
-		const sourcePath = await seedRealSourceFile();
-		const first = await downloadsService.prepare("profile-1", "file-1");
-		let artifactBytes = SHARED_BYTES;
-		fakeFfmpeg(0, (outputPath) => writeFileSync(outputPath, artifactBytes));
-		await downloadsService.process(first.id);
-		await replaceSourceFile(sourcePath, 2_000, SOURCE_MTIME_MS);
+		const { artifact } = await stageReplacedSharedSource(2_000, SOURCE_MTIME_MS);
 
 		const second = await downloadsService.prepare("profile-2", "file-1");
 
 		expect(second.status).toBe("pending");
 		expect(await downloadsRepository.findById(second.id)).toMatchObject({ status: "pending", sizeBytes: 2_000 });
 
-		artifactBytes = FRESH_BYTES;
+		artifact.bytes = FRESH_BYTES;
 		await downloadsService.process(second.id);
-
-		expect(await downloadsRepository.findById(second.id)).toMatchObject({
-			status: "completed",
-			fileName: SHARED_FILE_NAME,
-			sizeBytes: 17,
-		});
-		const file = await resolveOwnedFile(second.id, "profile-2");
-		expect(await file.blob.text()).toBe("fresh-video-bytes");
+		await expectFreshCompleted(second.id);
 	});
 
 	test("transcodes from the replaced source instead of reusing the shared artifact when only its mtime changed", async () => {
-		const sourcePath = await seedRealSourceFile();
-		const first = await downloadsService.prepare("profile-1", "file-1");
-		let artifactBytes = SHARED_BYTES;
-		fakeFfmpeg(0, (outputPath) => writeFileSync(outputPath, artifactBytes));
-		await downloadsService.process(first.id);
-		await replaceSourceFile(sourcePath, 1_000, REPLACED_MTIME_MS);
+		const { artifact } = await stageReplacedSharedSource(1_000, REPLACED_MTIME_MS);
 
 		const second = await downloadsService.prepare("profile-2", "file-1");
 
 		expect(second.status).toBe("pending");
 		expect(await downloadsRepository.findById(second.id)).toMatchObject({ status: "pending", sizeBytes: 1_000 });
 
-		artifactBytes = FRESH_BYTES;
+		artifact.bytes = FRESH_BYTES;
 		await downloadsService.process(second.id);
-
-		expect(await downloadsRepository.findById(second.id)).toMatchObject({
-			status: "completed",
-			fileName: SHARED_FILE_NAME,
-			sizeBytes: 17,
-		});
-		const file = await resolveOwnedFile(second.id, "profile-2");
-		expect(await file.blob.text()).toBe("fresh-video-bytes");
+		await expectFreshCompleted(second.id);
 	});
 
 	test("transcodes from the replaced source instead of reusing the shared artifact when only the stored mtime changed and the file itself cannot be stat'ed", async () => {
-		const sourcePath = await seedRealSourceFile();
-		const first = await downloadsService.prepare("profile-1", "file-1");
-		fakeFfmpeg(0, (outputPath) => writeFileSync(outputPath, SHARED_BYTES));
-		await downloadsService.process(first.id);
+		const { sourcePath } = await stageSharedSourceFirstDownload();
 		// The file is gone, so only the stored row can prove the source changed: same size, new mtime.
 		rmSync(sourcePath);
 		await recordSourceFile(sourcePath, 1_000, REPLACED_MTIME_MS);
@@ -977,10 +1032,7 @@ describe("DownloadsService shared artifact freshness", () => {
 	});
 
 	test("keeps the stale shared artifact while another completed download still serves it", async () => {
-		const sourcePath = await seedRealSourceFile();
-		const first = await downloadsService.prepare("profile-1", "file-1");
-		fakeFfmpeg(0, (outputPath) => writeFileSync(outputPath, SHARED_BYTES));
-		await downloadsService.process(first.id);
+		const { sourcePath, firstId } = await stageSharedSourceFirstDownload();
 		await insertDownload({ id: "dl-other", status: "completed", sizeBytes: 11, fileName: SHARED_FILE_NAME });
 		await replaceSourceFile(sourcePath, 2_000, SOURCE_MTIME_MS);
 
@@ -989,7 +1041,7 @@ describe("DownloadsService shared artifact freshness", () => {
 		expect(second.status).toBe("pending");
 		expect(await downloadsRepository.findById(second.id)).toMatchObject({ status: "pending", sizeBytes: 2_000 });
 		expect(await fileExists(join(downloadDirectoryForPath(sourcePath, "720p-mobile"), SHARED_FILE_NAME))).toBe(true);
-		const file = await resolveOwnedFile(first.id, "profile-1");
+		const file = await resolveOwnedFile(firstId, "profile-1");
 		expect(await file.blob.text()).toBe(SHARED_BYTES);
 	});
 });
@@ -1373,35 +1425,21 @@ describe("DownloadsService.process access recheck", () => {
 			recursive: true,
 		});
 		writeFileSync(processedArtifactPath(partialName), "stale-partial");
-		let starts = 0;
-		fakeFfmpeg(0, (outputPath) => {
-			starts++;
-			writeFileSync(outputPath, "video-bytes");
-		});
-
-		await downloadsService.process(downloadId);
+		const starts = await processWithCountingFfmpeg(downloadId);
 
 		expect(starts).toBe(0);
-		expect(await downloadsRepository.findById(downloadId)).toMatchObject({ status: "cancelled", errorText: "profile.downloads_blocked" });
+		await expectDownloadCancelled(downloadId, "profile.downloads_blocked");
 		expect(await fileExists(processedArtifactPath(partialName))).toBe(false);
-		expect(await fileExists(processedArtifactPath("My.Movie.720p-mobile.mp4"))).toBe(false);
 		expect((await downloadsService.list("profile-1")).quota).toEqual({ maxBytes: 1_500, usedBytes: 0 });
 	});
 
 	test("cancels a queued download without transcoding when the library disables downloads after queueing", async () => {
 		const downloadId = (await downloadsService.prepare("profile-1", "file-1")).id;
 		await seedLibraryPath("/media", { path: "disabled" });
-		let starts = 0;
-		fakeFfmpeg(0, (outputPath) => {
-			starts++;
-			writeFileSync(outputPath, "video-bytes");
-		});
-
-		await downloadsService.process(downloadId);
+		const starts = await processWithCountingFfmpeg(downloadId);
 
 		expect(starts).toBe(0);
-		expect(await downloadsRepository.findById(downloadId)).toMatchObject({ status: "cancelled", errorText: "downloads.disabled" });
-		expect(await fileExists(processedArtifactPath("My.Movie.720p-mobile.mp4"))).toBe(false);
+		await expectDownloadCancelled(downloadId, "downloads.disabled");
 	});
 
 	test("cancels a queued download without transcoding when the rating ceiling drops below the title after queueing", async () => {
@@ -1414,17 +1452,10 @@ describe("DownloadsService.process access recheck", () => {
 		});
 		await db.client().update(schema.profiles).set({ policyId: "policy-kids" }).where(eq(schema.profiles.id, "profile-1"));
 		profilesRepository.invalidateCached("profile-1");
-		let starts = 0;
-		fakeFfmpeg(0, (outputPath) => {
-			starts++;
-			writeFileSync(outputPath, "video-bytes");
-		});
-
-		await downloadsService.process(downloadId);
+		const starts = await processWithCountingFfmpeg(downloadId);
 
 		expect(starts).toBe(0);
-		expect(await downloadsRepository.findById(downloadId)).toMatchObject({ status: "cancelled", errorText: "download.rating_blocked" });
-		expect(await fileExists(processedArtifactPath("My.Movie.720p-mobile.mp4"))).toBe(false);
+		await expectDownloadCancelled(downloadId, "download.rating_blocked");
 	});
 });
 
@@ -1432,17 +1463,10 @@ describe("DownloadsService.process access recheck after later revocations", () =
 	test("cancels a queued download without transcoding when downloads are disabled on the server after queueing", async () => {
 		const downloadId = (await downloadsService.prepare("profile-1", "file-1")).id;
 		systemSettingsStore.setRuntimeValue("downloads.enabled", false);
-		let starts = 0;
-		fakeFfmpeg(0, (outputPath) => {
-			starts++;
-			writeFileSync(outputPath, "video-bytes");
-		});
-
-		await downloadsService.process(downloadId);
+		const starts = await processWithCountingFfmpeg(downloadId);
 
 		expect(starts).toBe(0);
-		expect(await downloadsRepository.findById(downloadId)).toMatchObject({ status: "cancelled", errorText: "downloads.disabled" });
-		expect(await fileExists(processedArtifactPath("My.Movie.720p-mobile.mp4"))).toBe(false);
+		await expectDownloadCancelled(downloadId, "downloads.disabled");
 	});
 
 	test("cancels a queued download without transcoding when a plugin denies downloads after queueing", async () => {
@@ -1473,13 +1497,7 @@ describe("DownloadsService.process access recheck after later revocations", () =
 
 	test("completes a queued download that still passes every access check", async () => {
 		const downloadId = (await downloadsService.prepare("profile-1", "file-1")).id;
-		let starts = 0;
-		fakeFfmpeg(0, (outputPath) => {
-			starts++;
-			writeFileSync(outputPath, "video-bytes");
-		});
-
-		await downloadsService.process(downloadId);
+		const starts = await processWithCountingFfmpeg(downloadId);
 
 		expect(starts).toBe(1);
 		expect(await downloadsRepository.findById(downloadId)).toMatchObject({
@@ -1826,10 +1844,7 @@ describe("DownloadsService.queueSeason", () => {
 		expect(rows.map((row) => row.mediaFileId).toSorted()).toEqual(["ep-file-1", "ep-file-4"]);
 		expect(rows.every((row) => row.status === "pending")).toBe(true);
 		const [oldest] = await downloadsRepository.findPendingByProfile("profile-1", 1);
-		const started: string[] = [];
-		for (const row of rows) {
-			if (await workerService.findActiveItem(downloadsProcessWorker.id, row.id)) started.push(row.id);
-		}
+		const started = await activeDownloadIds(rows);
 		expect(started).toHaveLength(1);
 		expect(started[0]).toBe(oldest?.id);
 	});
@@ -1873,11 +1888,7 @@ describe("DownloadsService.queueSeason outcomes", () => {
 
 		const { results } = await downloadsService.queueSeason("profile-1", { seasonId: "season-1" }, allowAccess);
 
-		expect(results).toEqual([
-			{ id: "ep-1", status: "ok" },
-			{ id: "ep-2", status: "error", code: "downloads.no_media_file" },
-			{ id: "ep-4", status: "ok" },
-		]);
+		expect(results).toEqual([...SEASON_OUTCOME_PREFIX, { id: "ep-4", status: "ok" }]);
 		expect((await downloadsRepository.findByProfile("profile-1")).map((row) => row.mediaFileId).toSorted()).toEqual([
 			"ep-file-1",
 			"ep-file-4",
@@ -1892,11 +1903,7 @@ describe("DownloadsService.queueSeason outcomes", () => {
 
 		const { results } = await downloadsService.queueSeason("profile-1", { seasonId: "season-1" }, allowAccess);
 
-		expect(results).toEqual([
-			{ id: "ep-1", status: "ok" },
-			{ id: "ep-2", status: "error", code: "downloads.no_media_file" },
-			{ id: "ep-4", status: "error", code: "downloads.disabled" },
-		]);
+		expect(results).toEqual([...SEASON_OUTCOME_PREFIX, { id: "ep-4", status: "error", code: "downloads.disabled" }]);
 		expect((await downloadsRepository.findByProfile("profile-1")).map((row) => row.mediaFileId)).toEqual(["ep-file-1"]);
 	});
 
@@ -2286,18 +2293,7 @@ describe("DownloadsService.sweepExpired shared artifacts", () => {
 
 describe("DownloadsService.sweepExpired source edge cases", () => {
 	test("removes the expired episode row's artifact although a movie row shares its source path", async () => {
-		await seedSeason();
-		await db.client().insert(schema.mediaFiles).values({
-			id: "file-movie-e1-path",
-			libraryId: "lib-1",
-			metadataId: "meta-1",
-			movieId: "movie-1",
-			fileName: "e1-movie.mkv",
-			filePath: "/tv/e1.mkv",
-			size: 600,
-			duration: 1_500,
-		});
-		systemSettingsStore.setRuntimeValue("downloads.retentionDays", 14);
+		await seedMovieSharingEpisodePath();
 		await insertDownload({
 			id: "dl-episode",
 			status: "completed",
@@ -2327,18 +2323,7 @@ describe("DownloadsService.sweepExpired source edge cases", () => {
 	});
 
 	test("removes the expired movie row's artifact although an episode row shares its source path", async () => {
-		await seedSeason();
-		await db.client().insert(schema.mediaFiles).values({
-			id: "file-movie-e1-path",
-			libraryId: "lib-1",
-			metadataId: "meta-1",
-			movieId: "movie-1",
-			fileName: "e1-movie.mkv",
-			filePath: "/tv/e1.mkv",
-			size: 600,
-			duration: 1_500,
-		});
-		systemSettingsStore.setRuntimeValue("downloads.retentionDays", 14);
+		await seedMovieSharingEpisodePath();
 		await insertDownload({
 			id: "dl-movie",
 			status: "completed",

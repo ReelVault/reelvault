@@ -23,6 +23,20 @@ import {
 // The settings store is process-global — never leak overrides into other tests.
 afterEach(() => systemSettingsStore.clearRuntimeValues());
 
+function seedRepointFixture(prefix: string) {
+	const root = mkdtempSync(join(tmpdir(), prefix));
+	const dirA = join(root, "a");
+	const dirB = join(root, "b");
+	const link = join(root, "root-link");
+	mkdirSync(dirA);
+	mkdirSync(dirB);
+	writeFileSync(join(dirA, "movie.mkv"), "a");
+	writeFileSync(join(dirB, "movie.mkv"), "b");
+	symlinkSync(dirA, link, "dir");
+
+	return { tempDir: root, dirA, dirB, link };
+}
+
 describe("isVideoFile", () => {
 	test("classifies by the configured extension list", () => {
 		expect(isVideoFile("/media/movie.mkv")).toBe(true);
@@ -608,15 +622,9 @@ describe("resolveConfinedRealPath root cache staleness", () => {
 	});
 
 	test("keeps judging by the cached root after the root link is repointed within the TTL", async () => {
-		tempDir = mkdtempSync(join(tmpdir(), "rv-path-repoint-"));
-		const dirA = join(tempDir, "a");
-		const dirB = join(tempDir, "b");
-		const link = join(tempDir, "root-link");
-		mkdirSync(dirA);
-		mkdirSync(dirB);
-		writeFileSync(join(dirA, "movie.mkv"), "a");
-		writeFileSync(join(dirB, "movie.mkv"), "b");
-		symlinkSync(dirA, link, "dir");
+		const fixture = seedRepointFixture("rv-path-repoint-");
+		tempDir = fixture.tempDir;
+		const { dirA, dirB, link } = fixture;
 
 		expect(await resolveConfinedRealPath(join(dirA, "movie.mkv"), [link])).toEqual({
 			status: "confined",
@@ -639,15 +647,9 @@ describe("resolveConfinedRealPath root cache staleness", () => {
 	});
 
 	test("re-resolves the roots once the TTL lapses", async () => {
-		tempDir = mkdtempSync(join(tmpdir(), "rv-path-ttl-"));
-		const dirA = join(tempDir, "a");
-		const dirB = join(tempDir, "b");
-		const link = join(tempDir, "root-link");
-		mkdirSync(dirA);
-		mkdirSync(dirB);
-		writeFileSync(join(dirA, "movie.mkv"), "a");
-		writeFileSync(join(dirB, "movie.mkv"), "b");
-		symlinkSync(dirA, link, "dir");
+		const fixture = seedRepointFixture("rv-path-ttl-");
+		tempDir = fixture.tempDir;
+		const { dirA, dirB, link } = fixture;
 
 		let now = 1_700_000_000_000;
 		const nowSpy = spyOn(Date, "now").mockImplementation(() => now);
@@ -786,15 +788,9 @@ describe("resolveConfinedRealPath root cache sharing and bounds", () => {
 	});
 
 	test("resolves the roots fresh when fresh roots are requested", async () => {
-		tempDir = mkdtempSync(join(tmpdir(), "rv-path-fresh-"));
-		const dirA = join(tempDir, "a");
-		const dirB = join(tempDir, "b");
-		const link = join(tempDir, "root-link");
-		mkdirSync(dirA);
-		mkdirSync(dirB);
-		writeFileSync(join(dirA, "movie.mkv"), "a");
-		writeFileSync(join(dirB, "movie.mkv"), "b");
-		symlinkSync(dirA, link, "dir");
+		const fixture = seedRepointFixture("rv-path-fresh-");
+		tempDir = fixture.tempDir;
+		const { dirA, dirB, link } = fixture;
 
 		expect(await resolveConfinedRealPath(join(dirA, "movie.mkv"), [link])).toEqual({
 			status: "confined",
@@ -810,15 +806,9 @@ describe("resolveConfinedRealPath root cache sharing and bounds", () => {
 	});
 
 	test("evicts the oldest cached roots when the cache fills", async () => {
-		tempDir = mkdtempSync(join(tmpdir(), "rv-path-evict-"));
-		const dirA = join(tempDir, "a");
-		const dirB = join(tempDir, "b");
-		const link = join(tempDir, "root-link");
-		mkdirSync(dirA);
-		mkdirSync(dirB);
-		writeFileSync(join(dirA, "movie.mkv"), "a");
-		writeFileSync(join(dirB, "movie.mkv"), "b");
-		symlinkSync(dirA, link, "dir");
+		const fixture = seedRepointFixture("rv-path-evict-");
+		tempDir = fixture.tempDir;
+		const { dirA, dirB, link } = fixture;
 
 		expect(await resolveConfinedRealPath(join(dirA, "movie.mkv"), [link])).toEqual({
 			status: "confined",

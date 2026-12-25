@@ -70,6 +70,39 @@ async function remainingMediaIds(client: TestClient, libraryId: string): Promise
 	return rows.map((row) => row.id).toSorted();
 }
 
+function createRecordingCleaner() {
+	const emitted: Array<{ libraryId: string; mediaFileId: string }> = [];
+	const cleaner = createCleaner((input) => {
+		emitted.push({ libraryId: input.libraryId, mediaFileId: input.mediaFileId });
+
+		return Promise.resolve();
+	});
+
+	return { emitted, cleaner };
+}
+
+async function expectBlockedRemovalRetried(
+	client: TestClient,
+	libraryId: string,
+	removedId: string,
+	blockedPath: string,
+	cleaner: StaleArtifactCleaner,
+	emitted: Array<{ libraryId: string; mediaFileId: string }>,
+): Promise<void> {
+	await cleaner.cleanup(libraryId, ["/media/gone.mkv"]);
+
+	expect(await remainingMediaIds(client, libraryId)).toEqual([removedId]);
+	expect(emitted).toEqual([]);
+
+	await removeTree(blockedPath);
+	await writeFile(blockedPath, "WEBVTT\n");
+	await cleaner.cleanup(libraryId, ["/media/gone.mkv"]);
+
+	expect(await remainingMediaIds(client, libraryId)).toEqual([]);
+	expect(await Bun.file(blockedPath).exists()).toBeFalse();
+	expect(emitted).toEqual([{ libraryId, mediaFileId: removedId }]);
+}
+
 describe("StaleArtifactCleaner subtitle files", () => {
 	test("deletes the subtitle files of removed media that sit under the subtitles root", async () => {
 		const client = db.client();
@@ -161,25 +194,9 @@ describe("StaleArtifactCleaner failed removals", () => {
 		await client
 			.insert(schema.subtitles)
 			.values({ id: "sub-blocked", mediaFileId: removedId, language: "en", format: "vtt", type: "external", filePath: blockedPath });
-		const emitted: Array<{ libraryId: string; mediaFileId: string }> = [];
-		const cleaner = createCleaner((input) => {
-			emitted.push({ libraryId: input.libraryId, mediaFileId: input.mediaFileId });
-
-			return Promise.resolve();
-		});
-
-		await cleaner.cleanup(libraryId, ["/media/gone.mkv"]);
-
-		expect(await remainingMediaIds(client, libraryId)).toEqual([removedId]);
-		expect(emitted).toEqual([]);
-
-		await removeTree(blockedPath);
-		await writeFile(blockedPath, "WEBVTT\n");
-		await cleaner.cleanup(libraryId, ["/media/gone.mkv"]);
-
-		expect(await remainingMediaIds(client, libraryId)).toEqual([]);
+		const { emitted, cleaner } = createRecordingCleaner();
+		await expectBlockedRemovalRetried(client, libraryId, removedId, blockedPath, cleaner, emitted);
 		expect(await Bun.file(blockedPath).exists()).toBeFalse();
-		expect(emitted).toEqual([{ libraryId, mediaFileId: removedId }]);
 	});
 
 	test("keeps the media record when an extracted VTT rendition cannot be removed and retries it on the next scan", async () => {
@@ -198,25 +215,9 @@ describe("StaleArtifactCleaner failed removals", () => {
 			type: "embedded",
 			streamIndex: 1,
 		});
-		const emitted: Array<{ libraryId: string; mediaFileId: string }> = [];
-		const cleaner = createCleaner((input) => {
-			emitted.push({ libraryId: input.libraryId, mediaFileId: input.mediaFileId });
-
-			return Promise.resolve();
-		});
-
-		await cleaner.cleanup(libraryId, ["/media/gone.mkv"]);
-
-		expect(await remainingMediaIds(client, libraryId)).toEqual([removedId]);
-		expect(emitted).toEqual([]);
-
-		await removeTree(blockedPath);
-		await writeFile(blockedPath, "WEBVTT\n");
-		await cleaner.cleanup(libraryId, ["/media/gone.mkv"]);
-
-		expect(await remainingMediaIds(client, libraryId)).toEqual([]);
+		const { emitted, cleaner } = createRecordingCleaner();
+		await expectBlockedRemovalRetried(client, libraryId, removedId, blockedPath, cleaner, emitted);
 		expect(await Bun.file(blockedPath).exists()).toBeFalse();
-		expect(emitted).toEqual([{ libraryId, mediaFileId: removedId }]);
 	});
 
 	test("removes the clean media records while another removal fails", async () => {
@@ -232,13 +233,9 @@ describe("StaleArtifactCleaner failed removals", () => {
 			{ id: "sub-blocked", mediaFileId: blockedId, language: "en", format: "vtt", type: "external", filePath: blockedPath },
 			{ id: "sub-clean", mediaFileId: cleanId, language: "en", format: "vtt", type: "external", filePath: cleanPath },
 		]);
-		const emitted: Array<{ libraryId: string; mediaFileId: string }> = [];
+		const { emitted, cleaner } = createRecordingCleaner();
 
-		await createCleaner((input) => {
-			emitted.push({ libraryId: input.libraryId, mediaFileId: input.mediaFileId });
-
-			return Promise.resolve();
-		}).cleanup(libraryId, ["/media/blocked.mkv", "/media/clean.mkv"]);
+		await cleaner.cleanup(libraryId, ["/media/blocked.mkv", "/media/clean.mkv"]);
 
 		expect(await remainingMediaIds(client, libraryId)).toEqual([blockedId]);
 		expect(await Bun.file(cleanPath).exists()).toBeFalse();
@@ -253,13 +250,9 @@ describe("StaleArtifactCleaner unavailable events", () => {
 		const secondId = await insertMovieMediaFile(client, "/media/gone-too.mkv", "movie-gone-too");
 		await insertMovieMediaFile(client, "/media/kept.mkv", "movie-kept");
 		const libraryId = await libraryIdOf(client, firstId);
-		const emitted: Array<{ libraryId: string; mediaFileId: string }> = [];
+		const { emitted, cleaner } = createRecordingCleaner();
 
-		await createCleaner((input) => {
-			emitted.push({ libraryId: input.libraryId, mediaFileId: input.mediaFileId });
-
-			return Promise.resolve();
-		}).cleanup(libraryId, ["/media/gone.mkv", "/media/gone-too.mkv"]);
+		await cleaner.cleanup(libraryId, ["/media/gone.mkv", "/media/gone-too.mkv"]);
 
 		expect(emitted).toHaveLength(2);
 		expect(emitted).toContainEqual({ libraryId, mediaFileId: firstId });

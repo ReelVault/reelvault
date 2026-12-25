@@ -1,55 +1,21 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 
 import { Elysia } from "elysia";
 
 import { responseCacheMiddleware } from "@/api/middleware/cache/response-cache.middleware";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
-import { DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { clearCountCache } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
-import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import type { MethodStub } from "../../../../../tests/helpers/method-stub.helper";
 import { insertDefaultList } from "../../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { mediaFilesRoutes } from "./media-files.routes";
 
-/** Statement counts need the timing proxy enabled at construction time. */
-function useCountedTestDatabase() {
-	let factory: DatabaseFactory | undefined;
-	let tempDir = "";
-	let spies: Array<{ mockRestore(): void }> = [];
-
-	beforeEach(() => {
-		tempDir = mkdtempSync(join(tmpdir(), "rv-media-files-list-"));
-		factory = new DatabaseFactory(join(tempDir, "test.sqlite"), { queryStats: true });
-		factory.migrate();
-		spies = [
-			spyOn(databaseFactory, "getClient").mockImplementation((options) => factory!.getClient(options)),
-			spyOn(databaseFactory, "transaction").mockImplementation((callback, options) => factory!.transaction(callback, options)),
-			spyOn(databaseFactory, "runWrite").mockImplementation((write) => factory!.runWrite(write)),
-		];
-	});
-
-	afterEach(() => {
-		for (const spy of spies.splice(0)) spy.mockRestore();
-		factory = undefined;
-		removeTreeSync(tempDir);
-	});
-
-	return {
-		client: () => factory!.getClient(),
-		statements: () => factory!.getQueryStats().queryCount,
-		reset: () => factory!.resetQueryStats(),
-	};
-}
-
-const db = useCountedTestDatabase();
+const db = useTestDatabase({ queryStats: true });
 const app = new Elysia().use(domainErrorsMiddleware).use(responseCacheMiddleware).use(mediaFilesRoutes);
 const stubs: MethodStub[] = [];
 
@@ -146,7 +112,7 @@ test("a three-row media files list loads its fragments in one batched statement 
 	const warmup = await app.handle(listRequest("?limit=3&include=state,artifacts,chapters"));
 	await warmup.text();
 	invalidateResponseBodies();
-	db.reset();
+	db.resetStatements();
 
 	const response = await app.handle(listRequest("?limit=3&include=state,artifacts,chapters"));
 	const body = (await response.json()) as { data: ListRow[]; total: number };
@@ -178,7 +144,7 @@ test("a media files list page beyond the last row answers no fragments and runs 
 	const warmup = await app.handle(listRequest("?page=99&limit=10&include=state,artifacts,chapters"));
 	await warmup.text();
 	invalidateResponseBodies();
-	db.reset();
+	db.resetStatements();
 
 	const response = await app.handle(listRequest("?page=99&limit=10&include=state,artifacts,chapters"));
 	const body = (await response.json()) as { data: ListRow[]; total: number };

@@ -15,7 +15,27 @@ import { genreRoutes } from "./genres.routes";
 import { peopleRoutes } from "./people.routes";
 
 const app = new Elysia().use(domainErrorsMiddleware).use(peopleRoutes).use(genreRoutes);
+
+const PERSON_CORE_KEYS = "biography,birthday,createdAt,gender,id,imageId,knownCredits,name,popularity,stableKey,updatedAt";
+const PERSON_IMAGE_KEYS = "biography,birthday,createdAt,gender,id,image,imageId,knownCredits,name,popularity,stableKey,updatedAt";
+
+function genreGetRequest(): Request {
+	return new Request("http://localhost/genres/genre-1", {
+		headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+	});
+}
+
 const { client } = useTestDatabase();
+
+async function seedPeopleState(): Promise<void> {
+	clearRateLimitBuckets();
+	await insertUsers(client(), { id: "user-1", name: "Ann", email: "ann@example.com", emailVerified: true });
+	await insertProfiles(client(), { id: "profile-1", userId: "user-1", name: "Ann" });
+	await client().insert(schema.images).values({ id: "img-1", stableKey: "img-1", localPath: "/img/ann.jpg", contentType: "image/jpeg" });
+	await insertPeople(client(), { id: "p-1", stableKey: "person:ann", name: "Ann", imageId: "img-1" });
+	await insertGenres(client(), { id: "genre-1", stableKey: "genre-1", name: "Drama" });
+}
+
 const stubs: MethodStub[] = [];
 
 afterAll(() => clearRateLimitBuckets());
@@ -25,12 +45,7 @@ afterEach(() => {
 });
 
 beforeEach(async () => {
-	clearRateLimitBuckets();
-	await insertUsers(client(), { id: "user-1", name: "Ann", email: "ann@example.com", emailVerified: true });
-	await insertProfiles(client(), { id: "profile-1", userId: "user-1", name: "Ann" });
-	await client().insert(schema.images).values({ id: "img-1", stableKey: "img-1", localPath: "/img/ann.jpg", contentType: "image/jpeg" });
-	await insertPeople(client(), { id: "p-1", stableKey: "person:ann", name: "Ann", imageId: "img-1" });
-	await insertGenres(client(), { id: "genre-1", stableKey: "genre-1", name: "Drama" });
+	await seedPeopleState();
 });
 
 function personRequest(personId = "p-1", query = ""): Request {
@@ -53,13 +68,12 @@ interface PersonBody {
 }
 
 function refreshRequest(path: string, body?: unknown): Request {
+	const headers: Record<string, string> = { authorization: "Bearer test", "x-profile-id": "profile-1" };
+	if (body !== undefined) headers["content-type"] = "application/json";
+
 	return new Request(`http://localhost${path}`, {
 		method: "POST",
-		headers: {
-			authorization: "Bearer test",
-			"x-profile-id": "profile-1",
-			...(body === undefined ? {} : { "content-type": "application/json" }),
-		},
+		headers,
 		body: body === undefined ? null : JSON.stringify(body),
 	});
 }
@@ -71,9 +85,7 @@ test("a person answers exactly its core row without the image", async () => {
 	const body = (await response.json()) as PersonBody;
 
 	expect(response.status).toBe(200);
-	expect(Object.keys(body).toSorted().join(",")).toBe(
-		"biography,birthday,createdAt,gender,id,imageId,knownCredits,name,popularity,stableKey,updatedAt",
-	);
+	expect(Object.keys(body).toSorted().join(",")).toBe(PERSON_CORE_KEYS);
 	expect(body.id).toBe("p-1");
 	expect(body.name).toBe("Ann");
 	expect(body.imageId).toBe("img-1");
@@ -86,9 +98,7 @@ test("include=image adds exactly the person's image", async () => {
 	const body = (await response.json()) as PersonBody;
 
 	expect(response.status).toBe(200);
-	expect(Object.keys(body).toSorted().join(",")).toBe(
-		"biography,birthday,createdAt,gender,id,image,imageId,knownCredits,name,popularity,stableKey,updatedAt",
-	);
+	expect(Object.keys(body).toSorted().join(",")).toBe(PERSON_IMAGE_KEYS);
 	expect(body.image?.id).toBe("img-1");
 	expect(body.image?.contentType).toBe("image/jpeg");
 });
@@ -115,7 +125,7 @@ test("a person in the list answers exactly its core row without the image", asyn
 		Object.keys(body.data[0] ?? {})
 			.toSorted()
 			.join(","),
-	).toBe("biography,birthday,createdAt,gender,id,imageId,knownCredits,name,popularity,stableKey,updatedAt");
+	).toBe(PERSON_CORE_KEYS);
 	expect(body.data[0]?.id).toBe("p-1");
 	expect(body.data[0]?.name).toBe("Ann");
 	expect(body.data[0]?.imageId).toBe("img-1");
@@ -133,7 +143,7 @@ test("include=image adds exactly the person's image to each list row", async () 
 		Object.keys(body.data[0] ?? {})
 			.toSorted()
 			.join(","),
-	).toBe("biography,birthday,createdAt,gender,id,image,imageId,knownCredits,name,popularity,stableKey,updatedAt");
+	).toBe(PERSON_IMAGE_KEYS);
 	expect(body.data[0]?.image?.id).toBe("img-1");
 	expect(body.data[0]?.image?.contentType).toBe("image/jpeg");
 });
@@ -195,9 +205,7 @@ test("a person without an image answers image null with include=image", async ()
 	const body = (await response.json()) as PersonBody;
 
 	expect(response.status).toBe(200);
-	expect(Object.keys(body).toSorted().join(",")).toBe(
-		"biography,birthday,createdAt,gender,id,image,imageId,knownCredits,name,popularity,stableKey,updatedAt",
-	);
+	expect(Object.keys(body).toSorted().join(",")).toBe(PERSON_IMAGE_KEYS);
 	expect(body.imageId).toBeNull();
 	expect(body.image).toBeNull();
 });
@@ -233,11 +241,7 @@ test("a list row without an image answers image null with include=image", async 
 test("a genre still answers its full row", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 
-	const response = await app.handle(
-		new Request("http://localhost/genres/genre-1", {
-			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
-		}),
-	);
+	const response = await app.handle(genreGetRequest());
 	const body = (await response.json()) as { id: string; name: string };
 
 	expect(response.status).toBe(200);

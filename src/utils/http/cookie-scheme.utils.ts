@@ -1,5 +1,6 @@
 import { env } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
+import { isTrimSpaceCode } from "@/utils/text/text.utils";
 
 import { parseOriginUrl } from "./http.utils";
 
@@ -160,35 +161,16 @@ function withInternalName(base: string, internalSecure: boolean): string {
 	return internalSecure ? `${SECURE_PREFIX}${base}` : base;
 }
 
-// The ECMAScript trim set, as char codes: the scan trims each segment's edges
-// in place instead of slicing a trimmed copy of every segment.
-function isTrimSpace(code: number): boolean {
-	if (code === 32 || (code >= 9 && code <= 13)) return true;
-	if (code < 160) return false;
-
-	return (
-		code === 160 ||
-		code === 5760 ||
-		(code >= 8192 && code <= 8202) ||
-		code === 8232 ||
-		code === 8233 ||
-		code === 8239 ||
-		code === 8287 ||
-		code === 12288 ||
-		code === 65279
-	);
-}
-
 function trimmedStart(value: string, start: number, end: number): number {
 	let index = start;
-	while (index < end && isTrimSpace(value.charCodeAt(index))) index++;
+	while (index < end && isTrimSpaceCode(value.charCodeAt(index))) index++;
 
 	return index;
 }
 
 function trimmedEnd(value: string, start: number, end: number): number {
 	let index = end;
-	while (index > start && isTrimSpace(value.charCodeAt(index - 1))) index--;
+	while (index > start && isTrimSpaceCode(value.charCodeAt(index - 1))) index--;
 
 	return index;
 }

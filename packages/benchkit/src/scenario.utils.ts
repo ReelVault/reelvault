@@ -1,5 +1,5 @@
 import { type LatencyStats, summarizeLatencies } from "./latency.utils";
-import { type LoadBucket, type LoadMode, runLoadWindow } from "./load.utils";
+import { type LoadBucket, type LoadMode, type LoadWindowTimingOptions, runLoadWindow } from "./load.utils";
 import { metric, type TaskMetrics } from "./metrics.utils";
 import { latencyCells, printTable } from "./report.utils";
 
@@ -37,18 +37,8 @@ export type ScenarioWork = (
 /** Builds the request issued once per load-window iteration. */
 export type RequestFactory = (workerIndex: number, requestIndex: number) => Request | Promise<Request>;
 
-export interface HttpScenarioOptions {
-	concurrency: number;
-	warmupMs: number;
-	durationMs: number;
-	/** Default closed; `open` measures response time from the intended arrival. */
-	mode?: LoadMode | undefined;
-	arrivalRate?: number | undefined;
-	timeoutMs?: number | undefined;
-	signal?: AbortSignal | undefined;
+export interface HttpScenarioOptions extends LoadWindowTimingOptions {
 	work: ScenarioWork;
-	/** Called once when the warmup window ends; align resource sampling with the measured window here. */
-	onWarmupEnd?: (() => void) | undefined;
 }
 
 /** Windowed load for one scenario, aggregated the way the suites report: post-warmup, success-only latencies. */
@@ -65,21 +55,12 @@ export async function runHttpScenario(options: HttpScenarioOptions): Promise<Htt
 	};
 }
 
-export interface RequestScenarioOptions {
+export interface RequestScenarioOptions extends LoadWindowTimingOptions {
 	/** Display name for the result row; no `c=` prefix is added. */
 	name: string;
-	concurrency: number;
-	warmupMs: number;
-	durationMs: number;
-	mode?: LoadMode | undefined;
-	arrivalRate?: number | undefined;
-	timeoutMs?: number | undefined;
-	signal?: AbortSignal | undefined;
 	requestFor: RequestFactory;
 	/** Success predicate applied after the body is drained; defaults to `response.ok`. */
 	accept?: ((response: Response) => boolean) | undefined;
-	/** Called once when the warmup window ends; align resource sampling with the measured window here. */
-	onWarmupEnd?: (() => void) | undefined;
 }
 
 /**

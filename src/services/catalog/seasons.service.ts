@@ -2,13 +2,12 @@ import type { FieldsQuery, Image, Page, PaginationQuery, Season, SeasonFilters, 
 
 import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { seasonsRepository } from "@/repositories/catalog/seasons.repository";
-import { imageRepository } from "@/repositories/images/images.repository";
-import { IMAGE_WIRE_FIELDS, toWireImage } from "@/repositories/shared/wire-serialization.utils";
 import type { ResourceActionContext } from "@/services/auth/permissions/resource-actions.service";
 import { contentRatingPolicyForProfile } from "@/services/users/ratings/content-rating.service";
 import { assertFound } from "@/utils/errors/domain.errors";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 
+import { ownedImageEntries } from "./catalog.utils";
 import { DictionaryReadService } from "./dictionary-crud.service";
 
 type SeasonListQuery<F extends string> = PaginationQuery & FieldsQuery<F> & SeasonFilters & SeasonSorting;
@@ -67,32 +66,22 @@ class SeasonsService extends DictionaryReadService<Season, SeasonFilters, Season
 	 * here, which is what a `fields` projection that dropped `imageId` needs.
 	 */
 	async getImages(seasonId: string, knownImageId?: string | null): Promise<Array<{ imageType: string; data: Image | null }>> {
-		return await runSafely(this, "getImages", async () => {
-			let imageId = knownImageId;
-			if (imageId === undefined) {
-				const season = await seasonsRepository.findByPrimaryId({
-					primaryId: seasonId,
-					fields: parseFields({ fields: "id,imageId" }),
-				});
-				assertFound(season, "Season", seasonId);
-				imageId = season.imageId;
-			}
-			if (imageId === null) return [];
-
-			const image = await imageRepository.findById({
-				primaryId: imageId,
-				fields: parseFields({
-					fields: IMAGE_WIRE_FIELDS,
-				}),
-			});
-
-			let data: Image | null = null;
-			if (image) {
-				data = toWireImage(image);
-			}
-
-			return [{ imageType: "poster", data }];
-		});
+		return await runSafely(
+			this,
+			"getImages",
+			async () =>
+				await ownedImageEntries(
+					knownImageId,
+					async () =>
+						await seasonsRepository.findByPrimaryId({
+							primaryId: seasonId,
+							fields: parseFields({ fields: "id,imageId" }),
+						}),
+					"Season",
+					seasonId,
+					"poster",
+				),
+		);
 	}
 }
 

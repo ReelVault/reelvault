@@ -77,12 +77,12 @@ async function seedEpisodeWithFile(contentRating?: string): Promise<void> {
 async function countStatements<T>(run: () => Promise<T>): Promise<{ result: T; statements: string[] }> {
 	clearCountCache();
 	const sqlite = db.sqlite();
-	const query = sqlite.query.bind(sqlite);
+	const boundQuery = sqlite.query.bind(sqlite);
 	const statements: string[] = [];
-	const spy = spyOn(sqlite, "query").mockImplementation((sql: string) => {
-		statements.push(sql);
+	const spy = spyOn(sqlite, "query").mockImplementation((sqlText: string) => {
+		statements.push(sqlText);
 
-		return query(sql);
+		return boundQuery(sqlText);
 	});
 	try {
 		return { result: await run(), statements };
@@ -93,6 +93,22 @@ async function countStatements<T>(run: () => Promise<T>): Promise<{ result: T; s
 
 function mediaFileStatements(statements: string[]): string[] {
 	return statements.filter((statement) => statement.includes("media_files"));
+}
+
+async function seedEpisodeWithImage(): Promise<void> {
+	await seedEpisodeWithFile();
+	await db
+		.client()
+		.insert(schema.images)
+		.values({ id: "img-ep", stableKey: "img-ep", localPath: "/img/episode.jpg", contentType: "image/jpeg" });
+	await insertEpisodes(db.client(), {
+		id: "e-img",
+		stableKey: "e-img",
+		seasonId: "season-1",
+		episodeNumber: 3,
+		title: "Art",
+		imageId: "img-ep",
+	});
 }
 
 test("a list read for the route's empty include set answers rows without media files", async () => {
@@ -236,21 +252,25 @@ test("a by-id read naming the preferred media file loads its files without the i
 	expect(mediaFileStatements(statements)).toHaveLength(1);
 });
 
+const twoSeasonMetadata = { id: "show-1", stableKey: "show-1", title: "Show", type: "tv_show", releaseDate: "2020-01-01" } as const;
+const twoSeasonSeasons = [
+	{ id: "season-1", stableKey: "season-1", metadataId: "show-1", seasonNumber: 1 },
+	{ id: "season-2", stableKey: "season-2", metadataId: "show-1", seasonNumber: 2 },
+];
+const twoSeasonEpisodes = [
+	{ id: "e-s1p1", stableKey: "e-s1p1", seasonId: "season-1", episodeNumber: 1, title: "S1E1" },
+	{ id: "e-s1p2", stableKey: "e-s1p2", seasonId: "season-1", episodeNumber: 2, title: "S1E2" },
+	{ id: "e-s1p3", stableKey: "e-s1p3", seasonId: "season-1", episodeNumber: 3, title: "S1E3" },
+	{ id: "e-s2p1", stableKey: "e-s2p1", seasonId: "season-2", episodeNumber: 1, title: "S2E1" },
+	{ id: "e-s2p2", stableKey: "e-s2p2", seasonId: "season-2", episodeNumber: 2, title: "S2E2" },
+];
+
 /** One show with three episodes in season 1 and two in season 2, so episode-number-only order would interleave them. */
 async function seedTwoSeasonShow(): Promise<void> {
 	const client = db.client();
-	await insertMetadata(client, { id: "show-1", stableKey: "show-1", title: "Show", type: "tv_show", releaseDate: "2020-01-01" });
-	await insertSeasons(client, [
-		{ id: "season-1", stableKey: "season-1", metadataId: "show-1", seasonNumber: 1 },
-		{ id: "season-2", stableKey: "season-2", metadataId: "show-1", seasonNumber: 2 },
-	]);
-	await insertEpisodes(client, [
-		{ id: "e-s1p1", stableKey: "e-s1p1", seasonId: "season-1", episodeNumber: 1, title: "S1E1" },
-		{ id: "e-s1p2", stableKey: "e-s1p2", seasonId: "season-1", episodeNumber: 2, title: "S1E2" },
-		{ id: "e-s1p3", stableKey: "e-s1p3", seasonId: "season-1", episodeNumber: 3, title: "S1E3" },
-		{ id: "e-s2p1", stableKey: "e-s2p1", seasonId: "season-2", episodeNumber: 1, title: "S2E1" },
-		{ id: "e-s2p2", stableKey: "e-s2p2", seasonId: "season-2", episodeNumber: 2, title: "S2E2" },
-	]);
+	await insertMetadata(client, twoSeasonMetadata);
+	await insertSeasons(client, twoSeasonSeasons);
+	await insertEpisodes(client, twoSeasonEpisodes);
 }
 
 test("a multi-season default list stays a limited page in season order across offset and cursor pages", async () => {
@@ -359,19 +379,7 @@ test("a cursor naming an episode of another series is refused in the limited def
 });
 
 test("getImages given the row's image id reads only the image, not the episode again", async () => {
-	await seedEpisodeWithFile();
-	await db
-		.client()
-		.insert(schema.images)
-		.values({ id: "img-ep", stableKey: "img-ep", localPath: "/img/episode.jpg", contentType: "image/jpeg" });
-	await insertEpisodes(db.client(), {
-		id: "e-img",
-		stableKey: "e-img",
-		seasonId: "season-1",
-		episodeNumber: 3,
-		title: "Art",
-		imageId: "img-ep",
-	});
+	await seedEpisodeWithImage();
 
 	const { result, statements } = await countStatements(() => episodesService.getImages("e-img", "img-ep"));
 
@@ -389,19 +397,7 @@ test("getImages given a null image id answers no images without reading", async 
 });
 
 test("getImages without an image id still reads the episode row and answers its thumbnail", async () => {
-	await seedEpisodeWithFile();
-	await db
-		.client()
-		.insert(schema.images)
-		.values({ id: "img-ep", stableKey: "img-ep", localPath: "/img/episode.jpg", contentType: "image/jpeg" });
-	await insertEpisodes(db.client(), {
-		id: "e-img",
-		stableKey: "e-img",
-		seasonId: "season-1",
-		episodeNumber: 3,
-		title: "Art",
-		imageId: "img-ep",
-	});
+	await seedEpisodeWithImage();
 
 	const { result, statements } = await countStatements(() => episodesService.getImages("e-img"));
 

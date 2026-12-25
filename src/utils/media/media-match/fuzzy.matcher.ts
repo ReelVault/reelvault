@@ -1,3 +1,5 @@
+import { isTrimSpaceCode } from "@/utils/text/text.utils";
+
 import { normalizeForFuzzy } from "./normalize.utils";
 
 // Reusable scratch rows and target codes for the distance matrix —
@@ -117,35 +119,17 @@ function growTokenRanges(needed: number): void {
 	tokenRanges = new Int32Array(capacity);
 }
 
-/** Whether the code unit is one the `\s` in `normalize.utils` splits on (all of them are single code units). */
-function isWhitespaceCode(code: number): boolean {
-	if (code === 32 || (code >= 9 && code <= 13)) return true;
-	if (code < 160) return false;
-
-	return (
-		code === 160 ||
-		code === 5760 ||
-		(code >= 8192 && code <= 8202) ||
-		code === 8232 ||
-		code === 8233 ||
-		code === 8239 ||
-		code === 8287 ||
-		code === 12288 ||
-		code === 65279
-	);
-}
-
 /** Records every token of `normalized` as `[start, end)` slots and returns the token count. */
 function recordTokenRanges(normalized: string): number {
 	let tokenCount = 0;
 	let index = 0;
 	const length = normalized.length;
 	while (index < length) {
-		while (index < length && isWhitespaceCode(normalized.charCodeAt(index))) index++;
+		while (index < length && isTrimSpaceCode(normalized.charCodeAt(index))) index++;
 		if (index >= length) break;
 
 		const start = index;
-		while (index < length && !isWhitespaceCode(normalized.charCodeAt(index))) index++;
+		while (index < length && !isTrimSpaceCode(normalized.charCodeAt(index))) index++;
 
 		if (tokenCount * 2 + 2 > tokenRanges.length) growTokenRanges(tokenCount * 2 + 2);
 		tokenRanges[tokenCount * 2] = start;

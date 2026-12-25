@@ -1,11 +1,40 @@
-import type { BulkItemResult, BulkResult, ErrorCode } from "@reelvault/sdk/common";
+import type { BulkItemResult, BulkResult, ErrorCode, Image } from "@reelvault/sdk/common";
 import type { ProviderSeasonResult } from "@reelvault/sdk/plugin";
 
+import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { clearUniversalSearchNamedCache } from "@/repositories/catalog/universal-search.reader";
+import { imageRepository } from "@/repositories/images/images.repository";
+import { IMAGE_WIRE_FIELDS, toWireImage } from "@/repositories/shared/wire-serialization.utils";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { CATALOG_LIST_PATH_PREFIXES, invalidateResponseBodiesForPathPrefixes } from "@/utils/cache/response-body.cache";
-import { bulkErrorCodeOf } from "@/utils/errors/domain.errors";
+import { assertFound, bulkErrorCodeOf } from "@/utils/errors/domain.errors";
+
+/** The one owned image of an episode or season as its include fragment; re-reads the row only when the caller did not pass `imageId`. */
+export async function ownedImageEntries(
+	knownImageId: string | null | undefined,
+	loadOwner: () => Promise<{ imageId: string | null } | undefined>,
+	entityName: string,
+	entityId: string,
+	imageType: "thumbnail" | "poster",
+): Promise<Array<{ imageType: string; data: Image | null }>> {
+	let imageId = knownImageId;
+	if (imageId === undefined) {
+		const owner = await loadOwner();
+		assertFound(owner, entityName, entityId);
+		imageId = owner.imageId;
+	}
+	if (imageId === null) return [];
+
+	const image = await imageRepository.findById({
+		primaryId: imageId,
+		fields: parseFields({ fields: IMAGE_WIRE_FIELDS }),
+	});
+	let data: Image | null = null;
+	if (image) data = toWireImage(image);
+
+	return [{ imageType, data }];
+}
 
 /** Maps raw provider entries to the { providerId, externalId } shape used by fetcher APIs. */
 export function mapProviderLinks(providers: ReadonlyArray<{ name: string; externalId: string }>) {

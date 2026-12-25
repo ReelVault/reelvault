@@ -35,29 +35,147 @@ function episodeStatements(statements: string[]): string[] {
 	return statements.filter((statement) => statement.includes('"episodes"'));
 }
 const stubs: MethodStub[] = [];
+const PROFILE_HEADERS = { authorization: "Bearer test", "x-profile-id": "profile-1" };
 
-afterAll(() => clearRateLimitBuckets());
-
-afterEach(() => {
-	for (const stub of stubs.splice(0).toReversed()) stub.restore();
-});
-
-beforeEach(async () => {
-	clearRateLimitBuckets();
+async function seedCatalogBase(): Promise<void> {
 	await insertUsers(client(), { id: "user-1", name: "Ann", email: "ann@example.com", emailVerified: true });
 	await insertProfiles(client(), { id: "profile-1", userId: "user-1", name: "Ann" });
 	await insertLibraries(client(), { id: "lib-tv", name: "TV", type: "tv_shows" });
 	await insertMetadata(client(), { id: "show-1", stableKey: "show-1", title: "Show", type: "tv_show", releaseDate: "2026-01-01" });
 	await insertSeasons(client(), { id: "season-1", stableKey: "season-1", metadataId: "show-1", seasonNumber: 1 });
 	await insertEpisodes(client(), { id: "e-1", stableKey: "e-1", seasonId: "season-1", episodeNumber: 1, title: "Pilot" });
+	await seedEpisodeMediaFile("mf-1", "/tv/e1.mkv", "e1.mkv");
+}
+
+async function seedEpisodeMediaFile(
+	id: string,
+	filePath: string,
+	fileName: string,
+	overrides: Partial<typeof schema.mediaFiles.$inferInsert> = {},
+): Promise<void> {
 	await insertMediaFiles(client(), {
-		id: "mf-1",
+		id,
 		libraryId: "lib-tv",
 		metadataId: "show-1",
 		episodeId: "e-1",
-		filePath: "/tv/e1.mkv",
-		fileName: "e1.mkv",
+		filePath,
+		fileName,
+		...overrides,
 	});
+}
+
+async function seedTiedEpisodeFiles(): Promise<void> {
+	await insertMediaFiles(client(), [
+		{
+			id: "mf-a",
+			libraryId: "lib-tv",
+			metadataId: "show-1",
+			episodeId: "e-1",
+			filePath: "/tv/a.mkv",
+			fileName: "a.mkv",
+			createdAt: new Date("2026-01-02T00:00:00.000Z"),
+			updatedAt: new Date("2026-01-02T00:00:00.000Z"),
+		},
+		{
+			id: "mf-b",
+			libraryId: "lib-tv",
+			metadataId: "show-1",
+			episodeId: "e-1",
+			filePath: "/tv/b.mkv",
+			fileName: "b.mkv",
+			createdAt: new Date("2026-01-01T00:00:00.000Z"),
+			updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+		},
+	]);
+	await insertPlaybackProgress(client(), [
+		{
+			profileId: "profile-1",
+			mediaFileId: "mf-a",
+			position: 250,
+			duration: 1000,
+			completed: false,
+			updatedAt: new Date("2026-01-02T00:00:00.000Z"),
+		},
+		{
+			profileId: "profile-1",
+			mediaFileId: "mf-b",
+			position: 750,
+			duration: 1000,
+			completed: false,
+			updatedAt: new Date("2026-01-02T00:00:00.000Z"),
+		},
+	]);
+}
+
+async function seedMovieEpisode(filePath: string, fileName: string): Promise<void> {
+	await insertMetadata(client(), { id: "movie-1", stableKey: "movie-1", title: "Movie", type: "movie", releaseDate: "2026-01-01" });
+	await insertSeasons(client(), { id: "season-movie", stableKey: "season-movie", metadataId: "movie-1", seasonNumber: 1 });
+	await insertEpisodes(client(), { id: "e-movie", stableKey: "e-movie", seasonId: "season-movie", episodeNumber: 1, title: "MovEp" });
+	await insertMediaFiles(client(), {
+		id: "mf-movie",
+		libraryId: "lib-tv",
+		metadataId: "movie-1",
+		episodeId: "e-movie",
+		filePath,
+		fileName,
+	});
+}
+
+async function seedEpisodeThumbnail(): Promise<void> {
+	await client().insert(schema.images).values({ id: "img-ep", stableKey: "img-ep", localPath: "/img/ep.jpg", contentType: "image/jpeg" });
+	await client().update(schema.episodes).set({ imageId: "img-ep" }).where(eq(schema.episodes.id, "e-1"));
+}
+
+async function readEpisodeImages(query: string): Promise<{ status: number; images: Array<Array<string | undefined>> | undefined }> {
+	const response = await app.handle(episodeRequest(query));
+	const body = (await response.json()) as { images?: Array<{ imageType: string; data: { id: string } | null }> };
+
+	return { status: response.status, images: body.images?.map((entry) => [entry.imageType, entry.data?.id]) };
+}
+
+interface EpisodeStateList {
+	status: number;
+	data: Array<{ id: string; state?: { status: string; progressPercent: number | null } }>;
+}
+
+async function readEpisodeStateList(): Promise<EpisodeStateList> {
+	const response = await app.handle(new Request("http://localhost/episodes?include=state", { headers: PROFILE_HEADERS }));
+	const body = (await response.json()) as { data: EpisodeStateList["data"] };
+
+	return { status: response.status, data: body.data };
+}
+
+const ALLOWED_SHOW = {
+	id: "show-allowed",
+	stableKey: "show-allowed",
+	title: "Allowed",
+	type: "tv_show",
+	releaseDate: "2026-01-01",
+	contentRating: "G",
+} as const;
+
+async function seedAllowedShow(): Promise<void> {
+	await insertMetadata(client(), ALLOWED_SHOW);
+	await insertSeasons(client(), { id: "season-allowed", stableKey: "season-allowed", metadataId: "show-allowed", seasonNumber: 1 });
+	await insertEpisodes(client(), {
+		id: "e-allowed",
+		stableKey: "e-allowed",
+		seasonId: "season-allowed",
+		episodeNumber: 1,
+		title: "Allowed One",
+	});
+}
+
+function restoreStubs(): void {
+	for (const stub of stubs.splice(0).toReversed()) stub.restore();
+}
+
+afterAll(() => clearRateLimitBuckets());
+afterEach(restoreStubs);
+
+beforeEach(async () => {
+	clearRateLimitBuckets();
+	await seedCatalogBase();
 });
 
 function episodeRequest(query = "", id = "e-1", profileId = "profile-1"): Request {
@@ -123,13 +241,11 @@ async function seedManualSeasonOrder(): Promise<void> {
 }
 
 function refreshRequest(path: string, body?: unknown): Request {
+	const headers = body === undefined ? PROFILE_HEADERS : { ...PROFILE_HEADERS, "content-type": "application/json" };
+
 	return new Request(`http://localhost${path}`, {
 		method: "POST",
-		headers: {
-			authorization: "Bearer test",
-			"x-profile-id": "profile-1",
-			...(body === undefined ? {} : { "content-type": "application/json" }),
-		},
+		headers,
 		body: body === undefined ? null : JSON.stringify(body),
 	});
 }
@@ -395,14 +511,7 @@ test("include=state keeps an in-progress episode with a zero duration at a null 
 
 test("include=state follows the newest progress row across an episode's files when it is in progress", async () => {
 	stubSignedInSession("user-1");
-	await insertMediaFiles(client(), {
-		id: "mf-1b",
-		libraryId: "lib-tv",
-		metadataId: "show-1",
-		episodeId: "e-1",
-		filePath: "/tv/e1b.mkv",
-		fileName: "e1b.mkv",
-	});
+	await seedEpisodeMediaFile("mf-1b", "/tv/e1b.mkv", "e1b.mkv");
 	await insertPlaybackProgress(client(), [
 		{
 			profileId: "profile-1",
@@ -430,14 +539,7 @@ test("include=state follows the newest progress row across an episode's files wh
 
 test("include=state follows the newest progress row across an episode's files when it is completed", async () => {
 	stubSignedInSession("user-1");
-	await insertMediaFiles(client(), {
-		id: "mf-1b",
-		libraryId: "lib-tv",
-		metadataId: "show-1",
-		episodeId: "e-1",
-		filePath: "/tv/e1b.mkv",
-		fileName: "e1b.mkv",
-	});
+	await seedEpisodeMediaFile("mf-1b", "/tv/e1b.mkv", "e1b.mkv");
 	await insertPlaybackProgress(client(), [
 		{
 			profileId: "profile-1",
@@ -465,46 +567,7 @@ test("include=state follows the newest progress row across an episode's files wh
 
 test("include=state breaks an exact progress-time tie by the earlier-created file", async () => {
 	stubSignedInSession("user-1");
-	await insertMediaFiles(client(), [
-		{
-			id: "mf-a",
-			libraryId: "lib-tv",
-			metadataId: "show-1",
-			episodeId: "e-1",
-			filePath: "/tv/a.mkv",
-			fileName: "a.mkv",
-			createdAt: new Date("2026-01-02T00:00:00.000Z"),
-			updatedAt: new Date("2026-01-02T00:00:00.000Z"),
-		},
-		{
-			id: "mf-b",
-			libraryId: "lib-tv",
-			metadataId: "show-1",
-			episodeId: "e-1",
-			filePath: "/tv/b.mkv",
-			fileName: "b.mkv",
-			createdAt: new Date("2026-01-01T00:00:00.000Z"),
-			updatedAt: new Date("2026-01-01T00:00:00.000Z"),
-		},
-	]);
-	await insertPlaybackProgress(client(), [
-		{
-			profileId: "profile-1",
-			mediaFileId: "mf-a",
-			position: 250,
-			duration: 1000,
-			completed: false,
-			updatedAt: new Date("2026-01-02T00:00:00.000Z"),
-		},
-		{
-			profileId: "profile-1",
-			mediaFileId: "mf-b",
-			position: 750,
-			duration: 1000,
-			completed: false,
-			updatedAt: new Date("2026-01-02T00:00:00.000Z"),
-		},
-	]);
+	await seedTiedEpisodeFiles();
 
 	const response = await app.handle(episodeRequest("?include=state"));
 	const body = (await response.json()) as EpisodeBody;
@@ -613,17 +676,7 @@ test("include=state ignores progress on a file catalogued under another title", 
 
 test("include=state reads unwatched for an episode under a movie title", async () => {
 	stubSignedInSession("user-1");
-	await insertMetadata(client(), { id: "movie-1", stableKey: "movie-1", title: "Movie", type: "movie", releaseDate: "2026-01-01" });
-	await insertSeasons(client(), { id: "season-movie", stableKey: "season-movie", metadataId: "movie-1", seasonNumber: 1 });
-	await insertEpisodes(client(), { id: "e-movie", stableKey: "e-movie", seasonId: "season-movie", episodeNumber: 1, title: "MovEp" });
-	await insertMediaFiles(client(), {
-		id: "mf-movie",
-		libraryId: "lib-tv",
-		metadataId: "movie-1",
-		episodeId: "e-movie",
-		filePath: "/tv/movie.mkv",
-		fileName: "movie.mkv",
-	});
+	await seedMovieEpisode("/tv/movie.mkv", "movie.mkv");
 	await insertPlaybackProgress(client(), {
 		profileId: "profile-1",
 		mediaFileId: "mf-movie",
@@ -714,14 +767,12 @@ test("the separate refresh-image route is gone", async () => {
 
 test("include=images adds the episode's thumbnail", async () => {
 	stubs.push(stubSignedInSession("user-1"));
-	await client().insert(schema.images).values({ id: "img-ep", stableKey: "img-ep", localPath: "/img/ep.jpg", contentType: "image/jpeg" });
-	await client().update(schema.episodes).set({ imageId: "img-ep" }).where(eq(schema.episodes.id, "e-1"));
+	await seedEpisodeThumbnail();
 
-	const response = await app.handle(episodeRequest("?include=images"));
-	const body = (await response.json()) as { images?: Array<{ imageType: string; data: { id: string } | null }> };
+	const { status, images } = await readEpisodeImages("?include=images");
 
-	expect(response.status).toBe(200);
-	expect(body.images?.map((entry) => [entry.imageType, entry.data?.id])).toEqual([["thumbnail", "img-ep"]]);
+	expect(status).toBe(200);
+	expect(images).toEqual([["thumbnail", "img-ep"]]);
 });
 
 test("the episode list answers artwork and watch state with include, and prunes media files", async () => {
@@ -784,17 +835,7 @@ test("the episode list reads watch state per title in one page, including a movi
 		completed: true,
 		updatedAt: new Date("2026-01-05T00:00:00.000Z"),
 	});
-	await insertMetadata(client(), { id: "movie-1", stableKey: "movie-1", title: "Movie", type: "movie", releaseDate: "2026-01-01" });
-	await insertSeasons(client(), { id: "season-movie", stableKey: "season-movie", metadataId: "movie-1", seasonNumber: 1 });
-	await insertEpisodes(client(), { id: "e-movie", stableKey: "e-movie", seasonId: "season-movie", episodeNumber: 1, title: "MovEp" });
-	await insertMediaFiles(client(), {
-		id: "mf-movie",
-		libraryId: "lib-tv",
-		metadataId: "movie-1",
-		episodeId: "e-movie",
-		filePath: "/tv/movie-ep.mkv",
-		fileName: "movie-ep.mkv",
-	});
+	await seedMovieEpisode("/tv/movie-ep.mkv", "movie-ep.mkv");
 	await insertPlaybackProgress(client(), {
 		profileId: "profile-1",
 		mediaFileId: "mf-movie",
@@ -803,17 +844,10 @@ test("the episode list reads watch state per title in one page, including a movi
 		completed: false,
 	});
 
-	const response = await app.handle(
-		new Request("http://localhost/episodes?include=state", {
-			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
-		}),
-	);
-	const body = (await response.json()) as {
-		data: Array<{ id: string; state?: { status: string; progressPercent: number | null } }>;
-	};
+	const { status, data } = await readEpisodeStateList();
 
-	expect(response.status).toBe(200);
-	expect(Object.fromEntries(body.data.map((row) => [row.id, row.state]))).toEqual({
+	expect(status).toBe(200);
+	expect(Object.fromEntries(data.map((row) => [row.id, row.state]))).toEqual({
 		"e-1": { status: "in_progress", progressPercent: 50 },
 		"e-2": { status: "watched", progressPercent: null },
 		"e-movie": { status: "unwatched", progressPercent: null },
@@ -822,58 +856,12 @@ test("the episode list reads watch state per title in one page, including a movi
 
 test("the episode list breaks an exact progress-time tie by the earlier-created file", async () => {
 	stubs.push(stubSignedInSession("user-1"));
-	await insertMediaFiles(client(), [
-		{
-			id: "mf-a",
-			libraryId: "lib-tv",
-			metadataId: "show-1",
-			episodeId: "e-1",
-			filePath: "/tv/a.mkv",
-			fileName: "a.mkv",
-			createdAt: new Date("2026-01-02T00:00:00.000Z"),
-			updatedAt: new Date("2026-01-02T00:00:00.000Z"),
-		},
-		{
-			id: "mf-b",
-			libraryId: "lib-tv",
-			metadataId: "show-1",
-			episodeId: "e-1",
-			filePath: "/tv/b.mkv",
-			fileName: "b.mkv",
-			createdAt: new Date("2026-01-01T00:00:00.000Z"),
-			updatedAt: new Date("2026-01-01T00:00:00.000Z"),
-		},
-	]);
-	await insertPlaybackProgress(client(), [
-		{
-			profileId: "profile-1",
-			mediaFileId: "mf-a",
-			position: 250,
-			duration: 1000,
-			completed: false,
-			updatedAt: new Date("2026-01-02T00:00:00.000Z"),
-		},
-		{
-			profileId: "profile-1",
-			mediaFileId: "mf-b",
-			position: 750,
-			duration: 1000,
-			completed: false,
-			updatedAt: new Date("2026-01-02T00:00:00.000Z"),
-		},
-	]);
+	await seedTiedEpisodeFiles();
 
-	const response = await app.handle(
-		new Request("http://localhost/episodes?include=state", {
-			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
-		}),
-	);
-	const body = (await response.json()) as {
-		data: Array<{ id: string; state?: { status: string; progressPercent: number | null } }>;
-	};
-	const row = body.data.find((item) => item.id === "e-1");
+	const { status, data } = await readEpisodeStateList();
+	const row = data.find((item) => item.id === "e-1");
 
-	expect(response.status).toBe(200);
+	expect(status).toBe(200);
 	expect(row?.state).toEqual({ status: "in_progress", progressPercent: 75 });
 });
 
@@ -975,7 +963,7 @@ test("the episode list for a season without episodes answers an empty page", asy
 	const body = (await response.json()) as { data: unknown[]; total: number };
 
 	expect(response.status).toBe(200);
-	expect(body.data).toEqual([]);
+	expect(body.data).toHaveLength(0);
 	expect(body.total).toBe(0);
 });
 
@@ -1175,22 +1163,7 @@ test("a restricted profile's episode list keeps only the titles inside its ceili
 	stubSignedInSession("user-1");
 	await insertKidsPolicy();
 	await setShowRating("R");
-	await insertMetadata(client(), {
-		id: "show-allowed",
-		stableKey: "show-allowed",
-		title: "Allowed",
-		type: "tv_show",
-		releaseDate: "2026-01-01",
-		contentRating: "G",
-	});
-	await insertSeasons(client(), { id: "season-allowed", stableKey: "season-allowed", metadataId: "show-allowed", seasonNumber: 1 });
-	await insertEpisodes(client(), {
-		id: "e-allowed",
-		stableKey: "e-allowed",
-		seasonId: "season-allowed",
-		episodeNumber: 1,
-		title: "Allowed One",
-	});
+	await seedAllowedShow();
 
 	const response = await app.handle(episodeListRequest("fields=id", "profile-kids"));
 	const body = (await response.json()) as EpisodePageBody;
@@ -1225,12 +1198,10 @@ test("include=images reads the episode row once, reusing the row the detail read
 
 test("include=images still answers the thumbnail when fields dropped imageId from the row", async () => {
 	stubSignedInSession("user-1");
-	await client().insert(schema.images).values({ id: "img-ep", stableKey: "img-ep", localPath: "/img/ep.jpg", contentType: "image/jpeg" });
-	await client().update(schema.episodes).set({ imageId: "img-ep" }).where(eq(schema.episodes.id, "e-1"));
+	await seedEpisodeThumbnail();
 
-	const response = await app.handle(episodeRequest("?fields=id&include=images"));
-	const body = (await response.json()) as { images?: Array<{ imageType: string; data: { id: string } | null }> };
+	const { status, images } = await readEpisodeImages("?fields=id&include=images");
 
-	expect(response.status).toBe(200);
-	expect(body.images?.map((entry) => [entry.imageType, entry.data?.id])).toEqual([["thumbnail", "img-ep"]]);
+	expect(status).toBe(200);
+	expect(images).toEqual([["thumbnail", "img-ep"]]);
 });

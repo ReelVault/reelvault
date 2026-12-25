@@ -46,8 +46,79 @@ const patchContinueWatchingState = (metadataId: string, body: Record<string, unk
 		}),
 	);
 
-const stubs: MethodStub[] = [];
+type PlaybackProgressValues = typeof schema.playbackProgress.$inferInsert;
 const unregisterPolicies: Array<() => void> = [];
+
+async function seedViewerProfiles(): Promise<void> {
+	await client()
+		.insert(schema.users)
+		.values([{ id: "user-1", name: "User", email: "user@example.com", emailVerified: true }]);
+	await client()
+		.insert(schema.profiles)
+		.values([
+			{ id: "profile-1", userId: "user-1", name: "Ada" },
+			{ id: "profile-2", userId: "user-1", name: "Bob" },
+		]);
+}
+
+async function seedProgress(metadataId: string, filePath: string, overrides: Partial<PlaybackProgressValues> = {}): Promise<string> {
+	const fileId = await insertMovieMediaFile(client(), filePath, metadataId);
+	await insertPlaybackProgress(client(), {
+		profileId: "profile-1",
+		mediaFileId: fileId,
+		position: 400,
+		duration: 1000,
+		completed: false,
+		audioStreamIndex: null,
+		subtitleId: null,
+		...overrides,
+	});
+
+	return fileId;
+}
+
+function getContinueWatching(query = "", profileId = "profile-1"): Promise<Response> {
+	return app.handle(new Request(`http://localhost/me/continue-watching${query}`, { headers: authHeaders(profileId) }));
+}
+
+function registerDeniedPlugin(): void {
+	unregisterPolicies.push(
+		pluginAccessBus.register("test-plugin", {
+			id: "region-block",
+			beforeAccess: () => ({ allowed: false, code: "stream.region_blocked", message: "Not available in your region" }),
+		}),
+	);
+}
+
+async function seedWatchedFixture(options: {
+	metadataId: string;
+	historyId: string;
+	imageId: string;
+	filePath: string;
+	imagePath: string;
+}): Promise<void> {
+	const fileId = await insertMovieMediaFile(client(), options.filePath, options.metadataId);
+	await client()
+		.insert(schema.images)
+		.values({ id: options.imageId, stableKey: options.imageId, localPath: options.imagePath, contentType: "image/jpeg" });
+	await client().insert(schema.metadataImages).values({ metadataId: options.metadataId, imageId: options.imageId, imageType: "backdrop" });
+	await insertWatchedHistory(client(), {
+		id: options.historyId,
+		profileId: "profile-1",
+		mediaFileId: fileId,
+		durationWatched: 600,
+		isFullWatch: true,
+		watchedAt: new Date("2026-01-02T00:00:00.000Z"),
+	});
+}
+
+const MISSING_TITLE_ERROR = {
+	status: 404,
+	code: "entity.not_found",
+	params: { entityType: "Metadata", entityId: "meta-missing" },
+};
+
+const stubs: MethodStub[] = [];
 
 beforeEach(async () => {
 	// Each test gets a fresh database, so cached bodies from an earlier test must not be served.
@@ -55,13 +126,7 @@ beforeEach(async () => {
 	// The auth hot path caches profile rows process-wide; a fresh per-test database must not read a copy another test left behind.
 	profilesRepository.invalidateCached("profile-1");
 	profilesRepository.invalidateCached("profile-2");
-	await client().insert(schema.users).values({ id: "user-1", name: "User", email: "user@example.com", emailVerified: true });
-	await client()
-		.insert(schema.profiles)
-		.values([
-			{ id: "profile-1", userId: "user-1", name: "Ada" },
-			{ id: "profile-2", userId: "user-1", name: "Bob" },
-		]);
+	await seedViewerProfiles();
 });
 
 afterEach(() => {
@@ -106,18 +171,12 @@ test("a watched-history cursor rejects a page beyond the first", async () => {
 
 test("GET /me/watched-history answers only the core keys by default and adds the asked metadata or backdrop fragment", async () => {
 	stubs.push(stubSignedInSession("user-1"));
-	const fileId = await insertMovieMediaFile(client(), "/media/history.mkv", "meta-history");
-	await client()
-		.insert(schema.images)
-		.values({ id: "img-backdrop", stableKey: "img-backdrop", localPath: "/img/backdrop.jpg", contentType: "image/jpeg" });
-	await client().insert(schema.metadataImages).values({ metadataId: "meta-history", imageId: "img-backdrop", imageType: "backdrop" });
-	await insertWatchedHistory(client(), {
-		id: "history-1",
-		profileId: "profile-1",
-		mediaFileId: fileId,
-		durationWatched: 600,
-		isFullWatch: true,
-		watchedAt: new Date("2026-01-02T00:00:00.000Z"),
+	await seedWatchedFixture({
+		metadataId: "meta-history",
+		historyId: "history-1",
+		imageId: "img-backdrop",
+		filePath: "/media/history.mkv",
+		imagePath: "/img/backdrop.jpg",
 	});
 	const headers = { authorization: "Bearer test", "x-profile-id": "profile-1" };
 	const read = async (query: string) => {
@@ -156,18 +215,12 @@ test("GET /me/watched-history answers only the core keys by default and adds the
 
 test("GET /me/watched-history answers the episode, season and backdrop fragments only when included", async () => {
 	stubs.push(stubSignedInSession("user-1"));
-	const fileId = await insertMovieMediaFile(client(), "/media/fragments.mkv", "meta-fragments");
-	await client()
-		.insert(schema.images)
-		.values({ id: "img-fragments", stableKey: "img-fragments", localPath: "/img/fragments.jpg", contentType: "image/jpeg" });
-	await client().insert(schema.metadataImages).values({ metadataId: "meta-fragments", imageId: "img-fragments", imageType: "backdrop" });
-	await insertWatchedHistory(client(), {
-		id: "history-fragments",
-		profileId: "profile-1",
-		mediaFileId: fileId,
-		durationWatched: 600,
-		isFullWatch: true,
-		watchedAt: new Date("2026-01-02T00:00:00.000Z"),
+	await seedWatchedFixture({
+		metadataId: "meta-fragments",
+		historyId: "history-fragments",
+		imageId: "img-fragments",
+		filePath: "/media/fragments.mkv",
+		imagePath: "/img/fragments.jpg",
 	});
 	const headers = { authorization: "Bearer test", "x-profile-id": "profile-1" };
 	const read = async (query: string) => {
@@ -240,12 +293,7 @@ test("GET /me/watched-history refuses an unknown include name with validation.in
 
 test("media-file preferences are refused for a media file the stream-access policy denies", async () => {
 	stubs.push(stubSignedInSession("user-1"));
-	unregisterPolicies.push(
-		pluginAccessBus.register("test-plugin", {
-			id: "region-block",
-			beforeAccess: () => ({ allowed: false, code: "stream.region_blocked", message: "Not available in your region" }),
-		}),
-	);
+	registerDeniedPlugin();
 
 	const response = await app.handle(
 		new Request("http://localhost/me/media-files/media-file-1/preferences", {
@@ -261,22 +309,12 @@ test("continue watching refuses a limit outside the 1–50 bounds and accepts th
 	stubs.push(stubSignedInSession("user-1"));
 
 	for (const query of ["?limit=0", "?limit=51"]) {
-		const response = await app.handle(
-			new Request(`http://localhost/me/continue-watching${query}`, {
-				headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
-			}),
-		);
-
+		const response = await getContinueWatching(query);
 		expect(response.status).toBe(400);
 		expect(await response.json()).toMatchObject({ code: "validation.invalid_request" });
 	}
 	for (const query of ["?limit=1", "?limit=50"]) {
-		const response = await app.handle(
-			new Request(`http://localhost/me/continue-watching${query}`, {
-				headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
-			}),
-		);
-
+		const response = await getContinueWatching(query);
 		expect(response.status).toBe(200);
 	}
 });
@@ -285,12 +323,7 @@ test("continue watching refuses an unknown sort key or direction", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 
 	for (const query of ["?sortBy=bogus", "?sortOrder=sideways"]) {
-		const response = await app.handle(
-			new Request(`http://localhost/me/continue-watching${query}`, {
-				headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
-			}),
-		);
-
+		const response = await getContinueWatching(query);
 		expect(response.status).toBe(400);
 		expect(await response.json()).toMatchObject({ code: "validation.invalid_request" });
 	}
@@ -312,40 +345,34 @@ test("pin and unpin change only the active profile's continue watching response"
 	}
 	const headers = { authorization: "Bearer test", "x-profile-id": "profile-1" };
 	const read = async (profileId: string) => {
-		const response = await app.handle(
-			new Request("http://localhost/me/continue-watching", { headers: { ...headers, "x-profile-id": profileId } }),
-		);
-
-		expect(response.status).toBe(200);
+		const response = await getContinueWatching("", profileId);
 		const body = (await response.json()) as { data: Array<{ metadata: { id: string }; pinned: boolean }> };
-		expect(body.data).toHaveLength(1);
 
-		return body.data[0];
+		return { status: response.status, data: body.data };
 	};
 
 	const pinned = await app.handle(new Request("http://localhost/me/continue-watching/meta-pinned/pin", { method: "PUT", headers }));
 	expect(pinned.status).toBe(204);
-	expect(await read("profile-1")).toMatchObject({ metadata: { id: "meta-pinned" }, pinned: true });
-	expect(await read("profile-2")).toMatchObject({ metadata: { id: "meta-pinned" }, pinned: false });
+	const pinnedProfileOne = await read("profile-1");
+	const pinnedProfileTwo = await read("profile-2");
+	expect(pinnedProfileOne.status).toBe(200);
+	expect(pinnedProfileOne.data).toHaveLength(1);
+	expect(pinnedProfileOne.data[0]).toMatchObject({ metadata: { id: "meta-pinned" }, pinned: true });
+	expect(pinnedProfileTwo.status).toBe(200);
+	expect(pinnedProfileTwo.data).toHaveLength(1);
+	expect(pinnedProfileTwo.data[0]).toMatchObject({ metadata: { id: "meta-pinned" }, pinned: false });
 
 	const unpinned = await app.handle(new Request("http://localhost/me/continue-watching/meta-pinned/pin", { method: "DELETE", headers }));
 	expect(unpinned.status).toBe(204);
-	expect(await read("profile-1")).toMatchObject({ metadata: { id: "meta-pinned" }, pinned: false });
+	const unpinnedProfileOne = await read("profile-1");
+	expect(unpinnedProfileOne.status).toBe(200);
+	expect(unpinnedProfileOne.data).toHaveLength(1);
+	expect(unpinnedProfileOne.data[0]).toMatchObject({ metadata: { id: "meta-pinned" }, pinned: false });
 });
 
 test("PATCH /me/continue-watching/:metadataId with dismissed true hides the title and keeps its resume position", async () => {
 	stubs.push(stubSignedInSession("user-1"));
-	const fileId = await insertMovieMediaFile(client(), "/media/patch-dismiss.mp4", "meta-patch-dismiss");
-	await insertPlaybackProgress(client(), {
-		profileId: "profile-1",
-		mediaFileId: fileId,
-		position: 400,
-		duration: 1000,
-		completed: false,
-		audioStreamIndex: null,
-		subtitleId: null,
-		updatedAt: new Date("2020-01-02T00:00:00Z"),
-	});
+	await seedProgress("meta-patch-dismiss", "/media/patch-dismiss.mp4", { updatedAt: new Date("2020-01-02T00:00:00Z") });
 	const headers = authHeaders("profile-1");
 
 	const response = await patchContinueWatchingState("meta-patch-dismiss", { dismissed: true });
@@ -379,15 +406,7 @@ test("PATCH /me/continue-watching/:metadataId with dismissed true hides the titl
 
 test("PATCH /me/continue-watching/:metadataId with dismissed false restores a paused title to the active list", async () => {
 	stubs.push(stubSignedInSession("user-1"));
-	const fileId = await insertMovieMediaFile(client(), "/media/patch-restore.mp4", "meta-patch-restore");
-	await insertPlaybackProgress(client(), {
-		profileId: "profile-1",
-		mediaFileId: fileId,
-		position: 400,
-		duration: 1000,
-		completed: false,
-		audioStreamIndex: null,
-		subtitleId: null,
+	await seedProgress("meta-patch-restore", "/media/patch-restore.mp4", {
 		updatedAt: new Date("2026-01-02T00:00:00Z"),
 		dismissedAt: new Date("2026-01-03T04:05:06Z"),
 	});
@@ -408,16 +427,7 @@ test("PATCH /me/continue-watching/:metadataId with dismissed false restores a pa
 
 test("PATCH /me/continue-watching/:metadataId with pinned true pins the title and pinned false unpins it", async () => {
 	stubs.push(stubSignedInSession("user-1"));
-	const fileId = await insertMovieMediaFile(client(), "/media/patch-pin.mp4", "meta-patch-pin");
-	await insertPlaybackProgress(client(), {
-		profileId: "profile-1",
-		mediaFileId: fileId,
-		position: 400,
-		duration: 1000,
-		completed: false,
-		audioStreamIndex: null,
-		subtitleId: null,
-	});
+	await seedProgress("meta-patch-pin", "/media/patch-pin.mp4");
 	const readPinned = async () => {
 		const response = await app.handle(new Request("http://localhost/me/continue-watching", { headers: authHeaders("profile-1") }));
 		const body = (await response.json()) as { data: Array<{ pinned: boolean }> };
@@ -440,16 +450,7 @@ test("PATCH /me/continue-watching/:metadataId with pinned true pins the title an
 
 test("PATCH /me/continue-watching/:metadataId refuses an empty body and changes nothing", async () => {
 	stubs.push(stubSignedInSession("user-1"));
-	const fileId = await insertMovieMediaFile(client(), "/media/patch-empty.mp4", "meta-patch-empty");
-	await insertPlaybackProgress(client(), {
-		profileId: "profile-1",
-		mediaFileId: fileId,
-		position: 400,
-		duration: 1000,
-		completed: false,
-		audioStreamIndex: null,
-		subtitleId: null,
-	});
+	await seedProgress("meta-patch-empty", "/media/patch-empty.mp4");
 
 	const response = await patchContinueWatchingState("meta-patch-empty", {});
 	const body = (await response.json()) as { code: string };
@@ -473,28 +474,14 @@ test("PATCH /me/continue-watching/:metadataId answers 404 for a title that does 
 		progressRows: await selectPlaybackProgress(client()),
 	}).toEqual({
 		status: 404,
-		body: expect.objectContaining({
-			status: 404,
-			code: "entity.not_found",
-			params: { entityType: "Metadata", entityId: "meta-missing" },
-		}),
+		body: expect.objectContaining(MISSING_TITLE_ERROR),
 		progressRows: [],
 	});
 });
 
 test("PATCH /me/continue-watching/:metadataId with dismissed and pinned together hides the title pinned", async () => {
 	stubs.push(stubSignedInSession("user-1"));
-	const fileId = await insertMovieMediaFile(client(), "/media/patch-combined.mp4", "meta-patch-combined");
-	await insertPlaybackProgress(client(), {
-		profileId: "profile-1",
-		mediaFileId: fileId,
-		position: 400,
-		duration: 1000,
-		completed: false,
-		audioStreamIndex: null,
-		subtitleId: null,
-		updatedAt: new Date("2020-01-02T00:00:00Z"),
-	});
+	await seedProgress("meta-patch-combined", "/media/patch-combined.mp4", { updatedAt: new Date("2020-01-02T00:00:00Z") });
 	const headers = authHeaders("profile-1");
 
 	const response = await patchContinueWatchingState("meta-patch-combined", { dismissed: true, pinned: true });
@@ -521,15 +508,7 @@ test("PATCH /me/continue-watching/:metadataId with dismissed and pinned together
 
 test("PATCH /me/continue-watching/:metadataId with dismissed and pinned false restores the title unpinned", async () => {
 	stubs.push(stubSignedInSession("user-1"));
-	const fileId = await insertMovieMediaFile(client(), "/media/patch-restore-pin.mp4", "meta-patch-restore-pin");
-	await insertPlaybackProgress(client(), {
-		profileId: "profile-1",
-		mediaFileId: fileId,
-		position: 400,
-		duration: 1000,
-		completed: false,
-		audioStreamIndex: null,
-		subtitleId: null,
+	await seedProgress("meta-patch-restore-pin", "/media/patch-restore-pin.mp4", {
 		updatedAt: new Date("2026-01-02T00:00:00Z"),
 		dismissedAt: new Date("2026-01-03T04:05:06Z"),
 	});
@@ -666,44 +645,19 @@ test("DELETE /me/continue-watching/:metadataId answers 404 for a title that does
 
 	const response = await app.handle(new Request("http://localhost/me/continue-watching/meta-missing", { method: "DELETE", headers }));
 
-	expect({
-		status: response.status,
-		body: await response.json(),
-		progressRows: await selectPlaybackProgress(client()),
-	}).toEqual({
-		status: 404,
-		body: expect.objectContaining({
-			status: 404,
-			code: "entity.not_found",
-			params: { entityType: "Metadata", entityId: "meta-missing" },
-		}),
-		progressRows: [],
-	});
+	expect(response.status).toBe(404);
+	expect(await response.json()).toMatchObject(MISSING_TITLE_ERROR);
+	expect(await selectPlaybackProgress(client())).toEqual([]);
 });
 
 test("continue watching lists a paused title with its stamp only when includeDismissed is set", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 	const headers = { authorization: "Bearer test", "x-profile-id": "profile-1" };
-	const progress = {
-		position: 400,
-		duration: 1000,
-		completed: false,
-		audioStreamIndex: null,
-		subtitleId: null,
-	};
-	const pausedFile = await insertMovieMediaFile(client(), "/media/paused.mp4", "meta-paused");
-	await insertPlaybackProgress(client(), {
-		...progress,
-		profileId: "profile-1",
-		mediaFileId: pausedFile,
+	await seedProgress("meta-paused", "/media/paused.mp4", {
 		updatedAt: new Date("2026-01-02T00:00:00Z"),
 		dismissedAt: new Date("2026-01-03T04:05:06Z"),
 	});
-	const activeFile = await insertMovieMediaFile(client(), "/media/active.mp4", "meta-active");
-	await insertPlaybackProgress(client(), {
-		...progress,
-		profileId: "profile-1",
-		mediaFileId: activeFile,
+	await seedProgress("meta-active", "/media/active.mp4", {
 		updatedAt: new Date("2026-01-04T00:00:00Z"),
 	});
 
@@ -730,16 +684,7 @@ test("continue watching lists a paused title with its stamp only when includeDis
 
 test("includeDismissed=false keeps the default continue watching set", async () => {
 	stubs.push(stubSignedInSession("user-1"));
-	const fileId = await insertMovieMediaFile(client(), "/media/default.mp4", "meta-default");
-	await insertPlaybackProgress(client(), {
-		profileId: "profile-1",
-		mediaFileId: fileId,
-		position: 400,
-		duration: 1000,
-		completed: false,
-		audioStreamIndex: null,
-		subtitleId: null,
-	});
+	await seedProgress("meta-default", "/media/default.mp4");
 
 	const response = await app.handle(
 		new Request("http://localhost/me/continue-watching?includeDismissed=false", {
@@ -836,16 +781,7 @@ test("GET /me/playback-progress projects the requested progress keys and answers
 
 test("GET /me/playback-progress answers only the core keys by default and adds the asked fileProgress or episodes fragment", async () => {
 	stubs.push(stubSignedInSession("user-1"));
-	const fileId = await insertMovieMediaFile(client(), "/media/progress-include.mkv", "meta-progress-include");
-	await insertPlaybackProgress(client(), {
-		profileId: "profile-1",
-		mediaFileId: fileId,
-		position: 400,
-		duration: 1000,
-		completed: false,
-		audioStreamIndex: null,
-		subtitleId: null,
-	});
+	const fileId = await seedProgress("meta-progress-include", "/media/progress-include.mkv");
 	const headers = { authorization: "Bearer test", "x-profile-id": "profile-1" };
 	const read = async (query: string) => {
 		const response = await app.handle(
@@ -897,15 +833,7 @@ test("GET /me/playback-progress answers only the core keys by default and adds t
 
 test("GET /me/playback-progress answers no fileProgress for fields naming it without the include and the fragment with it", async () => {
 	stubs.push(stubSignedInSession("user-1"));
-	const fileId = await insertMovieMediaFile(client(), "/media/progress-fields-include.mkv", "meta-progress-fields-include");
-	await insertPlaybackProgress(client(), {
-		profileId: "profile-1",
-		mediaFileId: fileId,
-		position: 400,
-		duration: 1000,
-		completed: false,
-		audioStreamIndex: null,
-		subtitleId: null,
+	const fileId = await seedProgress("meta-progress-fields-include", "/media/progress-fields-include.mkv", {
 		updatedAt: new Date("2026-01-02T00:00:00.000Z"),
 	});
 	const headers = { authorization: "Bearer test", "x-profile-id": "profile-1" };

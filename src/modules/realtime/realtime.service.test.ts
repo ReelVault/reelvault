@@ -58,6 +58,84 @@ const ROOM_CHAT = '{"roomId":"watch-1","type":"chat","data":{"text":"hi"}}';
 let service: RealtimeService;
 const activeStubs: MethodStub[] = [];
 
+type RecordingSocket = ReturnType<typeof recordingSocket>;
+type RecordingSocketHandle = RecordingSocket["socket"];
+type CloseRecord = RecordingSocket["closes"][number];
+
+function compactFrame(type: string, seq: number, data: unknown) {
+	return { version: 1, type, seq, timestamp: FIXED_TIMESTAMP, data };
+}
+
+function legacyFrame(type: string, seq: number, data: unknown) {
+	return {
+		version: 1,
+		type,
+		seq,
+		timestamp: FIXED_TIMESTAMP,
+		data,
+		payload: data,
+		occurredAt: FIXED_TIMESTAMP,
+	};
+}
+
+function resyncComplete(seq: number) {
+	return { type: "resync.complete", version: 1, seq, occurredAt: FIXED_TIMESTAMP };
+}
+
+function resetFrame(seq: number, occurredAt = FIXED_TIMESTAMP) {
+	return { type: "resync.reset", version: 1, seq, reason: "gap", occurredAt };
+}
+
+function registerWithResync(
+	connectionId: string,
+	socket: RecordingSocketHandle,
+	options: { profileId?: string; compact?: boolean; since?: number; scope?: string } = {},
+): void {
+	service.register({
+		connectionId,
+		userId: "user-1",
+		...(options.profileId === undefined ? {} : { profileId: options.profileId }),
+		...(options.compact ? { compact: true } : {}),
+		socket,
+		resync: {
+			since: options.since ?? 0,
+			...(options.scope === undefined ? {} : { scope: options.scope }),
+		},
+	});
+}
+
+function actOnFirstFrame(recording: RecordingSocket, frameType: string, action: () => void): () => boolean {
+	const send = recording.socket.send;
+	let fired = false;
+	recording.socket.send = (message: string) => {
+		const result = send(message);
+		if (!fired && JSON.parse(message).type === frameType) {
+			fired = true;
+			action();
+		}
+
+		return result;
+	};
+
+	return () => fired;
+}
+
+function dropResetSocket(sent: string[], closes: CloseRecord[], onFrame?: (type: string) => void) {
+	return {
+		send: (message: string) => {
+			const type = JSON.parse(message).type;
+			if (onFrame) onFrame(type);
+			if (type === "resync.reset") return 0;
+			sent.push(message);
+
+			return 1;
+		},
+		close: (code?: number, reason?: string) => {
+			closes.push({ code, reason });
+		},
+	};
+}
+
 beforeEach(() => {
 	service = new RealtimeService();
 });
@@ -395,20 +473,8 @@ describe("RealtimeService negotiated compact envelopes", () => {
 
 		service.broadcast("notification:created", { id: "n1" });
 
-		expect(compact.messages.map((message) => JSON.parse(message))).toEqual([
-			{ version: 1, type: "notification:created", seq: 1, timestamp: FIXED_TIMESTAMP, data: { id: "n1" } },
-		]);
-		expect(legacy.messages.map((message) => JSON.parse(message))).toEqual([
-			{
-				version: 1,
-				type: "notification:created",
-				seq: 1,
-				timestamp: FIXED_TIMESTAMP,
-				data: { id: "n1" },
-				payload: { id: "n1" },
-				occurredAt: FIXED_TIMESTAMP,
-			},
-		]);
+		expect(compact.messages.map((message) => JSON.parse(message))).toEqual([compactFrame("notification:created", 1, { id: "n1" })]);
+		expect(legacy.messages.map((message) => JSON.parse(message))).toEqual([legacyFrame("notification:created", 1, { id: "n1" })]);
 	});
 
 	test("replays the shared buffer to both shapes in sequence order", () => {
@@ -435,30 +501,14 @@ describe("RealtimeService negotiated compact envelopes", () => {
 		});
 
 		expect(compact.messages.map((message) => JSON.parse(message))).toEqual([
-			{ version: 1, type: "notification:created", seq: 1, timestamp: FIXED_TIMESTAMP, data: { id: "n1" } },
-			{ version: 1, type: "notification:created", seq: 2, timestamp: FIXED_TIMESTAMP, data: { id: "n2" } },
-			{ type: "resync.complete", version: 1, seq: 2, occurredAt: FIXED_TIMESTAMP },
+			compactFrame("notification:created", 1, { id: "n1" }),
+			compactFrame("notification:created", 2, { id: "n2" }),
+			resyncComplete(2),
 		]);
 		expect(legacy.messages.map((message) => JSON.parse(message))).toEqual([
-			{
-				version: 1,
-				type: "notification:created",
-				seq: 1,
-				timestamp: FIXED_TIMESTAMP,
-				data: { id: "n1" },
-				payload: { id: "n1" },
-				occurredAt: FIXED_TIMESTAMP,
-			},
-			{
-				version: 1,
-				type: "notification:created",
-				seq: 2,
-				timestamp: FIXED_TIMESTAMP,
-				data: { id: "n2" },
-				payload: { id: "n2" },
-				occurredAt: FIXED_TIMESTAMP,
-			},
-			{ type: "resync.complete", version: 1, seq: 2, occurredAt: FIXED_TIMESTAMP },
+			legacyFrame("notification:created", 1, { id: "n1" }),
+			legacyFrame("notification:created", 2, { id: "n2" }),
+			resyncComplete(2),
 		]);
 	});
 
@@ -884,43 +934,13 @@ describe("RealtimeService resync replay", () => {
 		service.unregister("conn-1");
 
 		const replay = recordingSocket();
-		service.register({
-			connectionId: "conn-2",
-			userId: "user-1",
-			profileId: "profile-1",
-			socket: replay.socket,
-			resync: { since: 0, scope: "profile:profile-1" },
-		});
+		registerWithResync("conn-2", replay.socket, { profileId: "profile-1", scope: "profile:profile-1" });
 
 		expect(replay.messages.map((message) => JSON.parse(message))).toEqual([
-			{
-				version: 1,
-				type: "notification:created",
-				seq: 1,
-				timestamp: FIXED_TIMESTAMP,
-				data: { id: "n1" },
-				payload: { id: "n1" },
-				occurredAt: FIXED_TIMESTAMP,
-			},
-			{
-				version: 1,
-				type: "notification:created",
-				seq: 2,
-				timestamp: FIXED_TIMESTAMP,
-				data: { id: "n2" },
-				payload: { id: "n2" },
-				occurredAt: FIXED_TIMESTAMP,
-			},
-			{
-				version: 1,
-				type: "plugin:enabled",
-				seq: 3,
-				timestamp: FIXED_TIMESTAMP,
-				data: {},
-				payload: {},
-				occurredAt: FIXED_TIMESTAMP,
-			},
-			{ type: "resync.complete", version: 1, seq: 3, occurredAt: FIXED_TIMESTAMP },
+			legacyFrame("notification:created", 1, { id: "n1" }),
+			legacyFrame("notification:created", 2, { id: "n2" }),
+			legacyFrame("plugin:enabled", 3, {}),
+			resyncComplete(3),
 		]);
 	});
 
@@ -930,13 +950,7 @@ describe("RealtimeService resync replay", () => {
 		service.sendToProfile("profile-1", "notification:created", { id: "own-profile" });
 
 		const replay = recordingSocket();
-		service.register({
-			connectionId: "conn-2",
-			userId: "user-1",
-			profileId: "profile-1",
-			socket: replay.socket,
-			resync: { since: 0, scope: "profile:profile-1" },
-		});
+		registerWithResync("conn-2", replay.socket, { profileId: "profile-1", scope: "profile:profile-1" });
 
 		const frames = replay.messages.map((message) => JSON.parse(message));
 		expect(frames.map((frame: { type: string }) => frame.type)).toEqual(["notification:created", "resync.complete"]);
@@ -1049,13 +1063,7 @@ describe("RealtimeService resync gaps", () => {
 		for (let index = 0; index < 501; index++) service.broadcast("plugin:enabled", {});
 
 		const replay = recordingSocket();
-		service.register({
-			connectionId: "conn-gap",
-			userId: "user-1",
-			profileId: "profile-1",
-			socket: replay.socket,
-			resync: { since: 0, scope: "profile:profile-1" },
-		});
+		registerWithResync("conn-gap", replay.socket, { profileId: "profile-1", scope: "profile:profile-1" });
 
 		expect(replay.messages.map((message) => JSON.parse(message))).toEqual([
 			{ type: "resync.reset", version: 1, seq: 501, reason: "gap", occurredAt: FIXED_TIMESTAMP },
@@ -1070,13 +1078,7 @@ describe("RealtimeService resync gaps", () => {
 		service.broadcast("plugin:enabled", {});
 
 		const replay = recordingSocket();
-		service.register({
-			connectionId: "conn-stale",
-			userId: "user-1",
-			profileId: "profile-1",
-			socket: replay.socket,
-			resync: { since: 0, scope: "profile:profile-1" },
-		});
+		registerWithResync("conn-stale", replay.socket, { profileId: "profile-1", scope: "profile:profile-1" });
 
 		expect(replay.messages.map((message) => JSON.parse(message))).toEqual([
 			{ type: "resync.reset", version: 1, seq: 2, reason: "gap", occurredAt: "2023-11-14T22:18:20.001Z" },
@@ -1122,18 +1124,8 @@ describe("RealtimeService resync gaps", () => {
 				warnings.push(args);
 			}),
 		);
-		const socket = {
-			send: (message: string) => {
-				// The gap reset is the one frame this socket cannot take.
-				if (JSON.parse(message).type === "resync.reset") return 0;
-				sent.push(message);
-
-				return 1;
-			},
-			close: (code?: number, reason?: string) => {
-				closes.push({ code, reason });
-			},
-		};
+		// The gap reset is the one frame this socket cannot take.
+		const socket = dropResetSocket(sent, closes);
 
 		service.register({ connectionId: "conn-gap-reset-drop", userId: "user-1", socket, resync: { since: 0 } });
 
@@ -1176,24 +1168,8 @@ describe("RealtimeService replay boundary", () => {
 		service.sendToProfile("profile-1", "notification:created", { id: "before" });
 
 		const replay = recordingSocket();
-		const send = replay.socket.send;
-		let emitted = false;
-		replay.socket.send = (message: string) => {
-			const result = send(message);
-			if (!emitted && JSON.parse(message).type === "notification:created") {
-				emitted = true;
-				service.broadcast("plugin:enabled", {});
-			}
-
-			return result;
-		};
-		service.register({
-			connectionId: "conn-live",
-			userId: "user-1",
-			profileId: "profile-1",
-			socket: replay.socket,
-			resync: { since: 0, scope: "profile:profile-1" },
-		});
+		const emitted = actOnFirstFrame(replay, "notification:created", () => service.broadcast("plugin:enabled", {}));
+		registerWithResync("conn-live", replay.socket, { profileId: "profile-1", scope: "profile:profile-1" });
 
 		const frames = replay.messages.map((message) => JSON.parse(message));
 		expect(frames.map((frame: { type: string; seq?: number }) => ({ type: frame.type, seq: frame.seq }))).toEqual([
@@ -1201,7 +1177,7 @@ describe("RealtimeService replay boundary", () => {
 			{ type: "resync.complete", seq: 1 },
 			{ type: "plugin:enabled", seq: 2 },
 		]);
-		expect(emitted).toBe(true);
+		expect(emitted()).toBe(true);
 	});
 
 	test("sends only the completion marker when the cursor is already current", () => {
@@ -1292,24 +1268,8 @@ describe("RealtimeService replay snapshot while trimming", () => {
 		for (let index = 0; index < 500; index++) service.broadcast("plugin:enabled", {});
 
 		const replay = recordingSocket();
-		const send = replay.socket.send;
-		let emitted = false;
-		replay.socket.send = (message: string) => {
-			const result = send(message);
-			if (!emitted && JSON.parse(message).type === "plugin:enabled") {
-				emitted = true;
-				service.broadcast("plugin:enabled", {});
-			}
-
-			return result;
-		};
-		service.register({
-			connectionId: "conn-snapshot-trim",
-			userId: "user-1",
-			compact: true,
-			socket: replay.socket,
-			resync: { since: 0 },
-		});
+		const emitted = actOnFirstFrame(replay, "plugin:enabled", () => service.broadcast("plugin:enabled", {}));
+		registerWithResync("conn-snapshot-trim", replay.socket, { compact: true });
 
 		const frames = replay.messages.map((message) => JSON.parse(message));
 		expect(frames).toHaveLength(502);
@@ -1317,7 +1277,7 @@ describe("RealtimeService replay snapshot while trimming", () => {
 		expect(frames[499]).toEqual({ version: 1, type: "plugin:enabled", seq: 500, timestamp: FIXED_TIMESTAMP, data: {} });
 		expect(frames[500]).toEqual({ type: "resync.complete", version: 1, seq: 500, occurredAt: FIXED_TIMESTAMP });
 		expect(frames[501]).toEqual({ version: 1, type: "plugin:enabled", seq: 501, timestamp: FIXED_TIMESTAMP, data: {} });
-		expect(emitted).toBe(true);
+		expect(emitted()).toBe(true);
 	});
 
 	test("keeps addressing snapshot frames when the emit during replay compacts the buffer", () => {
@@ -1327,24 +1287,8 @@ describe("RealtimeService replay snapshot while trimming", () => {
 		for (let index = 0; index < 1011; index++) service.broadcast("plugin:enabled", {});
 
 		const replay = recordingSocket();
-		const send = replay.socket.send;
-		let emitted = false;
-		replay.socket.send = (message: string) => {
-			const result = send(message);
-			if (!emitted && JSON.parse(message).type === "plugin:enabled") {
-				emitted = true;
-				service.broadcast("plugin:enabled", {});
-			}
-
-			return result;
-		};
-		service.register({
-			connectionId: "conn-compact-replay",
-			userId: "user-1",
-			compact: true,
-			socket: replay.socket,
-			resync: { since: 511 },
-		});
+		const emitted = actOnFirstFrame(replay, "plugin:enabled", () => service.broadcast("plugin:enabled", {}));
+		registerWithResync("conn-compact-replay", replay.socket, { compact: true, since: 511 });
 
 		const frames = replay.messages.map((message) => JSON.parse(message));
 		expect(frames).toHaveLength(502);
@@ -1353,7 +1297,7 @@ describe("RealtimeService replay snapshot while trimming", () => {
 		expect(frames[499]).toEqual({ version: 1, type: "plugin:enabled", seq: 1011, timestamp: FIXED_TIMESTAMP, data: {} });
 		expect(frames[500]).toEqual({ type: "resync.complete", version: 1, seq: 1011, occurredAt: FIXED_TIMESTAMP });
 		expect(frames[501]).toEqual({ version: 1, type: "plugin:enabled", seq: 1012, timestamp: FIXED_TIMESTAMP, data: {} });
-		expect(emitted).toBe(true);
+		expect(emitted()).toBe(true);
 	});
 });
 
@@ -1384,46 +1328,14 @@ describe("RealtimeService resync duplicate-sequence boundary", () => {
 		});
 
 		expect(atDuplicate2.messages.map((message) => JSON.parse(message))).toEqual([
-			{
-				version: 1,
-				type: "notification:created",
-				seq: 3,
-				timestamp: FIXED_TIMESTAMP,
-				data: { id: "mid" },
-				payload: { id: "mid" },
-				occurredAt: FIXED_TIMESTAMP,
-			},
-			{
-				version: 1,
-				type: "plugin:org.example:room",
-				seq: 4,
-				timestamp: FIXED_TIMESTAMP,
-				data: { roomId: "watch-1", type: "chat", data: { text: "hi" } },
-				payload: { roomId: "watch-1", type: "chat", data: { text: "hi" } },
-				occurredAt: FIXED_TIMESTAMP,
-			},
-			{
-				version: 1,
-				type: "notification:created",
-				seq: 5,
-				timestamp: FIXED_TIMESTAMP,
-				data: { id: "own" },
-				payload: { id: "own" },
-				occurredAt: FIXED_TIMESTAMP,
-			},
-			{ type: "resync.complete", version: 1, seq: 5, occurredAt: FIXED_TIMESTAMP },
+			legacyFrame("notification:created", 3, { id: "mid" }),
+			legacyFrame("plugin:org.example:room", 4, { roomId: "watch-1", type: "chat", data: { text: "hi" } }),
+			legacyFrame("notification:created", 5, { id: "own" }),
+			resyncComplete(5),
 		]);
 		expect(atDuplicate4.messages.map((message) => JSON.parse(message))).toEqual([
-			{
-				version: 1,
-				type: "notification:created",
-				seq: 5,
-				timestamp: FIXED_TIMESTAMP,
-				data: { id: "own" },
-				payload: { id: "own" },
-				occurredAt: FIXED_TIMESTAMP,
-			},
-			{ type: "resync.complete", version: 1, seq: 5, occurredAt: FIXED_TIMESTAMP },
+			legacyFrame("notification:created", 5, { id: "own" }),
+			resyncComplete(5),
 		]);
 	});
 
@@ -1599,31 +1511,16 @@ describe("RealtimeService resync queue overflow", () => {
 		service.broadcast("plugin:enabled", {});
 
 		const replay = recordingSocket();
-		const send = replay.socket.send;
-		let burstSent = false;
-		replay.socket.send = (message: string) => {
-			const result = send(message);
-			if (!burstSent && JSON.parse(message).type === "plugin:enabled") {
-				burstSent = true;
-				// 2,001 live events arrive while the replay is in progress. The
-				// 2,001st crosses the message bound and must reset the client.
-				for (let index = 0; index < 2_001; index++) service.broadcast("plugin:enabled", {});
-			}
-
-			return result;
-		};
-
-		service.register({
-			connectionId: "conn-count",
-			userId: "user-1",
-			socket: replay.socket,
-			resync: { since: 0 },
+		// 2,001 live events arrive while the replay is in progress. The
+		// 2,001st crosses the message bound and must reset the client.
+		actOnFirstFrame(replay, "plugin:enabled", () => {
+			for (let index = 0; index < 2_001; index++) service.broadcast("plugin:enabled", {});
 		});
 
+		registerWithResync("conn-count", replay.socket);
+
 		const frames = replay.messages.map((message) => JSON.parse(message));
-		expect(frames.filter((frame: { type: string }) => frame.type === "resync.reset")).toEqual([
-			{ type: "resync.reset", version: 1, seq: 1, reason: "gap", occurredAt: FIXED_TIMESTAMP },
-		]);
+		expect(frames.filter((frame: { type: string }) => frame.type === "resync.reset")).toEqual([resetFrame(1)]);
 		expect(messageTypes(replay.messages)).toEqual(["plugin:enabled", "resync.reset"]);
 	});
 
@@ -1632,31 +1529,16 @@ describe("RealtimeService resync queue overflow", () => {
 		service.broadcast("plugin:enabled", {});
 
 		const replay = recordingSocket();
-		const send = replay.socket.send;
-		let burstSent = false;
-		replay.socket.send = (message: string) => {
-			const result = send(message);
-			if (!burstSent && JSON.parse(message).type === "plugin:enabled") {
-				burstSent = true;
-				// The envelope carries both `data` and `payload`, so a 5 MiB
-				// payload serializes to about 10 MiB — past the queue's byte cap.
-				service.broadcast("notification:created", { id: "x".repeat(5 * 1024 * 1024) });
-			}
-
-			return result;
-		};
-
-		service.register({
-			connectionId: "conn-bytes",
-			userId: "user-1",
-			socket: replay.socket,
-			resync: { since: 0 },
+		// The envelope carries both `data` and `payload`, so a 5 MiB
+		// payload serializes to about 10 MiB — past the queue's byte cap.
+		actOnFirstFrame(replay, "plugin:enabled", () => {
+			service.broadcast("notification:created", { id: "x".repeat(5 * 1024 * 1024) });
 		});
 
+		registerWithResync("conn-bytes", replay.socket);
+
 		const frames = replay.messages.map((message) => JSON.parse(message));
-		expect(frames.filter((frame: { type: string }) => frame.type === "resync.reset")).toEqual([
-			{ type: "resync.reset", version: 1, seq: 1, reason: "gap", occurredAt: FIXED_TIMESTAMP },
-		]);
+		expect(frames.filter((frame: { type: string }) => frame.type === "resync.reset")).toEqual([resetFrame(1)]);
 		expect(messageTypes(replay.messages)).toEqual(["plugin:enabled", "resync.reset"]);
 	});
 
@@ -1667,22 +1549,12 @@ describe("RealtimeService resync queue overflow", () => {
 		const sent: string[] = [];
 		const closes: Array<{ code: number | undefined; reason: string | undefined }> = [];
 		let burstSent = false;
-		const socket = {
-			send: (message: string) => {
-				if (!burstSent && JSON.parse(message).type === "plugin:enabled") {
-					burstSent = true;
-					for (let index = 0; index < 2_001; index++) service.broadcast("plugin:enabled", {});
-				}
-				// The overflow reset is the one frame this socket cannot take.
-				if (JSON.parse(message).type === "resync.reset") return 0;
-				sent.push(message);
-
-				return 1;
-			},
-			close: (code?: number, reason?: string) => {
-				closes.push({ code, reason });
-			},
-		};
+		// The overflow reset is the one frame this socket cannot take.
+		const socket = dropResetSocket(sent, closes, (type) => {
+			if (burstSent || type !== "plugin:enabled") return;
+			burstSent = true;
+			for (let index = 0; index < 2_001; index++) service.broadcast("plugin:enabled", {});
+		});
 
 		service.register({ connectionId: "conn-reset-drop", userId: "user-1", socket, resync: { since: 0 } });
 		service.broadcast("notification:created", { id: "after" });
@@ -1701,27 +1573,13 @@ describe("RealtimeService resync queue byte accounting", () => {
 		service.broadcast("plugin:enabled", {});
 
 		const replay = recordingSocket();
-		const send = replay.socket.send;
-		let burstSent = false;
-		replay.socket.send = (message: string) => {
-			const result = send(message);
-			if (!burstSent && JSON.parse(message).type === "plugin:enabled") {
-				burstSent = true;
-				// The compact frame for this payload is 5,242,987 bytes, under
-				// the queue's 8 MiB cap, so it queues instead of resetting.
-				service.broadcast("notification:created", { id: "x".repeat(5 * 1024 * 1024) });
-			}
-
-			return result;
-		};
-
-		service.register({
-			connectionId: "conn-compact-bytes",
-			userId: "user-1",
-			compact: true,
-			socket: replay.socket,
-			resync: { since: 0 },
+		// The compact frame for this payload is 5,242,987 bytes, under
+		// the queue's 8 MiB cap, so it queues instead of resetting.
+		actOnFirstFrame(replay, "plugin:enabled", () => {
+			service.broadcast("notification:created", { id: "x".repeat(5 * 1024 * 1024) });
 		});
+
+		registerWithResync("conn-compact-bytes", replay.socket, { compact: true });
 
 		const frames = replay.messages.map((message) => JSON.parse(message) as { type: string; seq: number; data?: { id: string } });
 		expect(frames.map((frame) => frame.type)).toEqual(["plugin:enabled", "resync.complete", "notification:created"]);
@@ -1763,16 +1621,8 @@ describe("RealtimeService resync queue byte accounting", () => {
 		expect(emitted).toBe(1004);
 		expect(messageTypes(replay.messages)).toEqual(["notification:created", "resync.reset"]);
 		expect(replay.messages.map((message) => JSON.parse(message))).toEqual([
-			{
-				version: 1,
-				type: "notification:created",
-				seq: 1,
-				timestamp: FIXED_TIMESTAMP,
-				data: { id: "before" },
-				payload: { id: "before" },
-				occurredAt: FIXED_TIMESTAMP,
-			},
-			{ type: "resync.reset", version: 1, seq: 1, reason: "gap", occurredAt: FIXED_TIMESTAMP },
+			legacyFrame("notification:created", 1, { id: "before" }),
+			resetFrame(1),
 		]);
 	});
 
@@ -1781,24 +1631,11 @@ describe("RealtimeService resync queue byte accounting", () => {
 		service.broadcast("plugin:enabled", {});
 
 		const replay = recordingSocket();
-		const send = replay.socket.send;
-		let burstSent = false;
-		replay.socket.send = (message: string) => {
-			const result = send(message);
-			if (!burstSent && JSON.parse(message).type === "plugin:enabled") {
-				burstSent = true;
-				for (let index = 0; index < 2_001; index++) service.broadcast("plugin:enabled", {});
-			}
-
-			return result;
-		};
-
-		service.register({
-			connectionId: "conn-after-reset",
-			userId: "user-1",
-			socket: replay.socket,
-			resync: { since: 0 },
+		actOnFirstFrame(replay, "plugin:enabled", () => {
+			for (let index = 0; index < 2_001; index++) service.broadcast("plugin:enabled", {});
 		});
+
+		registerWithResync("conn-after-reset", replay.socket);
 		service.broadcast("notification:created", { id: "after-reset" });
 
 		const frames = replay.messages.map((message) => JSON.parse(message));

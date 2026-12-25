@@ -1,7 +1,7 @@
 import type { AddWorkerItemOptions } from "@reelvault/sdk";
 
-import type { EnqueueManyOptions } from "@/repositories/workers/worker-jobs/intake.repository";
 import type { WorkerItem } from "@/repositories/workers/worker-jobs.types";
+import type { EnqueueManyOptions } from "@/repositories/workers/worker-jobs/intake.repository";
 import { workerService } from "@/workers/worker.service";
 import type { WorkerEnqueueOptions } from "@/workers/worker.types";
 

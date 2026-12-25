@@ -23,35 +23,41 @@ import { type NewHistoryRow, type NewProgressRow, updateHistoryRows, updateProgr
 
 /** Test database with statement counting enabled, for the write-batching assertions. */
 function useCountedTestDatabase() {
-	let factory: DatabaseFactory | undefined;
+	let active: DatabaseFactory | undefined;
 	let tempDir = "";
-	let spies: Array<{ mockRestore(): void }> = [];
-	const current = (): DatabaseFactory => {
-		if (!factory) throw new Error("The test database is only available inside a test");
+	const restoreSpies: Array<() => void> = [];
 
-		return factory;
-	};
+	function requireActive(): DatabaseFactory {
+		if (active === undefined) throw new Error("The test database is only available inside a test");
+
+		return active;
+	}
 
 	beforeEach(() => {
-		tempDir = mkdtempSync(join(tmpdir(), "rv-test-db-"));
-		factory = new DatabaseFactory(join(tempDir, "test.sqlite"), { queryStats: true });
-		factory.migrate();
-		spies = [
-			spyOn(databaseFactory, "getClient").mockImplementation((options) => current().getClient(options)),
-			spyOn(databaseFactory, "transaction").mockImplementation((callback, options) => current().transaction(callback, options)),
-		];
+		tempDir = mkdtempSync(join(tmpdir(), "rv-counted-transfer-"));
+		const created = new DatabaseFactory(join(tempDir, "test.sqlite"), { queryStats: true });
+		created.migrate();
+		active = created;
+		const clientSpy = spyOn(databaseFactory, "getClient").mockImplementation((options) => requireActive().getClient(options));
+		const txSpy = spyOn(databaseFactory, "transaction").mockImplementation((callback, options) =>
+			requireActive().transaction(callback, options),
+		);
+		restoreSpies.push(
+			() => clientSpy.mockRestore(),
+			() => txSpy.mockRestore(),
+		);
 	});
 
 	afterEach(() => {
-		for (const spy of spies.splice(0)) spy.mockRestore();
-		factory = undefined;
+		for (const restore of restoreSpies.splice(0)) restore();
+		active = undefined;
 		removeTreeSync(tempDir);
 	});
 
 	return {
-		client: () => current().getClient(),
-		statements: () => current().getQueryStats().queryCount,
-		reset: () => current().resetQueryStats(),
+		client: () => requireActive().getClient(),
+		statements: () => requireActive().getQueryStats().queryCount,
+		reset: () => requireActive().resetQueryStats(),
 	};
 }
 

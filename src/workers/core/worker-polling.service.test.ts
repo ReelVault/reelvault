@@ -308,38 +308,44 @@ describe("WorkerPollingService superseded polls", () => {
 	});
 });
 
+async function expectPrimedRefreshDropped(metadataKey: string, runs: string[], pollRun: () => Promise<void>): Promise<void> {
+	metadataRefreshCoordinator.prime(
+		metadataKey,
+		"all",
+		(scope) => {
+			runs.push(`primed:${scope}`);
+			return Promise.resolve();
+		},
+		"refresh",
+	);
+	try {
+		await pollRun();
+		const refresh = metadataRefreshCoordinator.request(
+			metadataKey,
+			"images",
+			(scope) => {
+				runs.push(`refresh:${scope}`);
+				return Promise.resolve(scope);
+			},
+			"refresh",
+		);
+		await expect(refresh).resolves.toBe("images");
+		expect(runs).toEqual(["refresh:images"]);
+	} finally {
+		metadataRefreshCoordinator.unprime(metadataKey, "refresh");
+	}
+}
+
 describe("WorkerPollingService blocked metadata refresh", () => {
 	test("a job cancelled by its failed parent drops the batch primed behind it", async () => {
 		await insertJob("parent-failed", "w-poll", { status: "failed", completedAt: new Date() });
 		await insertJob("job-md-blocked", "metadata-refresh", { dedupeKey: "m-blocked", dependsOnJobId: "parent-failed" });
 		const runs: string[] = [];
-		metadataRefreshCoordinator.prime(
-			"m-blocked",
-			"all",
-			(scope) => {
-				runs.push(`primed:${scope}`);
-				return Promise.resolve();
-			},
-			"refresh",
-		);
-		try {
+		await expectPrimedRefreshDropped("m-blocked", runs, async () => {
 			await pollOnce(new WorkerPollingService());
 
 			expect((await jobRow("job-md-blocked"))?.status).toBe("cancelled");
-			const refresh = metadataRefreshCoordinator.request(
-				"m-blocked",
-				"images",
-				(scope) => {
-					runs.push(`refresh:${scope}`);
-					return Promise.resolve(scope);
-				},
-				"refresh",
-			);
-			await expect(refresh).resolves.toBe("images");
-			expect(runs).toEqual(["refresh:images"]);
-		} finally {
-			metadataRefreshCoordinator.unprime("m-blocked", "refresh");
-		}
+		});
 	});
 
 	test("a lease-exhausted parent fails and drops the batch primed behind its dependent metadata job", async () => {
@@ -354,34 +360,12 @@ describe("WorkerPollingService blocked metadata refresh", () => {
 		await insertJob("job-md-orphan", "metadata-refresh", { dedupeKey: "m-expired", dependsOnJobId: "parent-expired" });
 		await insertJob("job-keep-poll", "w-poll");
 		const runs: string[] = [];
-		metadataRefreshCoordinator.prime(
-			"m-expired",
-			"all",
-			(scope) => {
-				runs.push(`primed:${scope}`);
-				return Promise.resolve();
-			},
-			"refresh",
-		);
-		try {
+		await expectPrimedRefreshDropped("m-expired", runs, async () => {
 			await pollOnce(new WorkerPollingService());
 
 			expect((await jobRow("parent-expired"))?.status).toBe("failed");
 			expect((await jobRow("job-md-orphan"))?.status).toBe("cancelled");
-			const refresh = metadataRefreshCoordinator.request(
-				"m-expired",
-				"images",
-				(scope) => {
-					runs.push(`refresh:${scope}`);
-					return Promise.resolve(scope);
-				},
-				"refresh",
-			);
-			await expect(refresh).resolves.toBe("images");
-			expect(runs).toEqual(["refresh:images"]);
-		} finally {
-			metadataRefreshCoordinator.unprime("m-expired", "refresh");
-		}
+		});
 	});
 });
 

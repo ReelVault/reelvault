@@ -50,25 +50,58 @@ afterEach(() => {
 	invalidateSessionCache();
 });
 
+const playbackContextDefaults = {
+	input: {},
+	signature: "sig",
+	subtitleLanguage: null,
+	subtitlesEnabled: false,
+	forcedSubtitlesOnly: false,
+	subtitleId: null,
+	subtitleStreamIndex: null,
+	subtitleType: null,
+} as const;
+
+const playbackSessionDefaults = {
+	mediaFileId: "media-1",
+	inputPath: "/media/a.mkv",
+} as const;
+
 /** A live playback session of one user, as stream creation registers it. */
 function registerPlayback(sessionId: string, userId: string, authSessionId: string): void {
 	streamingManager.registerSession(sessionId, {
-		mediaFileId: "media-1",
+		...playbackSessionDefaults,
 		profileId: `profile-${userId}`,
 		decision: createMockPlaybackDecision({ mode: "direct-stream", videoTranscode: false, audioTranscode: false, reason: "test" }),
-		inputPath: "/media/a.mkv",
 	});
-	streamingManager.setSessionContext(sessionId, {
-		userId,
-		authSessionId,
-		input: {},
-		signature: "sig",
-		subtitleLanguage: null,
-		subtitlesEnabled: false,
-		forcedSubtitlesOnly: false,
-		subtitleId: null,
-		subtitleStreamIndex: null,
-		subtitleType: null,
+	streamingManager.setSessionContext(sessionId, { ...playbackContextDefaults, userId, authSessionId });
+}
+
+function stubSetRole(): void {
+	stubs.push(
+		stubMethod(betterAuthApi, "setRole", async ({ userId, role }: { userId: string; role: "admin" | "user" }) => {
+			await client().update(schema.users).set({ role }).where(eq(schema.users.id, userId));
+		}),
+	);
+}
+
+function stubUnbanUser(): void {
+	stubs.push(
+		stubMethod(betterAuthApi, "unbanUser", async ({ userId }: { userId: string }) => {
+			await client().update(schema.users).set({ banned: false }).where(eq(schema.users.id, userId));
+		}),
+	);
+}
+
+async function seedIdlePolicySession(): Promise<void> {
+	const now = new Date();
+	await client().update(schema.users).set({ sessionIdleSeconds: 3_600 }).where(eq(schema.users.id, "user-1"));
+	await insertSessions(client(), {
+		id: "session-idle",
+		userId: "user-1",
+		token: "token-idle",
+		createdAt: now,
+		updatedAt: new Date(now.getTime() - 2 * 3_600_000),
+		expiresAt: new Date(now.getTime() + 3_600_000),
 	});
 }
 
@@ -225,11 +258,7 @@ describe("admin users", () => {
 
 describe("admin user mutations", () => {
 	test("promotes a user through the auth adapter and returns the stored role", async () => {
-		stubs.push(
-			stubMethod(betterAuthApi, "setRole", async ({ userId, role }: { userId: string; role: "admin" | "user" }) => {
-				await client().update(schema.users).set({ role }).where(eq(schema.users.id, userId));
-			}),
-		);
+		stubSetRole();
 
 		const updated = await adminUsersService.update("user-1", { role: "admin" }, { actorUserId: "admin-1", headers: new Headers() });
 
@@ -257,11 +286,7 @@ describe("admin user mutations", () => {
 	});
 
 	test("unbans a previously blocked user", async () => {
-		stubs.push(
-			stubMethod(betterAuthApi, "unbanUser", async ({ userId }: { userId: string }) => {
-				await client().update(schema.users).set({ banned: false }).where(eq(schema.users.id, userId));
-			}),
-		);
+		stubUnbanUser();
 
 		const updated = await adminUsersService.update("blocked-1", { banned: false }, { actorUserId: "admin-1", headers: new Headers() });
 
@@ -275,7 +300,11 @@ describe("admin user mutations", () => {
 			}),
 		);
 
-		const result = await adminUsersService.delete("blocked-1", { actorUserId: "admin-1", headers: new Headers() });
+		const result = await adminUsersService.delete("blocked-1", {
+			actorUserId: "admin-1",
+			headers: new Headers(),
+			sessionId: "admin-session",
+		});
 
 		expect(result).toEqual({ success: true });
 		expect((await selectUsers(client())).map((user) => user.id)).not.toContain("blocked-1");
@@ -368,7 +397,11 @@ describe("admin user deletion cleanup", () => {
 		);
 
 		try {
-			const result = await adminUsersService.delete("blocked-1", { actorUserId: "admin-1", headers: new Headers() });
+			const result = await adminUsersService.delete("blocked-1", {
+				actorUserId: "admin-1",
+				headers: new Headers(),
+				sessionId: "admin-session",
+			});
 
 			expect(result).toEqual({ success: true });
 			expect(streamingManager.getSessionAccess("delete-account-playback")).toBeUndefined();
@@ -418,7 +451,7 @@ describe("admin user deletion cleanup", () => {
 			}),
 		);
 
-		await adminUsersService.delete("blocked-1", { actorUserId: "admin-1", headers: new Headers() });
+		await adminUsersService.delete("blocked-1", { actorUserId: "admin-1", headers: new Headers(), sessionId: "admin-session" });
 
 		expect(await profilesRepository.findByPrimaryIdCached("profile-1")).toBeUndefined();
 		expect(await profilePreferencesRepository.listByProfileId({ profileId: "profile-1" })).toEqual({});
@@ -466,11 +499,7 @@ describe("admin user security mutations", () => {
 			token: "token-1",
 			expiresAt: new Date("2027-01-01T00:00:00Z"),
 		});
-		stubs.push(
-			stubMethod(betterAuthApi, "setRole", async ({ userId, role }: { userId: string; role: "admin" | "user" }) => {
-				await client().update(schema.users).set({ role }).where(eq(schema.users.id, userId));
-			}),
-		);
+		stubSetRole();
 
 		const messages = connect("conn-role", "user-1", "session-1");
 		const updated = await adminUsersService.update("user-1", { role: "admin" }, { actorUserId: "admin-1", headers: new Headers() });
@@ -487,11 +516,7 @@ describe("admin user security mutations", () => {
 			token: "token-1",
 			expiresAt: new Date("2027-01-01T00:00:00Z"),
 		});
-		stubs.push(
-			stubMethod(betterAuthApi, "unbanUser", async ({ userId }: { userId: string }) => {
-				await client().update(schema.users).set({ banned: false }).where(eq(schema.users.id, userId));
-			}),
-		);
+		stubUnbanUser();
 
 		const updated = await adminUsersService.update("blocked-1", { banned: false }, { actorUserId: "admin-1", headers: new Headers() });
 
@@ -604,16 +629,7 @@ describe("admin user list activity", () => {
 	});
 
 	test("does not count a policy-ended session of a listed user", async () => {
-		const now = new Date();
-		await client().update(schema.users).set({ sessionIdleSeconds: 3_600 }).where(eq(schema.users.id, "user-1"));
-		await insertSessions(client(), {
-			id: "session-idle",
-			userId: "user-1",
-			token: "token-idle",
-			createdAt: now,
-			updatedAt: new Date(now.getTime() - 2 * 3_600_000),
-			expiresAt: new Date(now.getTime() + 3_600_000),
-		});
+		await seedIdlePolicySession();
 
 		const page = await adminUsersService.getAll({ status: "active" });
 
@@ -1061,11 +1077,7 @@ describe("last administrator boundary", () => {
 			emailVerified: true,
 			role: "admin",
 		});
-		stubs.push(
-			stubMethod(betterAuthApi, "setRole", async ({ userId, role }: { userId: string; role: "admin" | "user" }) => {
-				await client().update(schema.users).set({ role }).where(eq(schema.users.id, userId));
-			}),
-		);
+		stubSetRole();
 
 		const updated = await adminUsersService.update("admin-1", { role: "user" }, { actorUserId: "admin-2", headers: new Headers() });
 
@@ -1220,16 +1232,7 @@ describe("two administrators changing each other at the same moment", () => {
 
 describe("admin user activity policy", () => {
 	test("does not count a session the account policy already ended in the detail view", async () => {
-		const now = new Date();
-		await client().update(schema.users).set({ sessionIdleSeconds: 3_600 }).where(eq(schema.users.id, "user-1"));
-		await insertSessions(client(), {
-			id: "session-idle",
-			userId: "user-1",
-			token: "token-idle",
-			createdAt: now,
-			updatedAt: new Date(now.getTime() - 2 * 3_600_000),
-			expiresAt: new Date(now.getTime() + 3_600_000),
-		});
+		await seedIdlePolicySession();
 
 		const user = await adminUsersService.getById("user-1");
 
@@ -1271,16 +1274,7 @@ describe("admin user deletion file cleanup", () => {
 
 describe("admin user session policy", () => {
 	test("hides a session the account policy already ended", async () => {
-		const now = new Date();
-		await client().update(schema.users).set({ sessionIdleSeconds: 3_600 }).where(eq(schema.users.id, "user-1"));
-		await insertSessions(client(), {
-			id: "session-idle",
-			userId: "user-1",
-			token: "token-idle",
-			createdAt: now,
-			updatedAt: new Date(now.getTime() - 2 * 3_600_000),
-			expiresAt: new Date(now.getTime() + 3_600_000),
-		});
+		await seedIdlePolicySession();
 
 		const page = await adminUsersService.getSessions("user-1", { page: 1, limit: 10 });
 

@@ -94,14 +94,15 @@ const FORBIDDEN_TSCONFIG_FLAGS = ["allowUnreachableCode", "allowUnusedLabels"] a
 const HOST_RESOURCE_FUNCTIONS: ReadonlySet<string> = new Set(["cpus", "totalmem", "freemem", "loadavg", "availableParallelism"]);
 
 /**
- * The only files allowed to read the host directly. The benchmark scripts
- * measure the host, so they are allowed to ask it about its size.
+ * The only files allowed to read the host directly. The benchmark harness
+ * measures the host, so its environment fingerprint may ask about its size.
  */
 const HOST_RESOURCE_READERS = [
 	"src/config/system-resources/",
 	"src/system/resource-allocator/",
 	"scripts/benchmark.script.ts",
 	"scripts/benchmarks/",
+	"packages/benchkit/src/environment.utils.ts",
 ] as const;
 
 /**

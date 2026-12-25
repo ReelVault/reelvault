@@ -54,6 +54,50 @@ function webpOutputs(args: readonly string[]): string[] {
 	return args.filter((arg) => arg.endsWith(".webp") && !arg.startsWith("-") && !arg.includes("%"));
 }
 
+async function finishSpriteRun(outputs: readonly string[], exitCode = 0, stderr = ""): Promise<{ exitCode: number; stderr: string }> {
+	for (const path of outputs) await Bun.write(path, new Uint8Array(SPRITE_BYTES));
+
+	return { exitCode, stderr };
+}
+
+function stubStorageFailures(): string[] {
+	const failures: string[] = [];
+	activeStubs.push(
+		stubMethod(storageHealthService, "recordFailure", (_path: string, reason: string) => {
+			failures.push(reason);
+		}),
+	);
+
+	return failures;
+}
+
+function stubArtifactWrite(
+	onWebpWrite: (
+		args: Parameters<typeof mediaArtifactsService.write>,
+		webpWrites: number,
+		realWrite: typeof mediaArtifactsService.write,
+	) => Promise<Awaited<ReturnType<typeof mediaArtifactsService.write>> | undefined> | undefined,
+): void {
+	const realWrite = mediaArtifactsService.write.bind(mediaArtifactsService);
+	let webpWrites = 0;
+	activeStubs.push(
+		stubMethod(mediaArtifactsService, "write", async (...args: Parameters<typeof mediaArtifactsService.write>) => {
+			if (args[1].contentType === "image/webp") {
+				webpWrites++;
+				const overridden = await onWebpWrite(args, webpWrites, realWrite);
+				if (overridden !== undefined) return overridden;
+			}
+
+			return await realWrite(...args);
+		}),
+	);
+}
+
+function stubTrickplayConcurrency(grid: number, frame = 1): void {
+	activeStubs.push(stubMethod(systemResourcesService, "getTrickplayConcurrency", () => grid));
+	activeStubs.push(stubMethod(systemResourcesService, "getTrickplayFrameConcurrency", () => frame));
+}
+
 beforeEach(async () => {
 	await mediaArtifactsService.invalidateByteTotals();
 	trickplayRepository.clearStatsCache();
@@ -64,9 +108,8 @@ beforeEach(async () => {
 			ffmpegCommands.push(args);
 			const outputs = webpOutputs(args);
 			if (outputs.length === 0) throw new Error("The ffmpeg command has no output path");
-			for (const path of outputs) await Bun.write(path, new Uint8Array(SPRITE_BYTES));
 
-			return { exitCode: 0, stderr: "" };
+			return await finishSpriteRun(outputs);
 		}),
 	);
 });
@@ -89,7 +132,7 @@ async function ensureLibraryRoot(root: string, mediaFileId: string): Promise<voi
 
 	const [mediaFile] = await db
 		.client()
-		.select({ libraryId: schema.mediaFiles.libraryId })
+		.select({ id: schema.mediaFiles.id, libraryId: schema.mediaFiles.libraryId })
 		.from(schema.mediaFiles)
 		.where(eq(schema.mediaFiles.id, mediaFileId));
 	if (!mediaFile) throw new Error("Expected a media file row");
@@ -105,21 +148,24 @@ async function seedMediaFile(name: string, duration: number | null): Promise<str
 }
 
 function storedArtifacts(mediaFileId: string) {
-	return mediaArtifactsService.list(mediaFileId);
+	const artifacts = mediaArtifactsService.list(mediaFileId);
+
+	return artifacts;
 }
 
 /** Stores a trickplay artifact of `bytes`: a small write, stretched with a sparse truncate so storage totals see the size without writing it. */
-async function storeArtifactOfSize(mediaFileId: string, bytes: number): Promise<void> {
+async function storeArtifactOfSize(mediaFileId: string, byteSize: number): Promise<void> {
+	const content = new Uint8Array(16);
 	const artifact = await mediaArtifactsService.write(CORE_ARTIFACTS_OWNER, {
 		mediaFileId,
 		kind: "trickplay",
+		content,
 		contentType: "image/webp",
-		content: new Uint8Array(16),
 	});
 	const row = await mediaArtifactsRepository.findById(artifact.id);
 	if (!row) throw new Error("Expected the artifact row to exist");
 
-	await truncate(join(serverConfig.paths.artifacts, row.storageKey), bytes);
+	await truncate(join(serverConfig.paths.artifacts, row.storageKey), byteSize);
 	await mediaArtifactsService.invalidateByteTotals();
 }
 
@@ -222,9 +268,7 @@ describe("trickplayService.generateForMediaFile: sprites and budget", () => {
 				peakInFlight = Math.max(peakInFlight, inFlight);
 				await Bun.sleep(5);
 				inFlight--;
-				for (const path of webpOutputs(args)) await Bun.write(path, new Uint8Array(SPRITE_BYTES));
-
-				return { exitCode: 0, stderr: "" };
+				return await finishSpriteRun(webpOutputs(args));
 			}),
 		);
 
@@ -438,9 +482,7 @@ describe("trickplayService.generateForMediaFile: failures and skips", () => {
 					return { exitCode: 1, stderr: "unreadable frame" };
 				}
 
-				for (const path of outputs) await Bun.write(path, new Uint8Array(SPRITE_BYTES));
-
-				return { exitCode: 0, stderr: "" };
+				return await finishSpriteRun(outputs);
 			}),
 		);
 
@@ -474,12 +516,7 @@ describe("trickplayService.generateForMediaFile: storage failure classification"
 		["a storage read error", "pipe:0: Input/output error", true],
 	])("%s on a frame is recorded as a storage failure: %s", async (_name, stderr, recorded) => {
 		const mediaFileId = await seedMediaFile("movie", DURATION_SECONDS);
-		const failures: string[] = [];
-		activeStubs.push(
-			stubMethod(storageHealthService, "recordFailure", (_path: string, reason: string) => {
-				failures.push(reason);
-			}),
-		);
+		const failures = stubStorageFailures();
 		activeStubs.push(
 			stubMethod(ffMpegService, "runToCompletion", async (args: string[]) => {
 				const outputs = webpOutputs(args);
@@ -494,9 +531,7 @@ describe("trickplayService.generateForMediaFile: storage failure classification"
 					return { exitCode: 1, stderr };
 				}
 
-				for (const path of outputs) await Bun.write(path, new Uint8Array(SPRITE_BYTES));
-
-				return { exitCode: 0, stderr: "" };
+				return await finishSpriteRun(outputs);
 			}),
 		);
 
@@ -554,8 +589,7 @@ describe("trickplayService.generateForMediaFile: skips", () => {
 describe("trickplayService.generateForMediaFile: write-as-rendered", () => {
 	test("stores each sprite before rendering the next grid", async () => {
 		const mediaFileId = await seedMediaFile("movie", DURATION_SECONDS);
-		activeStubs.push(stubMethod(systemResourcesService, "getTrickplayConcurrency", () => 1));
-		activeStubs.push(stubMethod(systemResourcesService, "getTrickplayFrameConcurrency", () => 1));
+		stubTrickplayConcurrency(1);
 		let webpArtifactsWhenSecondSpriteRendered = -1;
 		activeStubs.push(
 			stubMethod(ffMpegService, "runToCompletion", async (args: string[]) => {
@@ -566,9 +600,7 @@ describe("trickplayService.generateForMediaFile: write-as-rendered", () => {
 						(artifact) => artifact.contentType === "image/webp",
 					).length;
 				}
-				for (const path of outputs) await Bun.write(path, new Uint8Array(SPRITE_BYTES));
-
-				return { exitCode: 0, stderr: "" };
+				return await finishSpriteRun(outputs);
 			}),
 		);
 
@@ -585,16 +617,13 @@ describe("trickplayService.generateForMediaFile: write-as-rendered", () => {
 
 	test("writes the manifest artifacts in sprite order even when a later sprite finishes first", async () => {
 		const mediaFileId = await seedMediaFile("movie", DURATION_SECONDS);
-		activeStubs.push(stubMethod(systemResourcesService, "getTrickplayConcurrency", () => 3));
-		activeStubs.push(stubMethod(systemResourcesService, "getTrickplayFrameConcurrency", () => 1));
+		stubTrickplayConcurrency(3);
 		activeStubs.push(
 			stubMethod(ffMpegService, "runToCompletion", async (args: string[]) => {
 				const outputs = webpOutputs(args);
 				const isTile = args.some((arg) => arg.startsWith("tile=layout="));
 				if (isTile && outputs[0]?.endsWith("sprite_0.webp")) await Bun.sleep(100);
-				for (const path of outputs) await Bun.write(path, new Uint8Array(SPRITE_BYTES));
-
-				return { exitCode: 0, stderr: "" };
+				return await finishSpriteRun(outputs);
 			}),
 		);
 
@@ -624,22 +653,14 @@ describe("trickplayService.generateForMediaFile: write-as-rendered failures", ()
 		const previousIds = (await storedArtifacts(mediaFileId)).map((artifact) => artifact.id).toSorted();
 		expect(previousIds).toHaveLength(4);
 
-		activeStubs.push(stubMethod(systemResourcesService, "getTrickplayConcurrency", () => 1));
-		activeStubs.push(stubMethod(systemResourcesService, "getTrickplayFrameConcurrency", () => 1));
-		const realWrite = mediaArtifactsService.write.bind(mediaArtifactsService);
-		let webpWrites = 0;
-		activeStubs.push(
-			stubMethod(mediaArtifactsService, "write", async (...args: Parameters<typeof mediaArtifactsService.write>) => {
-				if (args[1].contentType === "image/webp") {
-					webpWrites++;
-					if (webpWrites === 2) {
-						throw new DomainError("validation", "stub sprite write failed", { code: "artifact.too_large" });
-					}
-				}
+		stubTrickplayConcurrency(1);
+		stubArtifactWrite((_args, webpWrites) => {
+			if (webpWrites === 2) {
+				throw new DomainError("validation", "stub sprite write failed", { code: "artifact.too_large" });
+			}
 
-				return await realWrite(...args);
-			}),
-		);
+			return undefined;
+		});
 
 		await expect(trickplayService.generateForMediaFile(mediaFileId)).rejects.toMatchObject({
 			category: "validation",
@@ -650,8 +671,7 @@ describe("trickplayService.generateForMediaFile: write-as-rendered failures", ()
 
 	test("leaves no artifacts when cancelled after the first sprite renders", async () => {
 		const mediaFileId = await seedMediaFile("movie", DURATION_SECONDS);
-		activeStubs.push(stubMethod(systemResourcesService, "getTrickplayConcurrency", () => 1));
-		activeStubs.push(stubMethod(systemResourcesService, "getTrickplayFrameConcurrency", () => 1));
+		stubTrickplayConcurrency(1);
 		const controller = new AbortController();
 		activeStubs.push(
 			stubMethod(ffMpegService, "runToCompletion", async (args: string[]) => {
@@ -675,30 +695,21 @@ describe("trickplayService.generateForMediaFile: write-as-rendered cleanup", () 
 		await trickplayService.generateForMediaFile(mediaFileId);
 		const previousIds = (await storedArtifacts(mediaFileId)).map((artifact) => artifact.id).toSorted();
 
-		activeStubs.push(stubMethod(systemResourcesService, "getTrickplayConcurrency", () => 2));
-		activeStubs.push(stubMethod(systemResourcesService, "getTrickplayFrameConcurrency", () => 1));
-		const realWrite = mediaArtifactsService.write.bind(mediaArtifactsService);
-		let webpWrites = 0;
-		activeStubs.push(
-			stubMethod(mediaArtifactsService, "write", async (...args: Parameters<typeof mediaArtifactsService.write>) => {
-				if (args[1].contentType === "image/webp") {
-					webpWrites++;
-					// Hold the first sprite write open while the sprite 0 tile fails. Capture
-					// its bytes now: the temp sprite is deleted when generation settles,
-					// before a held write would otherwise read it.
-					if (webpWrites === 1) {
-						const artifact = args[1];
-						const content =
-							artifact.content instanceof Uint8Array ? artifact.content : new Uint8Array(await artifact.content.arrayBuffer());
-						await Bun.sleep(200);
+		stubTrickplayConcurrency(2);
+		stubArtifactWrite(async (args, webpWrites, realWrite) => {
+			// Hold the first sprite write open while the sprite 0 tile fails. Capture
+			// its bytes now: the temp sprite is deleted when generation settles,
+			// before a held write would otherwise read it.
+			if (webpWrites === 1) {
+				const artifact = args[1];
+				const content = artifact.content instanceof Uint8Array ? artifact.content : new Uint8Array(await artifact.content.arrayBuffer());
+				await Bun.sleep(200);
 
-						return await realWrite(args[0], { ...artifact, content }, args[2]);
-					}
-				}
+				return await realWrite(args[0], { ...artifact, content }, args[2]);
+			}
 
-				return await realWrite(...args);
-			}),
-		);
+			return undefined;
+		});
 		activeStubs.push(
 			stubMethod(ffMpegService, "runToCompletion", async (args: string[]) => {
 				const outputs = webpOutputs(args);
@@ -708,9 +719,7 @@ describe("trickplayService.generateForMediaFile: write-as-rendered cleanup", () 
 
 					return { exitCode: 1, stderr: "assembly failure" };
 				}
-				for (const path of outputs) await Bun.write(path, new Uint8Array(SPRITE_BYTES));
-
-				return { exitCode: 0, stderr: "" };
+				return await finishSpriteRun(outputs);
 			}),
 		);
 
@@ -992,12 +1001,7 @@ describe("trickplayService.generateForMediaFile: batched retry of failed frames"
 
 	test("records no storage failure for a systematically undecodable frame", async () => {
 		const mediaFileId = await seedMediaFile("movie", DURATION_SECONDS);
-		const failures: string[] = [];
-		activeStubs.push(
-			stubMethod(storageHealthService, "recordFailure", (_path: string, reason: string) => {
-				failures.push(reason);
-			}),
-		);
+		const failures = stubStorageFailures();
 		const fake = installFakeFfmpeg([join("frames_0", "frame_0002.webp")]);
 
 		const result = await trickplayService.generateForMediaFile(mediaFileId);
@@ -1012,12 +1016,7 @@ describe("trickplayService.generateForMediaFile: batched retry of failed frames"
 describe("trickplayService.generateForMediaFile: batched retry outcomes", () => {
 	test("records one io_error per frame that a storage read error still fails after the batched retry", async () => {
 		const mediaFileId = await seedMediaFile("movie", DURATION_SECONDS);
-		const failures: string[] = [];
-		activeStubs.push(
-			stubMethod(storageHealthService, "recordFailure", (_path: string, reason: string) => {
-				failures.push(reason);
-			}),
-		);
+		const failures = stubStorageFailures();
 		const fake = installFakeFfmpeg(
 			[join("frames_0", "frame_0000.webp"), join("frames_0", "frame_0001.webp")],
 			[],
@@ -1054,14 +1053,8 @@ describe("trickplayService.generateForMediaFile: batched retry outcomes", () => 
 	test("fails with no usable frames when every frame of the first sprite is unreadable after its batched retry", async () => {
 		const mediaFileId = await seedMediaFile("movie", DURATION_SECONDS);
 		// One grid and one batch at a time, so the abort after the first sprite settles the spawn count.
-		activeStubs.push(stubMethod(systemResourcesService, "getTrickplayConcurrency", () => 1));
-		activeStubs.push(stubMethod(systemResourcesService, "getTrickplayFrameConcurrency", () => 1));
-		const failures: string[] = [];
-		activeStubs.push(
-			stubMethod(storageHealthService, "recordFailure", (_path: string, reason: string) => {
-				failures.push(reason);
-			}),
-		);
+		stubTrickplayConcurrency(1);
+		const failures = stubStorageFailures();
 		// Every frame output ends in .webp: no frame is ever written.
 		const fake = installFakeFfmpeg([".webp"]);
 
@@ -1201,9 +1194,7 @@ describe("trickplayService hardware decode", () => {
 			stubMethod(ffMpegService, "runToCompletion", async (args: string[]) => {
 				ffmpegCommands.push(args);
 				if (args.includes("-hwaccel")) return { exitCode: 1, stderr: "hardware decode failed" };
-				for (const path of webpOutputs(args)) await Bun.write(path, new Uint8Array(SPRITE_BYTES));
-
-				return { exitCode: 0, stderr: "" };
+				return await finishSpriteRun(webpOutputs(args));
 			}),
 		);
 

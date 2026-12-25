@@ -4,6 +4,68 @@ import type { ContinueWatchingData } from "@/modules/streaming/streaming.types";
 
 import { buildContinueWatching } from "./continue-watching.builder";
 
+type ProgressRow = ContinueWatchingData["progressRows"][0];
+type MetadataRow = ContinueWatchingData["metadataList"][0];
+type MediaFileRow = ContinueWatchingData["mediaFiles"][0];
+type SeasonRow = ContinueWatchingData["seasons"][0];
+type EpisodeRow = ContinueWatchingData["episodes"][0];
+
+function progressRow(overrides: Partial<ProgressRow> = {}): ProgressRow {
+	return {
+		mediaFileId: "file-1",
+		metadataId: "meta-1",
+		movieId: null,
+		episodeId: null,
+		position: 600,
+		duration: 1200,
+		completed: false,
+		audioStreamIndex: null,
+		subtitleId: null,
+		updatedAt: new Date("2026-01-02T00:00:00Z"),
+		...overrides,
+	};
+}
+
+function metadata(overrides: Partial<MetadataRow> = {}): MetadataRow {
+	return {
+		id: "meta-1",
+		title: "Movie",
+		type: "movie",
+		numberingMode: null,
+		addedAt: new Date("2026-01-01T00:00:00Z"),
+		...overrides,
+	};
+}
+
+function mediaFile(overrides: Partial<MediaFileRow> = {}): MediaFileRow {
+	return {
+		id: "file-1",
+		metadataId: "meta-1",
+		movieId: "movie-1",
+		episodeId: null,
+		duration: 1200,
+		isDefault: true,
+		updatedAt: new Date("2026-01-01T00:00:00Z"),
+		...overrides,
+	};
+}
+
+function season(overrides: Partial<SeasonRow> = {}): SeasonRow {
+	return { id: "season-1", metadataId: "meta-1", seasonNumber: 1, ...overrides };
+}
+
+function episode(overrides: Partial<EpisodeRow> = {}): EpisodeRow {
+	return {
+		id: "ep-1",
+		seasonId: "season-1",
+		episodeNumber: 1,
+		absoluteNumber: null,
+		title: "Pilot",
+		episodeType: "regular",
+		...overrides,
+	};
+}
+
 function createData(overrides: Partial<ContinueWatchingData> = {}): ContinueWatchingData {
 	return {
 		progressRows: [],
@@ -18,54 +80,11 @@ function createData(overrides: Partial<ContinueWatchingData> = {}): ContinueWatc
 
 describe("continue watching specials policy", () => {
 	const data: ContinueWatchingData = {
-		progressRows: [
-			{
-				mediaFileId: "file-special",
-				metadataId: "meta-series",
-				movieId: null,
-				episodeId: "ep-special",
-				position: 300,
-				duration: 1200,
-				completed: false,
-				audioStreamIndex: null,
-				subtitleId: null,
-				updatedAt: new Date("2026-01-02T00:00:00Z"),
-			},
-		],
-		metadataList: [
-			{
-				id: "meta-series",
-				title: "Series",
-				type: "tv_show",
-				numberingMode: null,
-				addedAt: new Date("2026-01-01T00:00:00Z"),
-			},
-		],
-		mediaFiles: [
-			{
-				id: "file-special",
-				metadataId: "meta-series",
-				movieId: null,
-				episodeId: "ep-special",
-				duration: 1200,
-				isDefault: true,
-				updatedAt: new Date("2026-01-01T00:00:00Z"),
-			},
-		],
-		seasons: [
-			{ id: "season-0", metadataId: "meta-series", seasonNumber: 0 },
-			{ id: "season-1", metadataId: "meta-series", seasonNumber: 1 },
-		],
-		episodes: [
-			{
-				id: "ep-special",
-				seasonId: "season-0",
-				episodeNumber: 1,
-				absoluteNumber: null,
-				title: "Holiday special",
-				episodeType: "special",
-			},
-		],
+		progressRows: [progressRow({ mediaFileId: "file-special", metadataId: "meta-series", episodeId: "ep-special", position: 300 })],
+		metadataList: [metadata({ id: "meta-series", title: "Series", type: "tv_show" })],
+		mediaFiles: [mediaFile({ id: "file-special", metadataId: "meta-series", movieId: null, episodeId: "ep-special" })],
+		seasons: [season({ id: "season-0", metadataId: "meta-series", seasonNumber: 0 }), season({ metadataId: "meta-series" })],
+		episodes: [episode({ id: "ep-special", seasonId: "season-0", title: "Holiday special", episodeType: "special" })],
 		backdrops: [],
 	};
 
@@ -96,32 +115,9 @@ describe("continue watching builder", () => {
 	test("builds a movie candidate from in-progress playback", () => {
 		const items = buildContinueWatching(
 			createData({
-				progressRows: [
-					{
-						mediaFileId: "file-1",
-						metadataId: "meta-1",
-						movieId: "movie-1",
-						episodeId: null,
-						position: 600,
-						duration: 1200,
-						completed: false,
-						audioStreamIndex: null,
-						subtitleId: null,
-						updatedAt: new Date("2026-01-02T00:00:00Z"),
-					},
-				],
-				metadataList: [{ id: "meta-1", title: "Movie", type: "movie", numberingMode: null, addedAt: new Date("2026-01-01T00:00:00Z") }],
-				mediaFiles: [
-					{
-						id: "file-1",
-						metadataId: "meta-1",
-						movieId: "movie-1",
-						episodeId: null,
-						duration: 1200,
-						isDefault: true,
-						updatedAt: new Date("2026-01-01T00:00:00Z"),
-					},
-				],
+				progressRows: [progressRow({ movieId: "movie-1" })],
+				metadataList: [metadata()],
+				mediaFiles: [mediaFile()],
 				backdrops: [{ metadataId: "meta-1", imageId: "image-1", imageUpdatedAt: new Date("2026-01-05T00:00:00Z") }],
 			}),
 			12,
@@ -143,21 +139,8 @@ describe("continue watching builder", () => {
 	test("skips completed movies", () => {
 		const items = buildContinueWatching(
 			createData({
-				progressRows: [
-					{
-						mediaFileId: "file-1",
-						metadataId: "meta-1",
-						movieId: "movie-1",
-						episodeId: null,
-						position: 1200,
-						duration: 1200,
-						completed: true,
-						audioStreamIndex: null,
-						subtitleId: null,
-						updatedAt: new Date("2026-01-02T00:00:00Z"),
-					},
-				],
-				metadataList: [{ id: "meta-1", title: "Movie", type: "movie", numberingMode: null, addedAt: new Date("2026-01-01T00:00:00Z") }],
+				progressRows: [progressRow({ movieId: "movie-1", position: 1200, completed: true })],
+				metadataList: [metadata()],
 			}),
 			12,
 		);
@@ -171,57 +154,19 @@ describe("continue watching builder: most recent active episode", () => {
 		const items = buildContinueWatching(
 			createData({
 				progressRows: [
-					{
+					progressRow({
 						mediaFileId: "file-2",
-						metadataId: "meta-1",
-						movieId: null,
 						episodeId: "ep-2",
 						position: 300,
-						duration: 1200,
-						completed: false,
 						audioStreamIndex: 1,
-						subtitleId: null,
 						updatedAt: new Date("2026-01-03T00:00:00Z"),
-					},
-					{
-						mediaFileId: "file-1",
-						metadataId: "meta-1",
-						movieId: null,
-						episodeId: "ep-1",
-						position: 1200,
-						duration: 1200,
-						completed: true,
-						audioStreamIndex: null,
-						subtitleId: null,
-						updatedAt: new Date("2026-01-02T00:00:00Z"),
-					},
+					}),
+					progressRow({ episodeId: "ep-1", position: 1200, completed: true }),
 				],
-				metadataList: [{ id: "meta-1", title: "Show", type: "tv_show", numberingMode: null, addedAt: new Date("2026-01-01T00:00:00Z") }],
-				mediaFiles: [
-					{
-						id: "file-1",
-						metadataId: "meta-1",
-						movieId: null,
-						episodeId: "ep-1",
-						duration: 1200,
-						isDefault: true,
-						updatedAt: new Date("2026-01-01T00:00:00Z"),
-					},
-					{
-						id: "file-2",
-						metadataId: "meta-1",
-						movieId: null,
-						episodeId: "ep-2",
-						duration: 1200,
-						isDefault: true,
-						updatedAt: new Date("2026-01-01T00:00:00Z"),
-					},
-				],
-				seasons: [{ id: "season-1", metadataId: "meta-1", seasonNumber: 1 }],
-				episodes: [
-					{ id: "ep-1", seasonId: "season-1", episodeNumber: 1, absoluteNumber: null, title: "Pilot", episodeType: "regular" },
-					{ id: "ep-2", seasonId: "season-1", episodeNumber: 2, absoluteNumber: null, title: "Second", episodeType: "regular" },
-				],
+				metadataList: [metadata({ title: "Show", type: "tv_show" })],
+				mediaFiles: [mediaFile({ movieId: null, episodeId: "ep-1" }), mediaFile({ id: "file-2", movieId: null, episodeId: "ep-2" })],
+				seasons: [season()],
+				episodes: [episode(), episode({ id: "ep-2", episodeNumber: 2, title: "Second" })],
 			}),
 			12,
 		);
@@ -242,48 +187,11 @@ describe("continue watching builder: absolute numbering", () => {
 		// Absolute order is ep-2 (1), then ep-1 (3); season order would end after ep-2.
 		const items = buildContinueWatching(
 			createData({
-				progressRows: [
-					{
-						mediaFileId: "file-2",
-						metadataId: "meta-1",
-						movieId: null,
-						episodeId: "ep-2",
-						position: 1200,
-						duration: 1200,
-						completed: true,
-						audioStreamIndex: null,
-						subtitleId: null,
-						updatedAt: new Date("2026-01-02T00:00:00Z"),
-					},
-				],
-				metadataList: [
-					{ id: "meta-1", title: "Anime", type: "tv_show", numberingMode: "absolute", addedAt: new Date("2026-01-01T00:00:00Z") },
-				],
-				mediaFiles: [
-					{
-						id: "file-1",
-						metadataId: "meta-1",
-						movieId: null,
-						episodeId: "ep-1",
-						duration: 1200,
-						isDefault: true,
-						updatedAt: new Date("2026-01-01T00:00:00Z"),
-					},
-					{
-						id: "file-2",
-						metadataId: "meta-1",
-						movieId: null,
-						episodeId: "ep-2",
-						duration: 1200,
-						isDefault: true,
-						updatedAt: new Date("2026-01-01T00:00:00Z"),
-					},
-				],
-				seasons: [{ id: "season-1", metadataId: "meta-1", seasonNumber: 1 }],
-				episodes: [
-					{ id: "ep-1", seasonId: "season-1", episodeNumber: 1, absoluteNumber: 3, title: "Pilot", episodeType: "regular" },
-					{ id: "ep-2", seasonId: "season-1", episodeNumber: 2, absoluteNumber: 1, title: "Second", episodeType: "regular" },
-				],
+				progressRows: [progressRow({ mediaFileId: "file-2", episodeId: "ep-2", position: 1200, completed: true })],
+				metadataList: [metadata({ title: "Anime", type: "tv_show", numberingMode: "absolute" })],
+				mediaFiles: [mediaFile({ movieId: null, episodeId: "ep-1" }), mediaFile({ id: "file-2", movieId: null, episodeId: "ep-2" })],
+				seasons: [season()],
+				episodes: [episode({ absoluteNumber: 3 }), episode({ id: "ep-2", episodeNumber: 2, absoluteNumber: 1, title: "Second" })],
 			}),
 			12,
 		);
@@ -298,21 +206,8 @@ describe("continue watching builder: absolute numbering", () => {
 
 describe("continue watching builder: manual episode order", () => {
 	const data = createData({
-		progressRows: [
-			{
-				mediaFileId: "file-1",
-				metadataId: "meta-1",
-				movieId: null,
-				episodeId: "ep-1",
-				position: 1200,
-				duration: 1200,
-				completed: true,
-				audioStreamIndex: null,
-				subtitleId: null,
-				updatedAt: new Date("2026-01-02T00:00:00Z"),
-			},
-		],
-		metadataList: [{ id: "meta-1", title: "Show", type: "tv_show", numberingMode: null, addedAt: new Date("2026-01-01T00:00:00Z") }],
+		progressRows: [progressRow({ episodeId: "ep-1", position: 1200, completed: true })],
+		metadataList: [metadata({ title: "Show", type: "tv_show" })],
 		mediaFiles: ["ep-1", "ep-2", "ep-3"].map((episodeId) => ({
 			id: `file-${episodeId.slice(-1)}`,
 			metadataId: "meta-1",
@@ -322,7 +217,7 @@ describe("continue watching builder: manual episode order", () => {
 			isDefault: true,
 			updatedAt: new Date("2026-01-01T00:00:00Z"),
 		})),
-		seasons: [{ id: "season-1", metadataId: "meta-1", seasonNumber: 1 }],
+		seasons: [season()],
 		episodes: ["ep-1", "ep-2", "ep-3"].map((id) => ({
 			id,
 			seasonId: "season-1",
@@ -352,46 +247,14 @@ describe("continue watching builder: next episode after completion", () => {
 	test("recommends the next episode when the active one is completed", () => {
 		const items = buildContinueWatching(
 			createData({
-				progressRows: [
-					{
-						mediaFileId: "file-1",
-						metadataId: "meta-1",
-						movieId: null,
-						episodeId: "ep-1",
-						position: 1200,
-						duration: 1200,
-						completed: true,
-						audioStreamIndex: null,
-						subtitleId: null,
-						updatedAt: new Date("2026-01-02T00:00:00Z"),
-					},
-				],
-				metadataList: [{ id: "meta-1", title: "Show", type: "tv_show", numberingMode: null, addedAt: new Date("2026-01-01T00:00:00Z") }],
+				progressRows: [progressRow({ episodeId: "ep-1", position: 1200, completed: true })],
+				metadataList: [metadata({ title: "Show", type: "tv_show" })],
 				mediaFiles: [
-					{
-						id: "file-1",
-						metadataId: "meta-1",
-						movieId: null,
-						episodeId: "ep-1",
-						duration: 1200,
-						isDefault: true,
-						updatedAt: new Date("2026-01-01T00:00:00Z"),
-					},
-					{
-						id: "file-2",
-						metadataId: "meta-1",
-						movieId: null,
-						episodeId: "ep-2",
-						duration: 1800,
-						isDefault: true,
-						updatedAt: new Date("2026-01-01T00:00:00Z"),
-					},
+					mediaFile({ movieId: null, episodeId: "ep-1" }),
+					mediaFile({ id: "file-2", movieId: null, episodeId: "ep-2", duration: 1800 }),
 				],
-				seasons: [{ id: "season-1", metadataId: "meta-1", seasonNumber: 1 }],
-				episodes: [
-					{ id: "ep-1", seasonId: "season-1", episodeNumber: 1, absoluteNumber: null, title: "Pilot", episodeType: "regular" },
-					{ id: "ep-2", seasonId: "season-1", episodeNumber: 2, absoluteNumber: null, title: "Second", episodeType: "regular" },
-				],
+				seasons: [season()],
+				episodes: [episode(), episode({ id: "ep-2", episodeNumber: 2, title: "Second" })],
 			}),
 			12,
 		);
@@ -419,13 +282,7 @@ describe("continue watching builder: next episode after completion", () => {
 			subtitleId: null,
 			updatedAt: new Date(Date.UTC(2026, 0, index + 1)),
 		}));
-		const metadataList = progressRows.map((row) => ({
-			id: row.metadataId,
-			title: row.metadataId,
-			type: "movie" as const,
-			numberingMode: null,
-			addedAt: new Date("2026-01-01T00:00:00Z"),
-		}));
+		const metadataList = progressRows.map((row) => metadata({ id: row.metadataId, title: row.metadataId, type: "movie" as const }));
 		const mediaFiles = progressRows.map((row) => ({
 			id: row.mediaFileId,
 			metadataId: row.metadataId,
@@ -460,7 +317,7 @@ describe("continue watching builder: batch watch state", () => {
 					subtitleId: null,
 					updatedAt: bulkUpdatedAt,
 				})),
-				metadataList: [{ id: "meta-1", title: "Show", type: "tv_show", numberingMode: null, addedAt: new Date("2026-01-01T00:00:00Z") }],
+				metadataList: [metadata({ title: "Show", type: "tv_show" })],
 				mediaFiles: ["ep-1", "ep-2", "ep-3"].map((episodeId, index) => ({
 					id: `file-${index + 1}`,
 					metadataId: "meta-1",
@@ -470,14 +327,11 @@ describe("continue watching builder: batch watch state", () => {
 					isDefault: true,
 					updatedAt: new Date("2026-01-01T00:00:00Z"),
 				})),
-				seasons: [
-					{ id: "season-1", metadataId: "meta-1", seasonNumber: 1 },
-					{ id: "season-2", metadataId: "meta-1", seasonNumber: 2 },
-				],
+				seasons: [season(), season({ id: "season-2", seasonNumber: 2 })],
 				episodes: [
-					{ id: "ep-1", seasonId: "season-1", episodeNumber: 1, absoluteNumber: null, title: "Pilot", episodeType: "regular" },
-					{ id: "ep-2", seasonId: "season-1", episodeNumber: 2, absoluteNumber: null, title: "Second", episodeType: "regular" },
-					{ id: "ep-3", seasonId: "season-2", episodeNumber: 1, absoluteNumber: null, title: "New season", episodeType: "regular" },
+					episode(),
+					episode({ id: "ep-2", episodeNumber: 2, title: "Second" }),
+					episode({ id: "ep-3", seasonId: "season-2", title: "New season" }),
 				],
 			}),
 			12,
@@ -491,32 +345,16 @@ describe("continue watching builder: batch watch state", () => {
 		const items = buildContinueWatching(
 			createData({
 				progressRows: [
-					{
+					progressRow({
 						mediaFileId: "file-2",
-						metadataId: "meta-1",
-						movieId: null,
 						episodeId: "ep-2",
 						position: 1200,
-						duration: 1200,
 						completed: true,
-						audioStreamIndex: null,
-						subtitleId: null,
 						updatedAt: new Date("2026-01-01T00:00:00Z"),
-					},
-					{
-						mediaFileId: "file-1",
-						metadataId: "meta-1",
-						movieId: null,
-						episodeId: "ep-1",
-						position: 1200,
-						duration: 1200,
-						completed: true,
-						audioStreamIndex: null,
-						subtitleId: null,
-						updatedAt: new Date("2026-01-02T00:00:00Z"),
-					},
+					}),
+					progressRow({ episodeId: "ep-1", position: 1200, completed: true }),
 				],
-				metadataList: [{ id: "meta-1", title: "Show", type: "tv_show", numberingMode: null, addedAt: new Date("2026-01-01T00:00:00Z") }],
+				metadataList: [metadata({ title: "Show", type: "tv_show" })],
 				mediaFiles: ["ep-1", "ep-2", "ep-3"].map((episodeId, index) => ({
 					id: `file-${index + 1}`,
 					metadataId: "meta-1",
@@ -526,11 +364,11 @@ describe("continue watching builder: batch watch state", () => {
 					isDefault: true,
 					updatedAt: new Date("2026-01-01T00:00:00Z"),
 				})),
-				seasons: [{ id: "season-1", metadataId: "meta-1", seasonNumber: 1 }],
+				seasons: [season()],
 				episodes: [
-					{ id: "ep-1", seasonId: "season-1", episodeNumber: 1, absoluteNumber: null, title: "Pilot", episodeType: "regular" },
-					{ id: "ep-2", seasonId: "season-1", episodeNumber: 2, absoluteNumber: null, title: "Second", episodeType: "regular" },
-					{ id: "ep-3", seasonId: "season-1", episodeNumber: 3, absoluteNumber: null, title: "Third", episodeType: "regular" },
+					episode(),
+					episode({ id: "ep-2", episodeNumber: 2, title: "Second" }),
+					episode({ id: "ep-3", episodeNumber: 3, title: "Third" }),
 				],
 			}),
 			12,
@@ -545,46 +383,14 @@ describe("continue watching builder: completion threshold", () => {
 	test("recommends the next episode when the active one reached the completion threshold", () => {
 		const items = buildContinueWatching(
 			createData({
-				progressRows: [
-					{
-						mediaFileId: "file-1",
-						metadataId: "meta-1",
-						movieId: null,
-						episodeId: "ep-1",
-						position: 1080,
-						duration: 1200,
-						completed: false,
-						audioStreamIndex: null,
-						subtitleId: null,
-						updatedAt: new Date("2026-01-02T00:00:00Z"),
-					},
-				],
-				metadataList: [{ id: "meta-1", title: "Show", type: "tv_show", numberingMode: null, addedAt: new Date("2026-01-01T00:00:00Z") }],
+				progressRows: [progressRow({ episodeId: "ep-1", position: 1080 })],
+				metadataList: [metadata({ title: "Show", type: "tv_show" })],
 				mediaFiles: [
-					{
-						id: "file-1",
-						metadataId: "meta-1",
-						movieId: null,
-						episodeId: "ep-1",
-						duration: 1200,
-						isDefault: true,
-						updatedAt: new Date("2026-01-01T00:00:00Z"),
-					},
-					{
-						id: "file-2",
-						metadataId: "meta-1",
-						movieId: null,
-						episodeId: "ep-2",
-						duration: 1800,
-						isDefault: true,
-						updatedAt: new Date("2026-01-01T00:00:00Z"),
-					},
+					mediaFile({ movieId: null, episodeId: "ep-1" }),
+					mediaFile({ id: "file-2", movieId: null, episodeId: "ep-2", duration: 1800 }),
 				],
-				seasons: [{ id: "season-1", metadataId: "meta-1", seasonNumber: 1 }],
-				episodes: [
-					{ id: "ep-1", seasonId: "season-1", episodeNumber: 1, absoluteNumber: null, title: "Pilot", episodeType: "regular" },
-					{ id: "ep-2", seasonId: "season-1", episodeNumber: 2, absoluteNumber: null, title: "Second", episodeType: "regular" },
-				],
+				seasons: [season()],
+				episodes: [episode(), episode({ id: "ep-2", episodeNumber: 2, title: "Second" })],
 			}),
 			12,
 		);
@@ -596,34 +402,11 @@ describe("continue watching builder: completion threshold", () => {
 
 describe("continue watching builder: minimum position threshold", () => {
 	test("applies the minimum position threshold to movie candidates", () => {
-		const progressRows = [
-			{
-				mediaFileId: "file-1",
-				metadataId: "meta-1",
-				movieId: "movie-1",
-				episodeId: null,
-				position: 60,
-				duration: 1200,
-				completed: false,
-				audioStreamIndex: null,
-				subtitleId: null,
-				updatedAt: new Date("2026-01-02T00:00:00Z"),
-			},
-		];
+		const progressRows = [progressRow({ movieId: "movie-1", position: 60 })];
 		const data = createData({
 			progressRows,
-			metadataList: [{ id: "meta-1", title: "Movie", type: "movie", numberingMode: null, addedAt: new Date("2026-01-01T00:00:00Z") }],
-			mediaFiles: [
-				{
-					id: "file-1",
-					metadataId: "meta-1",
-					movieId: "movie-1",
-					episodeId: null,
-					duration: 1200,
-					isDefault: true,
-					updatedAt: new Date("2026-01-01T00:00:00Z"),
-				},
-			],
+			metadataList: [metadata()],
+			mediaFiles: [mediaFile()],
 		});
 
 		expect(buildContinueWatching(data, 12, 120)).toEqual([]);
@@ -632,34 +415,11 @@ describe("continue watching builder: minimum position threshold", () => {
 
 	test("applies the minimum position threshold to the active episode of a show", () => {
 		const data = createData({
-			progressRows: [
-				{
-					mediaFileId: "file-2",
-					metadataId: "meta-1",
-					movieId: null,
-					episodeId: "ep-2",
-					position: 300,
-					duration: 1200,
-					completed: false,
-					audioStreamIndex: null,
-					subtitleId: null,
-					updatedAt: new Date("2026-01-03T00:00:00Z"),
-				},
-			],
-			metadataList: [{ id: "meta-1", title: "Show", type: "tv_show", numberingMode: null, addedAt: new Date("2026-01-01T00:00:00Z") }],
-			mediaFiles: [
-				{
-					id: "file-2",
-					metadataId: "meta-1",
-					movieId: null,
-					episodeId: "ep-2",
-					duration: 1200,
-					isDefault: true,
-					updatedAt: new Date("2026-01-01T00:00:00Z"),
-				},
-			],
-			seasons: [{ id: "season-1", metadataId: "meta-1", seasonNumber: 1 }],
-			episodes: [{ id: "ep-2", seasonId: "season-1", episodeNumber: 2, absoluteNumber: null, title: "Second", episodeType: "regular" }],
+			progressRows: [progressRow({ mediaFileId: "file-2", episodeId: "ep-2", position: 300, updatedAt: new Date("2026-01-03T00:00:00Z") })],
+			metadataList: [metadata({ title: "Show", type: "tv_show" })],
+			mediaFiles: [mediaFile({ id: "file-2", movieId: null, episodeId: "ep-2" })],
+			seasons: [season()],
+			episodes: [episode({ id: "ep-2", episodeNumber: 2, title: "Second" })],
 		});
 
 		expect(buildContinueWatching(data, 12, 400)).toEqual([]);
@@ -670,31 +430,11 @@ describe("continue watching builder: minimum position threshold", () => {
 describe("continue watching dismissal", () => {
 	const movieData = (progress: Array<{ updatedAt: string; dismissedAt: string | null }>) =>
 		createData({
-			progressRows: progress.map(({ updatedAt, dismissedAt }) => ({
-				mediaFileId: "file-1",
-				metadataId: "meta-1",
-				movieId: "movie-1",
-				episodeId: null,
-				position: 600,
-				duration: 1200,
-				completed: false,
-				audioStreamIndex: null,
-				subtitleId: null,
-				updatedAt: new Date(updatedAt),
-				dismissedAt: dismissedAt ? new Date(dismissedAt) : null,
-			})),
-			metadataList: [{ id: "meta-1", title: "Movie", type: "movie", numberingMode: null, addedAt: new Date("2026-01-01T00:00:00Z") }],
-			mediaFiles: [
-				{
-					id: "file-1",
-					metadataId: "meta-1",
-					movieId: "movie-1",
-					episodeId: null,
-					duration: 1200,
-					isDefault: true,
-					updatedAt: new Date("2026-01-01T00:00:00Z"),
-				},
-			],
+			progressRows: progress.map(({ updatedAt, dismissedAt }) =>
+				progressRow({ movieId: "movie-1", updatedAt: new Date(updatedAt), dismissedAt: dismissedAt ? new Date(dismissedAt) : null }),
+			),
+			metadataList: [metadata()],
+			mediaFiles: [mediaFile()],
 		});
 
 	test("hides a title dismissed after its last progress write", () => {
@@ -755,32 +495,10 @@ describe("continue watching builder: low progress after a completed episode", ()
 	function twoEpisodeShow(progressRows: ContinueWatchingData["progressRows"]): ContinueWatchingData {
 		return createData({
 			progressRows,
-			metadataList: [{ id: "meta-1", title: "Show", type: "tv_show", numberingMode: null, addedAt: new Date("2026-01-01T00:00:00Z") }],
-			mediaFiles: [
-				{
-					id: "file-1",
-					metadataId: "meta-1",
-					movieId: null,
-					episodeId: "ep-1",
-					duration: 1200,
-					isDefault: true,
-					updatedAt: new Date("2026-01-01T00:00:00Z"),
-				},
-				{
-					id: "file-2",
-					metadataId: "meta-1",
-					movieId: null,
-					episodeId: "ep-2",
-					duration: 1200,
-					isDefault: true,
-					updatedAt: new Date("2026-01-01T00:00:00Z"),
-				},
-			],
-			seasons: [{ id: "season-1", metadataId: "meta-1", seasonNumber: 1 }],
-			episodes: [
-				{ id: "ep-1", seasonId: "season-1", episodeNumber: 1, absoluteNumber: null, title: "Pilot", episodeType: "regular" },
-				{ id: "ep-2", seasonId: "season-1", episodeNumber: 2, absoluteNumber: null, title: "Second", episodeType: "regular" },
-			],
+			metadataList: [metadata({ title: "Show", type: "tv_show" })],
+			mediaFiles: [mediaFile({ movieId: null, episodeId: "ep-1" }), mediaFile({ id: "file-2", movieId: null, episodeId: "ep-2" })],
+			seasons: [season()],
+			episodes: [episode(), episode({ id: "ep-2", episodeNumber: 2, title: "Second" })],
 		});
 	}
 
@@ -1045,22 +763,9 @@ describe("continue watching builder: wide series", () => {
 		}));
 		const data = createData({
 			progressRows: [
-				{
-					mediaFileId: "file-150",
-					metadataId: "meta-series",
-					movieId: null,
-					episodeId: "ep-150",
-					position: 1200,
-					duration: 1200,
-					completed: true,
-					audioStreamIndex: null,
-					subtitleId: null,
-					updatedAt: new Date("2026-01-02T00:00:00Z"),
-				},
+				progressRow({ mediaFileId: "file-150", metadataId: "meta-series", episodeId: "ep-150", position: 1200, completed: true }),
 			],
-			metadataList: [
-				{ id: "meta-series", title: "Series", type: "tv_show", numberingMode: null, addedAt: new Date("2026-01-01T00:00:00Z") },
-			],
+			metadataList: [metadata({ id: "meta-series", title: "Series", type: "tv_show" })],
 			mediaFiles,
 			seasons,
 			episodes: episodes.toReversed(),

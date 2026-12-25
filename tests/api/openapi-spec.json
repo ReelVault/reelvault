@@ -37849,6 +37849,54 @@
 				}
 			}
 		},
+		"/v1/me/notifications/unread-count": {
+			"get": {
+				"tags": ["Notifications"],
+				"operationId": "getUnreadNotificationCount",
+				"summary": "Count unread notifications",
+				"description": "The caller's unread notification count, scoped to the active profile like the notification list. One cached count instead of paging the list.",
+				"responses": {
+					"200": {
+						"description": "Response for status 200",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$id": "NotificationUnreadCount",
+									"type": "object",
+									"required": ["count"],
+									"properties": {
+										"count": {
+											"minimum": 0,
+											"type": "integer"
+										}
+									}
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Response for status 401",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/error.response"
+								}
+							}
+						}
+					},
+					"429": {
+						"description": "Response for status 429",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/error.response"
+								}
+							}
+						}
+					}
+				}
+			}
+		},
 		"/v1/me/notifications/types": {
 			"get": {
 				"tags": ["Notifications"],
@@ -38717,7 +38765,7 @@
 				"tags": ["Playlists"],
 				"operationId": "listDefaultPlaylistItems",
 				"summary": "List the default list's items",
-				"description": "One page of the default list's items, with the same filters, cards and per-type totals as any playlist's items. `hiddenCount` counts the items the profile's rating ceiling keeps out of the list.",
+				"description": "One page of the default list's items, with the same filters, cards and per-type totals as any playlist's items. `hiddenCount` counts the items the profile's rating ceiling keeps out of the list. `sortBy`/`sortOrder` pick the list's own order (default) or the save time.",
 				"parameters": [
 					{
 						"name": "page",
@@ -38898,6 +38946,26 @@
 							]
 						},
 						"description": "Only watched items."
+					},
+					{
+						"name": "sortBy",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"enum": ["position", "addedAt"]
+						},
+						"description": "Field to sort by."
+					},
+					{
+						"name": "sortOrder",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"enum": ["asc", "desc"]
+						},
+						"description": "Sort direction (`asc` or `desc`)."
 					}
 				],
 				"responses": {
@@ -42123,7 +42191,7 @@
 				"tags": ["Playlists"],
 				"operationId": "listMePlaylistItems",
 				"summary": "One page of a playlist's items in playlist order",
-				"description": "One page of a playlist's items in playlist order. The catalog filters (`q`, `type`, `libraryIds`, `genreIds`, `yearFrom`/`yearTo`, `watched`) narrow the items; `counts` totals the filtered items per type and `hiddenCount` is how many items the profile's rating ceiling keeps out of the list. `include=metadata` adds each title's card (`fields` projects it, `include=metadata,state` adds the profile's watch state), so a client asks once instead of per title.",
+				"description": "One page of a playlist's items in playlist order, or in save-time order when `sortBy=addedAt` is asked for (`sortOrder` picks the direction). The catalog filters (`q`, `type`, `libraryIds`, `genreIds`, `yearFrom`/`yearTo`, `watched`) narrow the items; `counts` totals the filtered items per type and `hiddenCount` is how many items the profile's rating ceiling keeps out of the list. `include=metadata` adds each title's card (`fields` projects it, `include=metadata,state` adds the profile's watch state), so a client asks once instead of per title.",
 				"parameters": [
 					{
 						"name": "playlistId",
@@ -42316,6 +42384,26 @@
 							]
 						},
 						"description": "Only watched items."
+					},
+					{
+						"name": "sortBy",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"enum": ["position", "addedAt"]
+						},
+						"description": "Field to sort by."
+					},
+					{
+						"name": "sortOrder",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"enum": ["asc", "desc"]
+						},
+						"description": "Sort direction (`asc` or `desc`)."
 					}
 				],
 				"responses": {

@@ -124,6 +124,14 @@ afterEach(() => {
 	pluginAuthProviderBus.offPlugin(PLUGIN_ID);
 });
 
+async function beginRedirectChallenge(provider = redirectProvider()) {
+	registerInteractive(provider);
+	const challenge = await begin("oidc", "login");
+	if (challenge.type !== "redirect") throw new Error("expected a redirect challenge");
+
+	return challenge;
+}
+
 describe("plugin provider discovery", () => {
 	test("lists only enabled providers with public fields and methods", () => {
 		register(async () => null);
@@ -466,9 +474,7 @@ describe("plugin redirect target trust", () => {
 
 	test("refuses a redirect completion arriving from another origin than the redirect target", async () => {
 		await seedUser("user-1", "alice@example.com");
-		registerInteractive(redirectProvider());
-		const challenge = await begin("oidc", "login");
-		if (challenge.type !== "redirect") throw new Error("expected a redirect challenge");
+		const challenge = await beginRedirectChallenge();
 		const request = new Request("http://localhost:3030/v1/auth/providers/oidc/complete", {
 			headers: { origin: "http://127.0.0.1:3030", cookie: flowCookies.get("oidc") ?? "" },
 		});
@@ -498,9 +504,7 @@ describe("plugin redirect target trust", () => {
 describe("plugin redirect flow failures", () => {
 	test("rejects an invalid, replayed or expired state without issuing a session", async () => {
 		await seedUser("user-1", "alice@example.com");
-		registerInteractive(redirectProvider());
-		const challenge = await begin("oidc", "login");
-		if (challenge.type !== "redirect") throw new Error("expected a redirect challenge");
+		const challenge = await beginRedirectChallenge();
 
 		await expect(complete("oidc", { methodId: "login", state: "forged" })).rejects.toMatchObject({ code: "auth.plugin_state_invalid" });
 		const response = await complete("oidc", { methodId: "login", state: challenge.state });
@@ -535,9 +539,7 @@ describe("plugin redirect flow failures", () => {
 
 	test("fails closed when the provider cannot prove an identity", async () => {
 		await seedUser("user-1", "alice@example.com");
-		registerInteractive(redirectProvider());
-		const challenge = await begin("oidc", "login");
-		if (challenge.type !== "redirect") throw new Error("expected a redirect challenge");
+		const challenge = await beginRedirectChallenge();
 
 		const completeStub = stubMethod(pluginAuthProviderBus, "complete", () => Promise.resolve(null));
 		stubs.push(completeStub);
@@ -581,9 +583,7 @@ describe("plugin redirect flow failures", () => {
 describe("plugin flow browser binding", () => {
 	test("refuses completion without the browser-bound flow cookie and keeps the challenge available", async () => {
 		await seedUser("user-1", "alice@example.com");
-		registerInteractive(redirectProvider());
-		const challenge = await begin("oidc", "login");
-		if (challenge.type !== "redirect") throw new Error("expected a redirect challenge");
+		const challenge = await beginRedirectChallenge();
 
 		const request = new Request("http://localhost:3030/v1/auth/providers/oidc/complete", {
 			headers: { "content-type": "application/json" },
@@ -602,9 +602,7 @@ describe("plugin flow browser binding", () => {
 
 	test("refuses a flow cookie minted for another challenge", async () => {
 		await seedUser("user-1", "alice@example.com");
-		registerInteractive(redirectProvider());
-		const challenge = await begin("oidc", "login");
-		if (challenge.type !== "redirect") throw new Error("expected a redirect challenge");
+		const challenge = await beginRedirectChallenge();
 		const wrongCookie = `${PLUGIN_AUTH_FLOW_COOKIE}=${pluginAuthFlowSignature("oidc", "another-challenge")}`;
 
 		await expect(complete("oidc", { methodId: "login", state: challenge.state }, { cookie: wrongCookie })).rejects.toMatchObject({
