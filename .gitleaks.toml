@@ -11,6 +11,7 @@ paths = [
 	'''^src/modules/downloads/downloads-orphan-artifacts\.test\.ts$''',
 	'''^src/modules/downloads/download-storage\.utils\.test\.ts$''',
 	'''^src/modules/downloads/downloads\.service\.test\.ts$''',
+	'''^src/modules/realtime/realtime\.constants\.test\.ts$''',
 	'''^src/modules/streaming/cast/cast-token\.utils\.test\.ts$''',
 	'''^src/modules/subtitles/files/subtitle-storage\.utils\.test\.ts$''',
 	'''^src/modules/subtitles/core/subtitles\.service\.upload-rollback\.test\.ts$''',
