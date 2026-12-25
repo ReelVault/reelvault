@@ -28,6 +28,8 @@ env:
 permissions:
   contents: read
   actions: read
+  # The reusable ci.yml fallback declares pull-requests: write on its test-results job.
+  pull-requests: write
 
 jobs:
   # Reuses the CI result for this commit when it exists, and falls back to
@@ -240,8 +242,16 @@ jobs:
             exit 1
           fi
           if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "::error::Release v$VERSION already exists; published assets are immutable and are not overwritten."
-            exit 1
+            existing_assets="$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets | length')"
+            if [ "$existing_assets" -gt 0 ]; then
+              echo "::error::Release v$VERSION already exists with assets; published assets are immutable and are not overwritten."
+              exit 1
+            fi
+            # A release created manually before the tag workflow ran has no artifacts yet;
+            # attaching them is safe because there is nothing to overwrite.
+            echo "Release v$VERSION exists without assets; uploading built artifacts."
+            gh release upload "v$VERSION" --repo "$GITHUB_REPOSITORY" "${assets[@]}"
+            exit 0
           fi
           prerelease=()
           if [[ "$VERSION" == *-* ]]; then
