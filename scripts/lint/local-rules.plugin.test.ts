@@ -47,7 +47,11 @@ afterAll(async () => {
 
 describe("detach-provider-call local rule", () => {
 	test("reports direct network and provider calls but leaves a total helper alone", () => {
-		const reportedLines = [...output.matchAll(/<error file="fixture\.ts" line="(\d+)"/g)].map((match) => Number(match[1]));
+		const annotations = [...output.matchAll(/::error file=[^,\n]*fixture\.ts,line=(\d+)/g)].map((match) => Number(match[1]));
+		const reportedLines =
+			annotations.length > 0
+				? annotations
+				: [...output.matchAll(/<error file="(?:[^"]*\/)?fixture\.ts" line="(\d+)"/g)].map((match) => Number(match[1]));
 
 		if (exitCode !== 1 || reportedLines.length !== 2) throw new Error(`bun lint exit ${exitCode}: ${output}`);
 
